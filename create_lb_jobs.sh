@@ -53,7 +53,9 @@ echo $ci > current.lb.iteration
 num_lb_iterations=8   # TODO: This should be a big number and the workflow should stop automatically once teh best soluction has been found
 num_nproc_configurations=${#ATMIFS_nprocs_0[@]}  # Number of independent nporoc configurations to tests at each iteration
 
-xio_nprocs=95
+# Get xio_npocs from proj.conf file
+str=$(sed -n -e 's/^XIO_NUMPROC=*//p' ${rootdir}/conf/proj_${EXPID}.conf)
+xio_nprocs=$(echo ${str#*=} | xargs)
 
 jobs_str="$(sed '/SIM/Q' $2)"
 
