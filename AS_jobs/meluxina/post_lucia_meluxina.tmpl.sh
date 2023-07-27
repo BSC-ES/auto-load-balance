@@ -89,7 +89,7 @@ function post_process_lucia_lite_logs() {
       cd ${run_logdir}
       lucia_log=lucia_logs.out
       #cp ${PROJDIR}/sources/sources/oasis3-mct/util/lucia/lucia_lite.py .
-      cp ${ROOTDIR}/auto-lb-workflow/lucia-alternative/EC-Earth_integration/lucia_lite.py .
+      cp ${ROOTDIR}/auto_lb_workflow/lucia-alternative/EC-Earth_integration/lucia_lite.py .
       method="average"
       ignore_init_ts=30
       ignore_end_ts=30
@@ -111,7 +111,7 @@ SDATE=$(echo ${str#*=} | xargs)
 str=$(sed -n -e 's/^MEMBERS* //p' conf/expdef_${EXPID}.conf)
 MEMBERS_name=( $(echo ${str#*=} | xargs) )
 
-#get_results_from_remote
+get_results_from_remote
 
 module purge
 module add earthdiagnostics/3.3.0-foss-2015a-Python-3.7.3
