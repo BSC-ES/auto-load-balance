@@ -89,7 +89,7 @@ function post_process_lucia_lite_logs() {
       cd ${run_logdir}
       lucia_log=lucia_logs.out
       #cp ${PROJDIR}/sources/sources/oasis3-mct/util/lucia/lucia_lite.py .
-      cp ${ROOTDIR}/lucia_lite.py .
+      cp ${ROOTDIR}/auto-lb-workflow/lucia-alternative/EC-Earth_integration/lucia_lite.py .
       method="average"
       ignore_init_ts=30
       ignore_end_ts=30
