@@ -1,0 +1,199 @@
+## Useful links
+General wiki porting auto-ecearth3 to Meluxina
+- [Running-in-MeluXina](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-in-MeluXina)
+
+Work done for MareNostrum4
+- [MN4_cores](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/mn4_cores)
+- [MN4_scalability](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Scalability%20study%20for%20EC%20Earth%20components)
+- [Old method to solve the load-balance](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Balancing-EC-Earth-components)
+
+[AS GUI](https://earth.bsc.es/autosubmitapp/)
+
+[Auto-lb-workflow](https://earth.bsc.es/gitlab/spalomas/auto_lb_workflow)
+
+[Lucia-alternative](https://earth.bsc.es/gitlab/es/lucia-alternative)
+
+[Prediction-script](https://earth.bsc.es/gitlab/spalomas/auto_lb_prediction_script)
+
+[Coupling workshop presentation (Auto-lb)](https://docs.google.com/presentation/d/1-ntfqM1j_omgDtvXoXupXXEpHZJnckdjeXRO-b0vk98/edit?usp=sharing)
+
+# Auto-scalability
+
+## Copy the experiment 
+For now, let's take "a6az" as a reference. I recommend you run everything on the Autosubmit machine (bscesautosubmit01.bsc.es)
+
+```
+ssh autosubmit
+module add autosubmit/3.15.0b-foss-2015a-Python-2.7.9
+autosubmit expid -y a6az --HPC meluxina --description "test auto-scalability on Meluxina"
+```
+Save your **EXPID**
+
+Go to the experiment rootdir and clone the **auto_lb_workflow** repo
+```
+cd /esarchive/autosubmit/EXPID
+git clone https://earth.bsc.es/gitlab/spalomas/auto_lb_workflow.git
+```
+Inside this repo you will find:
+- **AS_jobs**: has the scripts for the new Autosubmit jobs (POST_LUCIA, SCALABILITY and LOAD_BALANCE)
+- **workflow-scripts**: useful scripts to create the jobs and their dependencies among other things
+- **lucia-alternative**: Python script to get the performance metrics of coupled ESMs using Oasis3-MCT
+- **prediction-script**: tool to find the best combination of processes to use for each component in a coupled run given the individual scalability curves
+
+## Configure the experiment
+
+Create a file with the different nproc configurations to run in the experiment rootdir
+
+```
+cd /esarchive/autosubmit/EXPID
+vim scalability_nproc_configs.txt
+```
+For instance, it should contain something like this:
+
+    ATMIFS_nprocs=( 64 128 192 256 384 576 )
+    oceanx_nprocs=( 64 128 192 256 384 576 )
+
+### In expdef.conf
+- 1 single start date
+  - DATELIST = 19900201
+
+- Add as many members as resource configurations you want to try
+  - MEMBERS = fc00 fc01 fc02 fc03 fc04 fc05
+
+- Run at least a couple of chunks, depends on the variability of the HPC machine
+  - CHUNKS = 2
+
+- The branch must be this one for now. At some point Eric will merge it into trunk
+  - PROJECT_BRANCH = 1844-Porting_to_meluxina
+
+### In proj.conf
+- We will use a placeholder for IFS and NEMO nproc:
+  - NEM_NUMPROC = ${MY_NEM_NPROC}
+  - IFS_NUMPROC = ${MY_IFS_NPROC}
+
+- Depending on the run, you may want to change the number of IO servers:
+  - XIO_NUMPROC = 10
+
+- We will normally use the Production compilation flags (NEMO is faster):
+  - PRODUCTION_EXP = TRUE
+
+- Here is where you change the outclass. And you may need to re-run the whole workflow for different outclasses:
+  - BSC_OUTCLASS =
+  - CMIP6/ScenarioMIP/EC-EARTH-CC/cmip6-experiment-ScenarioMIP-ssp245
+  - CMIP6_OUTCLASS =
+
+- We keep the machinefiles to false for now, as it is still not working properly on both, Meluxina and HPC2020. But you should investigate this option specially for runs with LPJG:
+  - USE_MACHINEFILE = FALSE
+
+- LUCIA: This is the tool to get the performance metrics:
+  - LUCIA = -3
+
+- IFS initial conditions (IC). Points to an experiment and we will use the same IC for all members:
+  - ATM_ini = t0nf
+  - ATM_ini_member = fc00
+  - ATM_ini_member_perturb = FALSE
+
+- Same for NEMO IC:
+  - OCEAN_ini = t0nf
+  - OCEAN_ini_member = fc00
+
+Remember to modify the **platforms.conf to add your credentials** and the usual stuff.
+Check the auto-ecearth3 user guide for more info: 
+https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/userguide
+
+
+## Create the experiment
+
+Clone the sources
+
+```
+cd /esarchive/autosubmit/EXPID
+autosubmit create EXPID
+```
+Run the script to create the jobs and dependencies for the auto-scalability workflow in Meluxina. Note that it overwrittes the current jobs.conf, so make a backup just in case.
+
+    bash auto_lb_workflow/scripts/meluxina/create_scalability_jobs_meluxina.sh EXPID scalability_nproc_configs.txt 
+
+
+The resulting job.conf should only contain the LOCAL_SETUP, SYNCHRONIZE, REMOTE_SETUP, SIM, POST_LUCIA and SCALABILITY jobs.
+
+
+Copy the AS_jobs needed for the workflow to the default directory
+
+    cp auto_lb_workflow/AS_jobs/meluxina/* proj/auto-ecearth3/templates/
+
+
+
+At this point, you should see something like this in the AS GUI (the status of all jobs being WAITING):
+
+https://earth.bsc.es/autosubmitapp/experiment/a6az
+
+## Run the experiment
+
+If you [followed the wiki](https://www.google.com/url?q=https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-in-MeluXina%231st-login-to-meluxina&sa=D&source=editors&ust=1690458722794288&usg=AOvVaw2CC__vF5iMqTY5Md-NBSo9), you already have access to Meluxina passwordless and you should be able to run the experiment as usual:
+
+
+    nohup autosubmit run EXPID &
+
+## Results
+ In your experiment Rootdir you should find a directory called **lucia_logs_scalability** which contains the performance metrics for each simulation, and the scalability curve for each component in separate CSV files:
+
+```
+spalomas@bscearth349:/esarchive/autosubmit/a69v> for f in *scalability.csv; do echo $f; cat $f; echo ""; done
+ATMIFS_scalability.csv
+nproc,SYPD
+64,4.51
+128,7.69
+192,10.07
+256,10.89
+384,13.85
+576,15.93
+
+Coupled_scalability.csv
+nproc,SYPD
+137,4.48
+266,7.17
+395,9.14
+509,10.50
+775,13.14
+1150,11.86
+
+oceanx_scalability.csv
+nproc,SYPD
+62,10.53
+127,16.86
+192,21.92
+242,26.71
+380,37.84
+563,22.72
+
+RNFMAP_scalability.csv
+nproc,SYPD
+1,1540.86
+
+```
+
+## Troubleshooting
+
+###Local_setup fails:
+
+They expect integers for the NUMPROC variables in proj.conf
+
+`ERROR: Unhandled error occurred during the config validator run, it might be caused by another error printed above, if nothing is shown, then please report it and create an issue in https://earth.bsc.es/gitlab/es/auto-ecearth3/-/issues adding the next traceback error info: Traceback (most recent call last): File "/esarchive/autosubmit/a6az/proj/auto-ecearth3/plugins/config_validator/main.py", line 16, in main ret = config_validator.validate() File "/esarchive/autosubmit/a6az/proj/auto-ecearth3/plugins/config_validator/configValidator.py", line 106, in validate ret = Cores(None, self.variables).validate() and ret File "/esarchive/autosubmit/a6az/proj/auto-ecearth3/plugins/config_validator/validator.py", line 710, in validate ret) File "/esarchive/autosubmit/a6az/proj/auto-ecearth3/plugins/config_validator/validator.py", line 662, in total_cores_ecearth self.get_attribute("proj", "common", "xio_numproc")], ret) File "/esarchive/autosubmit/a6az/proj/auto-ecearth3/plugins/config_validator/validator.py", line 651, in sum_and_check_if_is_defined_and_positive ret = ret and int(numproc) > 0 ValueError: invalid literal for int() with base 10: '${MY_NEM_NPROC}'`
+
+
+Comment the config validator call in the local_setup script (proj/auto-ecearth3/templates/localsetup.tmpl.sh, line ~244)
+
+
+### Lucia_lite.py does not work
+
+Try to run manually **in a new terminal/session** to avoid conflicts with AS Python environment):
+
+```
+module add earthdiagnostics/3.3.0-foss-2015a-Python-3.7.3
+cd /esarchive/autosubmit/EXPID/lucia_logs_scalability/lucia_logs_MEMBER_CHUNK
+python lucia_lite.py average 30 30 50
+```
+Substitute MEMBER and CHUNK for the directory you are interested to run on.
+
+
