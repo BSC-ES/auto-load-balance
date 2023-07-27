@@ -4,8 +4,8 @@ General wiki porting auto-ecearth3 to Meluxina
 
 Work done for MareNostrum4
 - [MN4_cores](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/mn4_cores)
-
 - [MN4_scalability](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Scalability%20study%20for%20EC%20Earth%20components)
+- [Old method to solve the load-balance](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Balancing-EC-Earth-components)
 
 AS GUI
 - [Auto-lb-workflow](https://earth.bsc.es/gitlab/spalomas/auto_lb_workflow)
