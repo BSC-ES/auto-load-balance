@@ -1,0 +1,3 @@
+[submodule "prediction-script"]
+	path = prediction-script
+	url = https://earth.bsc.es/gitlab/spalomas/auto_lb_prediction_script.git
