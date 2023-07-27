@@ -19,10 +19,9 @@ Work done for MareNostrum4
 
 # Auto-scalability
 
-I recommend you run everything on the Autosubmit machine (bscesautosubmit01.bsc.es)
-
 ## Copy the experiment 
-For now, let's take "a6az" as a reference:
+For now, let's take "a6az" as a reference. I recommend you run everything on the Autosubmit machine (bscesautosubmit01.bsc.es)
+
 ```
 ssh autosubmit
 module add autosubmit/3.15.0b-foss-2015a-Python-2.7.9
