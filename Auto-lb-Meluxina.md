@@ -19,6 +19,8 @@ Work done for MareNostrum4
 
 # Auto-scalability
 
+I recommend you run everything on the Autosubmit machine (bscesautosubmit01.bsc.es)
+
 ## Copy the experiment 
 For now, let's take "a6az" as a reference:
 ```
