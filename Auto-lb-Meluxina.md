@@ -7,11 +7,13 @@ Work done for MareNostrum4
 - [MN4_scalability](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Scalability%20study%20for%20EC%20Earth%20components)
 - [Old method to solve the load-balance](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Balancing-EC-Earth-components)
 
-AS GUI
-- [Auto-lb-workflow](https://earth.bsc.es/gitlab/spalomas/auto_lb_workflow)
+[AS GUI](https://earth.bsc.es/autosubmitapp/)
 
-Lucia-lite
-- [Lucia-alternative](https://earth.bsc.es/gitlab/es/lucia-alternative)
+[Auto-lb-workflow](https://earth.bsc.es/gitlab/spalomas/auto_lb_workflow)
+
+[Lucia-alternative](https://earth.bsc.es/gitlab/es/lucia-alternative)
+
+[Prediction-script](https://earth.bsc.es/gitlab/spalomas/auto_lb_prediction_script)
 
 # Auto-scalability
 
