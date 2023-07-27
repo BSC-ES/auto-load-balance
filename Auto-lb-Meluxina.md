@@ -15,7 +15,8 @@ Lucia-lite
 
 # Auto-scalability
 
-## Copy the experiment (let’s take "a6az" as a reference)
+## Copy the experiment 
+For now, let's take "a6az" as a reference:
 ```
 ssh autosubmit
 module add autosubmit/3.15.0b-foss-2015a-Python-2.7.9
