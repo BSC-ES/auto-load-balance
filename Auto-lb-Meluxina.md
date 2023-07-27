@@ -15,6 +15,8 @@ Work done for MareNostrum4
 
 [Prediction-script](https://earth.bsc.es/gitlab/spalomas/auto_lb_prediction_script)
 
+[Coupling workshop presentation (Auto-lb)](https://docs.google.com/presentation/d/1-ntfqM1j_omgDtvXoXupXXEpHZJnckdjeXRO-b0vk98/edit?usp=sharing)
+
 # Auto-scalability
 
 ## Copy the experiment 
