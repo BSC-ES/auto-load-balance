@@ -112,7 +112,7 @@ autosubmit create EXPID
 ```
 Run the script to create the jobs and dependencies for the auto-scalability workflow in Meluxina. Note that it overwrittes the current jobs.conf, so make a backup just in case.
 
-    bash auto_lb_workflow/scripts/meluxina/create_scalability_jobs_meluxina.sh EXPID scalability_nproc_configs.txt 
+    bash auto_lb_workflow/workflow-scripts/meluxina/create_scalability_jobs_meluxina.sh EXPID scalability_nproc_configs.txt 
 
 
 The resulting job.conf should only contain the LOCAL_SETUP, SYNCHRONIZE, REMOTE_SETUP, SIM, POST_LUCIA and SCALABILITY jobs.
