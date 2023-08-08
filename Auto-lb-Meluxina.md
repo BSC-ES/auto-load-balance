@@ -25,6 +25,7 @@ For now, let's take "a6az" as a reference. I recommend you run everything on the
 ```
 ssh autosubmit
 module add autosubmit/3.15.0b-foss-2015a-Python-2.7.9
+module add git
 autosubmit expid -y a6az --HPC meluxina --description "test auto-scalability on Meluxina"
 ```
 Save your **EXPID**
@@ -32,7 +33,7 @@ Save your **EXPID**
 Go to the experiment rootdir and clone the **auto_lb_workflow** repo
 ```
 cd /esarchive/autosubmit/EXPID
-git clone https://earth.bsc.es/gitlab/spalomas/auto_lb_workflow.git
+git clone --recurse-submodules https://earth.bsc.es/gitlab/spalomas/auto_lb_workflow.git
 ```
 Inside this repo you will find:
 - **AS_jobs**: has the scripts for the new Autosubmit jobs (POST_LUCIA, SCALABILITY and LOAD_BALANCE)
@@ -195,5 +196,33 @@ cd /esarchive/autosubmit/EXPID/lucia_logs_scalability/lucia_logs_MEMBER_CHUNK
 python lucia_lite.py average 30 30 50
 ```
 Substitute MEMBER and CHUNK for the directory you are interested to run on.
+
+
+### First time running on Meluxina (/project/scratch/p200191/u100xxx does not exist)
+
+`
+23 of 23 checked
+Autosubmit is running with v3.15.0b0
+Checking the connection to all platforms in use
+^[[32m[local] Correct user privileges for host localhost^[[0m^[[39m
+^[[32m[local] Connection successful to host localhost^[[0m^[[39m
+^[[38;5;214m[ERROR] Trace:
+[meluxina] has configuration issues.
+ Check that the connection is passwd-less.(ssh u100984@meluxina)
+ Check the parameters that build the root_path are correct:{scratch_dir/project/user} = {/project/scratch/p200191/u100984}
+[meluxina_data_transfer] has configuration issues.
+ Check that the connection is passwd-less.(ssh u100984@meluxina)
+ Check the parameters that build the root_path are correct:{scratch_dir/project/user} = {/project/scratch/p200191/u100984}
+^[[0m^[[39m
+^[[1m ^[[31m[CRITICAL] Issues while checking the connectivity of platforms. [eCode=7010]^[[0m^[[39m
+More info at https://autosubmit.readthedocs.io/en/v3.15.0/faq.html
+`
+
+Manually create the directory on Meluxina
+
+```
+ssh meluxina
+mkdir project/scratch/p200191/u100xxx/
+```
 
 
