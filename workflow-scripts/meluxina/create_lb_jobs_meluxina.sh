@@ -5,13 +5,12 @@ function Help()
    # Display Help
    echo "Create the jobs for the load_balance workflow."
    echo
-   echo "Syntax: ./create_lb_jobs.sh top5_candidates.txt conf/jobs_a4e0.conf"
+   echo "Syntax: ./create_lb_jobs.sh a4e0 nproc_config_0"
    echo "  -h    Print this Help."
    echo
-   echo "You have to provide the starting nproc candidates (from auto-lb script). Which should look like this:
+   echo "You have to provide the starting nproc candidates (from auto-lb script). Which should look like this: cat nproc_config_0
     ATMIFS_nprocs=( 528 528 480 480 480 )
     oceanx_nprocs=( 192 187 192 240 187 )"
-
 }
 
 function proceed()
@@ -116,7 +115,7 @@ EOF
       # Create the POST job
       post_job=$(cat << EOF
 [POST_LUCIA_${it}]
-FILE = templates/post_lucia_meluxina.tmpl.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/meluxina/post_lucia_meluxina.tmpl.sh
 DEPENDENCIES = ${post_lucia_dependencies}
 RUNNING = once
 SYNCHRONIZE = member
@@ -130,7 +129,7 @@ EOF
 
     lb_job=$(cat << EOF
 [LOAD_BALANCE_${it}]
-FILE = templates/load_balance.tmpl.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/meluxina/load_balance.tmpl.sh
 DEPENDENCIES = POST_LUCIA_${it}
 RUNNING = once
 SYNCHRONIZE = member

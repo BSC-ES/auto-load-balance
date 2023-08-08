@@ -97,7 +97,8 @@ done  # Resource configurations (members)
   # Create the POST job
   post_job=$(cat << EOF
 [POST_LUCIA]
-FILE = templates/post_lucia_meluxina.tmpl.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/meluxina/post_lucia_meluxina.tmpl.sh
+/post_lucia_meluxina.tmpl.sh
 DEPENDENCIES = ${post_lucia_dependencies}
 RUNNING = once
 SYNCHRONIZE = member
@@ -108,7 +109,7 @@ EOF
 
 scalability_job=$(cat << EOF
 [SCALABILTY]
-FILE = templates/scalability.tmpl.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/meluxina/scalability.tmpl.sh
 DEPENDENCIES = POST_LUCIA
 RUNNING = once
 SYNCHRONIZE = member
