@@ -22,7 +22,7 @@ Work done for MareNostrum4
 ## Copy the experiment 
 For now, let's take "a6az" as a reference. I recommend you run everything on the Autosubmit machine (bscesautosubmit01.bsc.es)
 
-```
+```sh
 ssh autosubmit
 module add autosubmit/3.15.0b-foss-2015a-Python-2.7.9
 module add git
@@ -31,7 +31,7 @@ autosubmit expid -y a6az --HPC meluxina --description "test auto-scalability on 
 Save your **EXPID**
 
 Go to the experiment rootdir and clone the **auto_lb_workflow** repo
-```
+```sh
 cd /esarchive/autosubmit/EXPID
 git clone --recurse-submodules https://earth.bsc.es/gitlab/spalomas/auto_lb_workflow.git
 ```
@@ -45,7 +45,7 @@ Inside this repo you will find:
 
 Create a file with the different nproc configurations to run in the experiment rootdir
 
-```
+```sh
 cd /esarchive/autosubmit/EXPID
 vim scalability_nproc_configs.txt
 ```
@@ -107,7 +107,7 @@ https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/userguide
 
 Clone the sources
 
-```
+```sh
 cd /esarchive/autosubmit/EXPID
 autosubmit create EXPID
 ```
@@ -117,13 +117,6 @@ Run the script to create the jobs and dependencies for the auto-scalability work
 
 
 The resulting job.conf should only contain the LOCAL_SETUP, SYNCHRONIZE, REMOTE_SETUP, SIM, POST_LUCIA and SCALABILITY jobs.
-
-
-Copy the AS_jobs needed for the workflow to the default directory
-
-    cp auto_lb_workflow/AS_jobs/meluxina/* proj/auto-ecearth3/templates/
-
-
 
 At this point, you should see something like this in the AS GUI (the status of all jobs being WAITING):
 
@@ -139,7 +132,7 @@ If you [followed the wiki](https://www.google.com/url?q=https://earth.bsc.es/git
 ## Results
  In your experiment Rootdir you should find a directory called **lucia_logs_scalability** which contains the performance metrics for each simulation, and the scalability curve for each component in separate CSV files:
 
-```
+```sh
 spalomas@bscearth349:/esarchive/autosubmit/a69v> for f in *scalability.csv; do echo $f; cat $f; echo ""; done
 ATMIFS_scalability.csv
 nproc,SYPD
@@ -190,7 +183,7 @@ Comment the config validator call in the local_setup script (proj/auto-ecearth3/
 
 Try to run manually **in a new terminal/session** to avoid conflicts with AS Python environment):
 
-```
+```sh
 module add earthdiagnostics/3.3.0-foss-2015a-Python-3.7.3
 cd /esarchive/autosubmit/EXPID/lucia_logs_scalability/lucia_logs_MEMBER_CHUNK
 python lucia_lite.py average 30 30 50
@@ -220,9 +213,119 @@ More info at https://autosubmit.readthedocs.io/en/v3.15.0/faq.html
 
 Manually create the directory on Meluxina
 
-```
+```sh
 ssh meluxina
 mkdir project/scratch/p200191/u100xxx/
 ```
 
+# Auto-loadbalance
 
+You can reuse the experiment used for the auto-scalability or create a copy of it.
+
+The first step will be to use the **prediction-script** to generate the top5 configurations based on the scalability curves obtained in the previous step.
+
+## Prediction-script
+
+You can find the main config file in **auto-lb-workflow/prediction-script/config.yaml**. It should look like something like this:
+
+```yaml
+---
+Components:
+- name: ATMIFS
+  file: /esarchive/autosubmit/a6bw/scalability_curves/ATMIFS_scalability.csv
+  nproc_restriction:  
+  timestep_info: 
+  timestep_nproc: 
+
+- name: oceanx
+  file: /esarchive/autosubmit/a6bw/scalability_curves/oceanx_scalability.csv
+  nproc_restriction: 
+  timestep_info: 
+  timestep_nproc: 
+
+General:
+  max_nproc: 1152
+  TTS_ratio: .5
+  interpo_method: quadratic
+  show_plots: False
+  nproc_step: 64
+```
+First, we declare the configuration for each component:
+- **name**: The name of the component can be obtained from the lucia.??.????? files, the nout.000000 Oasis log file, or from the output of the lucia-lite script (summary.txt). Here are some examples for ECE3: XIOS is xios.x, NEMO is oceanx, IFS is ATMIFS, runoffmapper is RNFMAP, LPJG is lpjg, TM5 is ctm5mp.
+
+- **file**: This specifies the path to the scalability file in CSV format for that component (nproc, SYPD).
+
+- (optional) **nproc_restriction**:  If you need to ensure that a component uses a predefined number of resources, you can specify that here as a list. For instance, if you want a component to run with either 400 or 600 cores, simply put: [400, 600].
+
+- (optional) **timestep_info**: The prediction-script assumes that all components have regular timesteps. You can provide the time spent per timestep from a real execution (in CSV) here so that the prediction is more accurate. You can get that from the lucia_lite output (e.g., lucia_logs/lucia_lite_results/ATMIFS_ts.csv).
+
+- (optional) **timestep_nproc**: If you use the timestep_info, then you should specify the parallelization used for that particular run.
+
+
+Then, we set the General configuration:
+- **max_nproc**: Maximum number of processes to use. Useful when there are limitation in the queue (e.g. 768 in MareNostrum4 debug)
+- **TTS_ratio**: Weight of the Time-To-Solution (TTS) criteria. Note that the Energy-To-Solution weight is computed as _ETS_ratio = 1 - TTS_ratio_. Therefore, a TTS_ratio of 0 means that you don't care of the speed, and the prediction-script will maximize the energy (i.e. minimize the CHSY). If TTS_ratio == 1 then we maximize the speed no matter the cost.
+- **interpo_method**: interpolation method used to get the scalability curve at points not provided in the original CSV file. Using _quadratic_ should be enough for the majority of cases.
+- **show_plots**: True or False. Used for debug proposes mainly.
+- **nproc_step**: Integer. 1 means that all nproc configurations will be tested. Usually having a step of half a node is samll enough, as going further makes no sense as the change in the performance of the model is negligible, or smaller than the machine variability. Using a value between 20-40 is reasonable, but depends it is model/machine dependent.
+
+Once the script has been configured, we can run it:
+
+```sh
+module add earthdiagnostics/3.3.0-foss-2015a-Python-3.7.3
+cd auto_lb_workflow/prediction-script
+python main.py config.yaml
+```
+It will output some information and generate the nproc_config_0, which should look like this:
+```sh
+ATMIFS_nprocs_0=( 576 512 448 576 512 )
+oceanx_nprocs_0=( 128 128 128 192 192 )
+```
+The **nproc_config_0 file contains the first top 5 combinations** that the workflow will submit. Let's copy this file to our experiment ROOTDIR:
+
+```sh
+cp nproc_config_0 /esarchive/autosubmit/EXPID
+```
+
+## Auto-lb workflow
+
+
+### Create lb jobs
+
+Simmilarly to what we did for the auto-scalability workflow, we will first generate the list of jobs and their dependencies. The SIM jobs will use the number of resources defined in nproc_config_0
+
+```sh
+bash auto_lb_workflow/workflow-scripts/meluxina/create_lb_jobs_meluxina.sh EXPID nproc_config_0
+```
+### Run the lb workflow
+
+Before running the workflow, we must **ensure that the number of members defined in the expdef_EXPID.conf equals to 5** (the number of initial resource configurations in nproc_config_0). Thus, you should have this:
+
+```sh
+# Supply the list of members. LIST = fc0 fc1 fc2 fc3 fc4
+MEMBERS = fc00 fc01 fc02 fc03 fc04
+```
+Everything else should remain as it was for the auto-scalability workflow.
+
+We can run the experiment as usual:
+
+```sh
+module add autosubmit/3.15.0b-foss-2015a-Python-2.7.9
+nohup autosubmit run EXPID &
+```
+
+### Results from auto-lb
+
+Once finished, you will find some new files in your experiment ROOTDIR:
+- nproc_config_? will have all the resource configurations used.
+- fitness_results_? will have the fittingness values for each resource configuration
+- performance_results_? will have the SYPD, CHSY and Cpl_cost of each resource configuration
+- lucia_logs_lb will have all the lucia_lite logs
+- graph.png will show all the information you need in a plot.
+
+The resource combination with highest fittingness value (in green in graph.png) will be the optimal one.
+
+I got this:
+
+![](graph_lb_example.png)
+￼
