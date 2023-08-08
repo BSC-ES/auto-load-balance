@@ -46,13 +46,23 @@ for ((mem=0; mem<${nMembers}; mem++));
 do
   for ((chunk=1; chunk<=${nChunks}; chunk++));
   do
-    lucia_dir=${ROOTDIR}/lucia_logs_scalability/lucia_logs_${mem}_${chunk}
-    if [[ -d ${lucia_dir} ]]; then
-      rm -rf ${lucia_dir}
+    # Setup lucia and target dir
+    if [ -f ${ROOTDIR}/current.lb.iteration ]; then
+      ci=$(cat ${ROOTDIR}/current.lb.iteration)
+      lucia_dir=${ROOTDIR}/lucia_logs_lb
+      lucia_target_dir=${lucia_dir}/lucia_logs_${ci}_${mem}_${chunk}
+    else
+      lucia_dir=${ROOTDIR}/lucia_logs_scalability
+      lucia_target_dir=${lucia_dir}/lucia_logs_${mem}_${chunk}  
     fi
-    mkdir -p ${lucia_dir}
+
+    # Remove lucia target dir if it exists
+    if [[ -d ${lucia_target_dir} ]]; then
+      rm -rf ${lucia_target_dir}
+    fi
+    mkdir -p ${lucia_target_dir}
     remote_dir=${HPCROOTDIR}/${SDATE}/${MEMBERS_name[${mem}]}/runtime/log/$(printf '%03d' ${chunk})/
-    rsync -avz ${HPCUSER}@${HPCHOST}:${remote_dir} ${lucia_dir}
+    rsync -avz ${HPCUSER}@${HPCHOST}:${remote_dir} ${lucia_target_dir}
   done
 done
 }
@@ -82,7 +92,7 @@ function post_process_logs() {
 # Post process lucia logs with the lucia-lite tool (https://earth.bsc.es/gitlab/es/lucia-alternative)
 function post_process_lucia_lite_logs() {
 
-  for run_logdir in lucia_logs_scalability/*; do
+  for run_logdir in ${lucia_dir}/*; do
     #check if there are Lucia logs present
     if ls ${run_logdir}/lucia.??.?????? > /dev/null 2>&1
     then
