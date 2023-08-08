@@ -1,4 +1,7 @@
-## Useful links
+# Table of contents
+[TOC]
+
+# Useful links
 General wiki porting auto-ecearth3 to Meluxina
 - [Running-in-MeluXina](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-in-MeluXina)
 
@@ -169,7 +172,7 @@ nproc,SYPD
 
 ## Troubleshooting
 
-###Local_setup fails:
+### Local_setup fails:
 
 They expect integers for the NUMPROC variables in proj.conf
 
