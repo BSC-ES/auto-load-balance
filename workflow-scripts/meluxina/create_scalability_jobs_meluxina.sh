@@ -50,7 +50,7 @@ xio_nprocs=$(echo ${str#*=} | xargs)
 rnf_nprocs=1
 
 num_nproc_configurations=${#ATMIFS_nprocs[@]}  # Number of nporoc configurations
-
+echo "Number of nproc configurations: ${num_nproc_configurations}. Remember to add as many members in the proj.conf file"
 # Get all the jobs prior to the SIM. As they will have to be executed before the scalability analysis can start
 jobs_str="$(sed '/SIM/Q' ${target_jobs_file})"
 
@@ -126,8 +126,8 @@ echo "${jobs_str}" > ${target_jobs_file}
 for ((i=0; i<${num_nproc_configurations}; i++));
 do
   # Set nprocs for each component
-  sed -i "s/ATMIFS_nprocs_${i}/${ATMIFS_nprocs[$i]}/g" ${target_jobs_file}
-  sed -i "s/oceanx_nprocs_${i}/${oceanx_nprocs[$i]}/g" ${target_jobs_file}
+  sed -i "s/\bATMIFS_nprocs_${i}\b/${ATMIFS_nprocs[${i}]}/g" ${target_jobs_file}
+  sed -i "s/\boceanx_nprocs_${i}\b/${oceanx_nprocs[${i}]}/g" ${target_jobs_file}
 
   # Set nprocs to allocate for the run
   total_nprocs=$(( ${ATMIFS_nprocs[$i]} + ${oceanx_nprocs[$i]} + ${xio_nprocs} + ${rnf_nprocs} ))
