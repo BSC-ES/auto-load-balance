@@ -24,26 +24,30 @@ default_step=24
 # Need this to use dot "." separated floating points
 export LC_NUMERIC="en_US.UTF-8"
 
-
+# Function to get results from remote HPC platform
+# It loops over the number of members and chunks and rsync the results from the runtime directory (log files only)
 get_results_from_remote () {
 for ((mem=0; mem<${nMembers}; mem++));
 do
   for ((chunk=1; chunk<=${nChunks}; chunk++));
   do
-    lucia_dir=lucia_logs/lucia_logs_${ci}_${mem}_${chunk}
+    lucia_dir=lucia_logs/lucia_logs_${current_iteration}_${mem}_${chunk}
     if [[ -d ${lucia_dir} ]]; then
       rm -rf ${lucia_dir}
     fi
     mkdir ${lucia_dir}
     remote_dir=${EXPID}/${SDATE}/${MEMBERS_name[${mem}]}/runtime/log/$(printf '%03d' ${chunk})/
-    rsync -avz ${HPCUSER}@${HPCHOST}:${remote_dir} ${lucia_dir}
+    rsync -avz ${HPCUSER}@${HPCHOST}:${remote_dir} ${lucia_dir} || {
+      echo "Error: Failed to rsync from ${HPCHOST}:${remote_dir} to ${lucia_dir}"
+      exit 1
+    }
   done
 done
 }
 
-
+# Function to get performance metrics from the results
+# Does the average over the number of chunks by reading the table.csv files
 get_performance_metrics () {
-
   acc_c1_sypd=0
   acc_c1_chsy=0
   acc_c1_cpl_cost=0
@@ -55,7 +59,7 @@ get_performance_metrics () {
   acc_cpl_cpl_cost=0
 
   for (( chunk=1; chunk<=${nChunks}; chunk++ )); do
-    table_file="${lucia_dir}/lucia_logs_${ci}_${mem}_${chunk}/lucia_lite_results/table.csv"
+    table_file="${lucia_dir}/lucia_logs_${current_iteration}_${mem}_${chunk}/lucia_lite_results/table.csv"
     # Get row from CSV file TODO: Select the line to read from (table.csv)
     l1=$(sed '2q;d' ${table_file})
     l2=$(sed '3q;d' ${table_file})
@@ -91,10 +95,12 @@ get_performance_metrics () {
   cpl_cpl_cost=$(echo "${acc_cpl_cpl_cost} / ${nChunks}" | bc -l )
 }
 
-
+# Function to get the fitness of each test (member)
+# The fitness is computed as the weightened sum of the SYPD and CHSY achieved by the coupled model
+# The weights are defined by the user (TTS_ratio and ETS_ratio) 
 get_fitness (){
   # Loop on preevious iterations
-  for (( iter=0; iter<=${ci}; iter++ )); do
+  for (( iter=0; iter<=${current_iteration}; iter++ )); do
     # Loop on all members
     for (( m=0; m<${nMembers}; m++ )); do  
       declare sypd=Coupled_SYPD_${iter}[${m}]
@@ -123,7 +129,7 @@ get_fitness (){
 
   # MinMax normalization for all tests and compute of the fitness
   # Loop on preevious iterations
-  for (( iter=0; iter<=${ci}; iter++ )); do
+  for (( iter=0; iter<=${current_iteration}; iter++ )); do
     str_fitness=""
     # Loop on all members
     for (( m=0; m<${nMembers}; m++ )); do
@@ -141,7 +147,8 @@ get_fitness (){
   done
 }
 
-
+# Function to know if the new candidate configuration was already tested
+# The function checks if the new candidate configuration was already assigned in a previous iteration
 lookup_history () {
   is_match_with_previous_nproc_configuration=false
 
@@ -154,7 +161,7 @@ lookup_history () {
 
   # Check that this config was not assigned in an old lb iteration
   # Loop preevious iterations
-  for (( iter=0; iter<=${ci}; iter++ )); do
+  for (( iter=0; iter<=${current_iteration}; iter++ )); do
     # Loop all members
     for (( m=0; m<${nMembers}; m++ )); do  
       previous_nproc_c1=${c1_name}_nprocs_${iter}[${m}]
@@ -167,10 +174,38 @@ lookup_history () {
   done
 }
 
+# Function to update the jobs.conf file with the new candidate configuration
+# The function updates the nprocs for each component and the total nproc and nnodes to allocate for each member
+update_jobs_conf() {
+  for ((mem=0; mem<${nMembers}; mem++));
+  do
+    next_c1_nproc=${c1_name}_nprocs_${ni}[${mem}]
+    next_c2_nproc=${c2_name}_nprocs_${ni}[${mem}]
 
+    # Set nprocs for each component
+    sed -i "s/${c1_name}_nprocs_${ni}_${mem}/${!next_c1_nproc}/g" ${jobs_conf_file}
+    sed -i "s/${c2_name}_nprocs_${ni}_${mem}/${!next_c2_nproc}/g" ${jobs_conf_file}
+
+    # Set nprocs to allocate for the run
+    total_nproc=$(( ${!next_c1_nproc} + ${!next_c2_nproc} + ${XIO_NUMPROC} + 1 ))
+    sed -i "s/total_nproc_${ni}_${mem}/${total_nproc}/g" ${jobs_conf_file}
+
+    # Set the number of nodes to allocate for the run
+    total_nnodes=$(( (total_nproc + processes_per_node - 1) / processes_per_node ))
+    sed -i "s/total_nnodes_${ni}_${mem}/${total_nnodes}/g" ${jobs_conf_file}
+  done
+}
+
+# Function to create the final plot with all the results (i.e. SYPD, CHSY, Coupled cost and fitness at each member and iteration)
 create_plot () {
+  # Check if dot tool is available
+  if ! command -v dot &> /dev/null; then
+    echo "dot tool is not available. Please install graphviz to create the plot"
+    exit 1
+  fi
+
   # Load all metrics
-  for (( iter=0; iter<=${ci}; iter++ ))
+  for (( iter=0; iter<=${current_iteration}; iter++ ))
   do
     source nproc_config_${iter}
     source performance_results_${iter}
@@ -179,7 +214,7 @@ create_plot () {
 
   nodes=""
   edges=""
-  for (( iter=0; iter<=${ci}; iter++ ))
+  for (( iter=0; iter<=${current_iteration}; iter++ ))
   do
     for (( mem=0; mem<${nMembers}; mem++ ))
     do
@@ -203,7 +238,7 @@ EOF
 
       nodes="$nodes${node}"$'\n'
 
-      if [[ ${iter} -lt ${ci} ]]
+      if [[ ${iter} -lt ${current_iteration} ]]
       then
         edge="  node${iter}${mem} -> node$((iter+1))${mem}"
         edges="${edges}${edge}"$'\n'
@@ -227,23 +262,22 @@ TTS_ratio=0.5
 ETS_ratio=0.5
 min_step=16
 processes_per_node=128
-
-
+ 
 cd ${ROOTDIR}
 jobs_conf_file=${ROOTDIR}/conf/jobs_${EXPID}.conf
 lucia_dir=${ROOTDIR}/lucia_logs_lb
 
 # Get current.lb.iteration and the paths to the metrics
-ci=`cat current.lb.iteration`
-current_nproc_config_file="nproc_config_${ci}"
-performance_metrics_file="performance_results_${ci}"
+current_iteration=`cat current.lb.iteration`
+current_nproc_config_file="nproc_config_${current_iteration}"
+performance_metrics_file="performance_results_${current_iteration}"
 
 # Next iteration
-ni=$((ci+1))
+ni=$((current_iteration+1))
 new_nproc_config_file="nproc_config_${ni}"
 
 # Previous iteration
-pi=$((ci-1))
+previous_iteration=$((current_iteration-1))
 
 # Create lucia_dir directory if it does not exist
 #if [[ ! -d ${lucia_dir} ]]; then
@@ -254,7 +288,7 @@ pi=$((ci-1))
 #get_results_from_remote
 
 # Load performance values from previous iteration
-for (( iter=0; iter<=${ci}; iter++ ))
+for (( iter=0; iter<=${current_iteration}; iter++ ))
 do
   source nproc_config_${iter}
 done
@@ -271,24 +305,24 @@ for (( mem=0; mem<${nMembers}; mem++ )); do
   get_performance_metrics
 
   # Set the step to use, based on the one used in the previous iteration by the same member
-  if [[ $ci -eq 0 ]]; then
+  if [[ $current_iteration -eq 0 ]]; then
     step=${default_step}
   else
-    nproc_curr_config=${c1_name}_nprocs_${ci}[$mem]
-    nproc_prev_config=${c1_name}_nprocs_${pi}[$mem]
+    nproc_curr_config=${c1_name}_nprocs_${current_iteration}[$mem]
+    nproc_prev_config=${c1_name}_nprocs_${previous_iteration}[$mem]
     diff=$((${!nproc_curr_config} - ${!nproc_prev_config}))
     step=${diff#-}
   fi
 
   # Load nproc values from the current iteration, overwriting what we get from the table_file
   # Some processes are loss due to ElPin otherwise! (table values come from the MPI comm size)
-  c1_nproc=${c1_name}_nprocs_${ci}[$mem]
-  c2_nproc=${c2_name}_nprocs_${ci}[$mem]
+  c1_nproc=${c1_name}_nprocs_${current_iteration}[$mem]
+  c2_nproc=${c2_name}_nprocs_${current_iteration}[$mem]
 
   # Get the SYPD and CHSY of the current iteration
-  declare Coupled_SYPD_${ci}[$mem]=$(printf '%.2f' ${cpl_SYPD})
-  declare Coupled_CHSY_${ci}[$mem]=$(printf '%.0f' ${cpl_CHSY})
-  declare Coupled_cost_${ci}[$mem]=$(printf '%.2f' ${cpl_cpl_cost})
+  declare Coupled_SYPD_${current_iteration}[$mem]=$(printf '%.2f' ${cpl_SYPD})
+  declare Coupled_CHSY_${current_iteration}[$mem]=$(printf '%.0f' ${cpl_CHSY})
+  declare Coupled_cost_${current_iteration}[$mem]=$(printf '%.2f' ${cpl_cpl_cost})
 
   # Set the candidates to be the same as the previous iteration. This value is modifyied if a new nproc config has to be found
   candidates_nproc_c1[$mem]=${!c1_nproc}
@@ -342,17 +376,17 @@ done # Iterate over each one of the members
 
 
 # Save the current SYPD and CHSY to a file
-current_cpl_TTS=Coupled_SYPD_${ci}[@]
-current_cpl_ETS=Coupled_CHSY_${ci}[@]
-current_cpl_cost=Coupled_cost_${ci}[@]
-current_performance_metrics_TTS="Coupled_SYPD_${ci}=( ${!current_cpl_TTS} )"
-current_performance_metrics_ETS="Coupled_CHSY_${ci}=( ${!current_cpl_ETS} )"
-current_performance_metrics_cpl_cost="Coupled_cost_${ci}=( ${!current_cpl_cost} )"
+current_cpl_TTS=Coupled_SYPD_${current_iteration}[@]
+current_cpl_ETS=Coupled_CHSY_${current_iteration}[@]
+current_cpl_cost=Coupled_cost_${current_iteration}[@]
+current_performance_metrics_TTS="Coupled_SYPD_${current_iteration}=( ${!current_cpl_TTS} )"
+current_performance_metrics_ETS="Coupled_CHSY_${current_iteration}=( ${!current_cpl_ETS} )"
+current_performance_metrics_cpl_cost="Coupled_cost_${current_iteration}=( ${!current_cpl_cost} )"
 printf "${current_performance_metrics_TTS}\n${current_performance_metrics_ETS}\n${current_performance_metrics_cpl_cost}\n" > ${performance_metrics_file}
 
 
 # Load all performance metrics before updating the fitness
-for (( iter=0; iter<=${ci}; iter++ ))
+for (( iter=0; iter<=${current_iteration}; iter++ ))
 do
   source performance_results_${iter}
 done
@@ -371,7 +405,7 @@ if [[ ${num_members_without_new_config} -eq ${nMembers} ]]; then
   max_fitness=${fitness_0[0]}
   max_iter=0
   max_mem=0
-  for ((iter=0; iter<=${ci}; iter++ )); do
+  for ((iter=0; iter<=${current_iteration}; iter++ )); do
     for ((mem=0; mem<${nMembers}; mem++)); do
       declare fitness=fitness_${iter}[${mem}]
       if (( $(echo "${!fitness} > ${max_fitness}" | bc -l) )); then
@@ -415,23 +449,7 @@ else
   printf "${new_nproc_config_c1}\n${new_nproc_config_c2}\n" > ${new_nproc_config_file}
 
   # Substitute the new nprocs to use in jobs.conf
-  for ((mem=0; mem<${nMembers}; mem++));
-  do
-    next_c1_nproc=${c1_name}_nprocs_${ni}[${mem}]
-    next_c2_nproc=${c2_name}_nprocs_${ni}[${mem}]
-
-    # Set nprocs for each component
-    sed -i "s/${c1_name}_nprocs_${ni}_${mem}/${!next_c1_nproc}/g" ${jobs_conf_file}
-    sed -i "s/${c2_name}_nprocs_${ni}_${mem}/${!next_c2_nproc}/g" ${jobs_conf_file}
-
-    # Set nprocs to allocate for the run
-    total_nproc=$(( ${!next_c1_nproc} + ${!next_c2_nproc} + ${XIO_NUMPROC} + 1 ))
-    sed -i "s/total_nproc_${ni}_${mem}/${total_nproc}/g" ${jobs_conf_file}
-
-    # Set the number of nodes to allocate for the run
-    total_nnodes=$(( (total_nproc + processes_per_node - 1) / processes_per_node ))
-    sed -i "s/total_nnodes_${ni}_${mem}/${total_nnodes}/g" ${jobs_conf_file}
-  done
+  update_jobs_conf
 
   # Set jobs that whould repeat a configuration to completed
   printf "${jobs_to_set_as_completed}" > /esarchive/autosubmit/${EXPID}/pkl/updated_list_${EXPID}.txt
