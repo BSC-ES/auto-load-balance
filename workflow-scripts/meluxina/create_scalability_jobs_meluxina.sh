@@ -131,11 +131,11 @@ do
 
   # Set nprocs to allocate for the run
   total_nprocs=$(( ${ATMIFS_nprocs[$i]} + ${oceanx_nprocs[$i]} + ${xio_nprocs} + ${rnf_nprocs} ))
-  sed -i "s/total_nprocs_${i}/${total_nprocs}/g" ${target_jobs_file}
+  sed -i "s/\btotal_nprocs_${i}\b/${total_nprocs}/g" ${target_jobs_file}
 
   # Set the number of nodes needed for the run
   total_nnodes=$(( (${total_nprocs} + 128 - 1) / 128 ))
-  sed -i "s/total_nnodes_${i}/${total_nnodes}/g" ${target_jobs_file}
+  sed -i "s/\btotal_nnodes_${i}\b/${total_nnodes}/g" ${target_jobs_file}
 done
 
 exit 0
