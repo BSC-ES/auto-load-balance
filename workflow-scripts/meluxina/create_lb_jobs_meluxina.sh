@@ -138,8 +138,6 @@ PLATFORM = LOCAL
 EOF
 );
 
-    #echo ""
-    #echo "${lb_job}"
     jobs_str="${jobs_str}"$'\n\n'"${lb_job}"
 
 done  # LB iterations
