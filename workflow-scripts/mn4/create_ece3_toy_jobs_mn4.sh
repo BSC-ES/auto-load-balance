@@ -103,7 +103,7 @@ do
       # Create the SIM job
       sim_job=$(cat << EOF
 [SIM_${lb_iteration}_${nproc_config_iteration}]
-FILE = sources/runtime/autosubmit/ece-esm.sh
+FILE = templates/SIM.sh
 DEPENDENCIES = ${SIM_dependencies}
 RUNNING = chunk
 WALLCLOCK = 00:10
@@ -128,7 +128,7 @@ EOF
       # Create the POST job
       post_job=$(cat << EOF
 [POST_LUCIA_${lb_iteration}]
-FILE = ${rootdir}/auto_lb_workflow/AS_jobs/meluxina/post_lucia_meluxina.tmpl.sh
+FILE = templates/POST_LUCIA.sh
 DEPENDENCIES = ${post_lucia_dependencies}
 RUNNING = once
 SYNCHRONIZE = member
