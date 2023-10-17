@@ -129,7 +129,7 @@ EOF
 
     lb_job=$(cat << EOF
 [LOAD_BALANCE_${it}]
-FILE = ${rootdir}/auto_lb_workflow/AS_jobs/meluxina/load_balance.tmpl.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/meluxina/load_balance_meluxina.tmpl.sh
 DEPENDENCIES = POST_LUCIA_${it}
 RUNNING = once
 SYNCHRONIZE = member
