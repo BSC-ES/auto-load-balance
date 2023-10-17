@@ -20,6 +20,7 @@ function proceed()
   read -r response
   if [[ ! "$response" =~ ^([yY][eE][sS]|[yY])$ ]]
   then
+    echo "Aborting..."
     exit 1
   fi
 }
@@ -67,30 +68,30 @@ jobs_str="$(sed '/SIM/Q' ${target_jobs_file})"
 
 for ((it=0; it<${num_lb_iterations}; it++));
 do 
-    post_lucia_dependencies=""
-    for ((i=0; i<${num_nproc_configurations}; i++));
-    do  
-      # Find the excluded members
-      tmp=""
-      for ((j=0; j<${num_nproc_configurations}; j++));
-      do 
-        if [ $j != $i ]; then 
-          tmp="${tmp}${j},"
-        fi
-      done
-      if [ ! -z "${tmp}" ]; then
-        excluded_members=${tmp::-1}
-      else
-        excluded_members=""
+  post_lucia_dependencies=""
+  for ((i=0; i<${num_nproc_configurations}; i++));
+  do  
+    # Find the excluded members
+    tmp=""
+    for ((j=0; j<${num_nproc_configurations}; j++));
+    do 
+      if [ $j != $i ]; then 
+        tmp="${tmp}${j},"
       fi
-      if [ ${it} -eq 0 ]; then
-        SIM_dependencies="INI SIM_${it}_${i}-1"
-      elif [ ${it} -gt 0  ]; then
-        SIM_dependencies="INI SIM_${it}_${i}-1 LOAD_BALANCE_$((${it}-1))"
-      fi 
+    done
+    if [ ! -z "${tmp}" ]; then
+      excluded_members=${tmp::-1}
+    else
+      excluded_members=""
+    fi
+    if [ ${it} -eq 0 ]; then
+      SIM_dependencies="INI SIM_${it}_${i}-1"
+    elif [ ${it} -gt 0  ]; then
+      SIM_dependencies="INI SIM_${it}_${i}-1 LOAD_BALANCE_$((${it}-1))"
+    fi 
 
-      # Create the SIM job
-      sim_job=$(cat << EOF
+    # Create the SIM job
+    sim_job=$(cat << EOF
 [SIM_${it}_${i}]
 FILE = sources/runtime/autosubmit/ece-esm.sh
 EXECUTABLE = /bin/bash -l
@@ -106,27 +107,27 @@ EXCLUDED_MEMBERS = ${excluded_members}
 EOF
 );
 
-      jobs_str="${jobs_str}"$'\n\n'"${sim_job}"
-      
-      post_lucia_dependencies="${post_lucia_dependencies} SIM_${it}_${i}"
+    jobs_str="${jobs_str}"$'\n\n'"${sim_job}"
+     
+    post_lucia_dependencies="${post_lucia_dependencies} SIM_${it}_${i}"
 
-    done  # Resource configurations (members)
+  done  # Resource configurations (members)
 
 
-    # Create the TRANSFER job
-    post_job=$(cat << EOF
+  # Create the TRANSFER job
+  transfer_job=$(cat << EOF
 [TRANSFER_LUCIA_${it}]
-FILE = ${rootdir}/auto_lb_workflow/AS_jobs/hpc2020/get_lucia_jobs.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/hpc2020/get_lucia_jobs_hpc2020.sh
 DEPENDENCIES = ${post_lucia_dependencies}
 RUNNING = date
 SYNCHRONIZE = member
 WALLCLOCK = 00:30
 EC_QUEUE = ecs
 EOF
+);
 
-
-    # Create the POST job
-    post_job=$(cat << EOF
+  # Create the POST job
+  post_job=$(cat << EOF
 [POST_LUCIA_${it}]
 FILE = ${rootdir}/auto_lb_workflow/AS_jobs/hpc2020/post_lucia_hpc2020.tmpl.sh
 DEPENDENCIES = TRANSFER_LUCIA_${it}
@@ -137,21 +138,19 @@ PLATFORM = LOCAL
 EOF
 );
 
-      jobs_str="${jobs_str}"$'\n\n'"${post_job}"
 
-
-    lb_job=$(cat << EOF
+  lb_job=$(cat << EOF
 [LOAD_BALANCE_${it}]
 FILE = ${rootdir}/auto_lb_workflow/AS_jobs/meluxina/load_balance.tmpl.sh
 DEPENDENCIES = POST_LUCIA_${it}
-RUNNING = once
+RUNNING = date
 SYNCHRONIZE = member
 PROCESSORS = 1
 PLATFORM = LOCAL
 EOF
 );
 
-    jobs_str="${jobs_str}"$'\n\n'"${lb_job}"
+  jobs_str="${jobs_str}"$'\n\n'"${transfer_job}"$'\n\n'"${post_job}"$'\n\n'"${lb_job}"
 
 done  # LB iterations
 
@@ -173,4 +172,5 @@ do
     sed -i "s/total_nnodes_${ci}_${i}/${total_nnodes}/g" ${target_jobs_file}
 done
 
+echo "Jobs created in ${target_jobs_file} successfully."
 exit 0
