@@ -50,7 +50,7 @@ xio_nprocs=$(echo ${str#*=} | xargs)
 rnf_nprocs=1
 
 num_nproc_configurations=${#ATMIFS_nprocs[@]}  # Number of nporoc configurations
-echo "Number of nproc configurations: ${num_nproc_configurations}. Remember to add as many members in the proj.conf file"
+echo "Number of nproc configurations: ${num_nproc_configurations}. Remember to add as many members in the expdef.conf file"
 # Get all the jobs prior to the SIM. As they will have to be executed before the scalability analysis can start
 jobs_str="$(sed '/SIM/Q' ${target_jobs_file})"
 
@@ -98,7 +98,6 @@ done  # Resource configurations (members)
   post_job=$(cat << EOF
 [POST_LUCIA]
 FILE = ${rootdir}/auto_lb_workflow/AS_jobs/meluxina/post_lucia_meluxina.tmpl.sh
-/post_lucia_meluxina.tmpl.sh
 DEPENDENCIES = ${post_lucia_dependencies}
 RUNNING = once
 SYNCHRONIZE = member
