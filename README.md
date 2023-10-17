@@ -2,8 +2,9 @@
 [TOC]
 
 # Useful links
-General wiki porting auto-ecearth3 to Meluxina
-- [Running-in-MeluXina](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-in-MeluXina)
+General wiki porting auto-ecearth3
+- [Running on MeluXina](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-in-MeluXina)
+- [Running on hpc2020](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-on-ECMWF-HPC2020)
 
 Work done for MareNostrum4
 - [MN4_cores](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/mn4_cores)
@@ -78,6 +79,9 @@ For instance, it should contain something like this:
 - Depending on the run, you may want to change the number of IO servers:
   - XIO_NUMPROC = 10
 
+- Set up the flag to remove the runtime directory when not using the restart files
+  - FORCE_RUN_FROM_SCRATCH = TRUE
+
 - We will normally use the Production compilation flags (NEMO is faster):
   - PRODUCTION_EXP = TRUE
 
@@ -127,10 +131,16 @@ https://earth.bsc.es/autosubmitapp/experiment/a6az
 
 ## Run the experiment
 
-If you [followed the wiki](https://www.google.com/url?q=https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-in-MeluXina%231st-login-to-meluxina&sa=D&source=editors&ust=1690458722794288&usg=AOvVaw2CC__vF5iMqTY5Md-NBSo9), you already have access to Meluxina passwordless and you should be able to run the experiment as usual:
+### Meluxina
+If you [followed the wiki](https://www.google.com/url?q=https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-in-MeluXina%231st-login-to-meluxina&sa=D&source=editors&ust=1690458722794288&usg=AOvVaw2CC__vF5iMqTY5Md-NBSo9), you already have access to Meluxina passwordless and you should be able to run the experiment as usual.
 
+### hpc2020
+You must follow what descrived in [the wiki](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-on-ECMWF-HPC2020). Then run normally.
+
+Regardless of the platform, you will end up submitting the job:
 
     nohup autosubmit run EXPID &
+
 
 ## Results
  In your experiment Rootdir you should find a directory called **lucia_logs_scalability** which contains the performance metrics for each simulation, and the scalability curve for each component in separate CSV files:
