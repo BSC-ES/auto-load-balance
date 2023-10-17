@@ -42,11 +42,12 @@ for ((mem=0; mem<${nMembers}; mem++));
 do
   for ((chunk=1; chunk<=${nChunks}; chunk++));
   do
-    # Setup lucia and target dir
-    if [ -f ${ROOTDIR}/current.lb.iteration ]; then
+    # Load balance experiment
+    if is_loadbalance_experiment; then
       ci=$(cat ${ROOTDIR}/current.lb.iteration)
-      lucia_dir=${ROOTDIR}/lucia_logs_lb
+      lucia_dir=${ROOTDIR}/lucia_logs_lb/iteration_${ci}
       lucia_target_dir=${lucia_dir}/lucia_logs_${ci}_${mem}_${chunk}
+    # Scalability experiment
     else
       lucia_dir=${ROOTDIR}/lucia_logs_scalability
       lucia_target_dir=${lucia_dir}/lucia_logs_${mem}_${chunk}  
@@ -107,6 +108,9 @@ function post_process_lucia_lite_logs() {
     fi
   done
 }
+
+# Check whether the experiment is a load balancing experiment
+is_loadbalance_experiment=$(test -f "${ROOTDIR}/current.lb.iteration" && echo true || echo false)
 
 # Get results from dt01
 get_results_from_remote

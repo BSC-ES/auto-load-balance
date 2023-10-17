@@ -1,3 +1,6 @@
+# Need this to use dot "." separated floating points
+export LC_NUMERIC="en_US.UTF-8"
+
 nChunks=%NUMCHUNKS%
 nMembers=%NUMMEMBERS%
 EXPID=%EXPID%
@@ -7,22 +10,20 @@ HPCROOTDIR=%HPCROOTDIR%
 ROOTDIR=%CURRENT_ROOTDIR%
 XIO_NUMPROC=%XIO_NUMPROC%
 
+SDATE=%SDATE%
+
 cd /esarchive/autosubmit/${EXPID}
 
-# Get info from expedf.conf file
-# Get starting date
-str=$(sed -n -e 's/^DATELIST* //p' conf/expdef_${EXPID}.conf)
-# Remove spaces and '=' sign
-SDATE=$(echo ${str#*=} | xargs)
-# Get member names (fc0 or fc00)
-str=$(sed -n -e 's/^MEMBERS* //p' conf/expdef_${EXPID}.conf)
-MEMBERS_name=( $(echo ${str#*=} | xargs) )
-
-#Set the default step to use to create the new configurations
-default_step=24
-
-# Need this to use dot "." separated floating points
-export LC_NUMERIC="en_US.UTF-8"
+# Create array to store the members names
+memberNames=()
+for ((mem = 0; mem <= nMembers; mem++)); do
+  memberNames+=("fc$(printf "%02d" $mem)")
+done
+# Create array to store the chunk names
+chunkNames=()
+for ((chunk = 1; chunk <= nChunks; chunk++)); do
+  chunkNames+=("$(printf "%03d" $chunk)")
+done
 
 # Function to get results from remote HPC platform
 # It loops over the number of members and chunks and rsync the results from the runtime directory (log files only)
@@ -36,7 +37,7 @@ do
       rm -rf ${lucia_dir}
     fi
     mkdir ${lucia_dir}
-    remote_dir=${EXPID}/${SDATE}/${MEMBERS_name[${mem}]}/runtime/log/$(printf '%03d' ${chunk})/
+    remote_dir=${EXPID}/${SDATE}/${memberNames[${mem}]}/runtime/log/${chunkNames[${chunk}]}/
     rsync -avz ${HPCUSER}@${HPCHOST}:${remote_dir} ${lucia_dir} || {
       echo "Error: Failed to rsync from ${HPCHOST}:${remote_dir} to ${lucia_dir}"
       exit 1
@@ -260,8 +261,11 @@ EOF
 
 TTS_ratio=0.5
 ETS_ratio=0.5
-min_step=16
 processes_per_node=128
+
+#Set the starting (default) and min step used to create the new configurations on the next lb iteration
+default_step=64
+min_step=16
  
 cd ${ROOTDIR}
 jobs_conf_file=${ROOTDIR}/conf/jobs_${EXPID}.conf
@@ -367,7 +371,7 @@ for (( mem=0; mem<${nMembers}; mem++ )); do
     num_members_without_new_config=$((num_members_without_new_config+1))
     members_without_new_config+="$mem "
     for ((chunk=1; chunk<=${nChunks}; chunk++)); do
-      tmp_job_name=${EXPID}_${SDATE}_${MEMBERS_name[${mem}]}_${chunk}_SIM_${ni}_${mem} 
+      tmp_job_name=${EXPID}_${SDATE}_${memberNames[${mem}]}_${chunk}_SIM_${ni}_${mem} 
       jobs_to_set_as_completed="${jobs_to_set_as_completed}${tmp_job_name}   COMPLETED\n"
     done
     
@@ -432,7 +436,7 @@ if [[ ${num_members_without_new_config} -eq ${nMembers} ]]; then
 
   # Stop the workflow without stopping the experiment by setting the next iteration status to SUSPENDED
   for ((mem=0; mem<${nMembers}; mem++ )); do
-    tmp_job_name=${EXPID}_${SDATE}_${MEMBERS_name[${mem}]}_1_SIM_${ni}_${mem}
+    tmp_job_name=${EXPID}_${SDATE}_${memberNames[${mem}]}_1_SIM_${ni}_${mem}
     echo ${tmp_job_name} "SUSPENDED" >> pkl/updated_list_${EXPID}.txt
   done
 
@@ -454,8 +458,6 @@ else
   # Set jobs that whould repeat a configuration to completed
   printf "${jobs_to_set_as_completed}" > /esarchive/autosubmit/${EXPID}/pkl/updated_list_${EXPID}.txt
 
-  ### Update the current iteration ###
-  echo $ni > current.lb.iteration
 fi
 
 # Remove runtime directories
@@ -472,6 +474,10 @@ do
 
   if ${remove_runtime};
   then
-    $(ssh ${HPCUSER}@${HPCHOST} "rm -rf ${HPCROOTDIR}/${SDATE}/${MEMBERS_name[${mem}]}/runtime");
+    module load ecaccess-webtoolkit/6.3.1 
+    ecaccess-file-delete -force ${HPCHOST}:${HPCROOTDIR}/${SDATE}/${memberNames[${mem}]}/runtime/ece.info
   fi
 done
+
+### Update the current iteration ###
+echo $ni > current.lb.iteration
