@@ -95,20 +95,21 @@ EOF
 done  # Resource configurations (members)
 
   # Create the TRANSFER job
-  post_job=$(cat << EOF
+  transfer_job=$(cat << EOF
 [TRANSFER_LUCIA]
-FILE = ${rootdir}/auto_lb_workflow/AS_jobs/hpc2020/get_lucia_jobs.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/hpc2020/get_lucia_jobs_hpc2020.sh
 DEPENDENCIES = ${post_lucia_dependencies}
 RUNNING = date
 SYNCHRONIZE = member
 WALLCLOCK = 00:30
 EC_QUEUE = ecs
 EOF
+);
 
   # Create the POST job
   post_job=$(cat << EOF
 [POST_LUCIA]
-FILE = ${rootdir}/auto_lb_workflow/AS_jobs/hpc2020/post_lucia_meluxina.tmpl.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/hpc2020/post_lucia_hpc2020.tmpl.sh
 DEPENDENCIES = TRANSFER_LUCIA
 RUNNING = date
 SYNCHRONIZE = member
@@ -117,9 +118,9 @@ PLATFORM = LOCAL
 EOF
 );
 
-scalability_job=$(cat << EOF
+  scalability_job=$(cat << EOF
 [SCALABILTY]
-FILE = ${rootdir}/auto_lb_workflow/AS_jobs/meluxina/scalability.tmpl.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/hpc2020/scalability.tmpl.sh
 DEPENDENCIES = POST_LUCIA
 RUNNING = once
 SYNCHRONIZE = member
@@ -128,7 +129,7 @@ PLATFORM = LOCAL
 EOF
 );
 
-jobs_str="${jobs_str}"$'\n\n'"${post_job}"$'\n\n'"${scalability_job}"
+jobs_str="${jobs_str}"$'\n\n'"${transfer_job}"'\n\n'"${post_job}"$'\n\n'"${scalability_job}"
 
 echo "${jobs_str}" > ${target_jobs_file}
 
