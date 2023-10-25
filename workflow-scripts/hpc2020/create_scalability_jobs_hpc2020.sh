@@ -129,7 +129,7 @@ PLATFORM = LOCAL
 EOF
 );
 
-jobs_str="${jobs_str}"$'\n\n'"${transfer_job}"'\n\n'"${post_job}"$'\n\n'"${scalability_job}"
+jobs_str="${jobs_str}"$'\n\n'"${transfer_job}"$'\n\n'"${post_job}"$'\n\n'"${scalability_job}"
 
 echo "${jobs_str}" > ${target_jobs_file}
 
