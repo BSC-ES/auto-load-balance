@@ -83,6 +83,7 @@ WALLCLOCK = 01:00
 PROCESSORS = total_nprocs_${i}
 THREADS = 1
 QUEUE = np
+EC_QUEUE = hpc
 CHECK = on_submission
 CUSTOM_DIRECTIVES = [ "#SBATCH --export=ALL,MY_IFS_NPROC=ATMIFS_nprocs_${i},MY_NEM_NPROC=oceanx_nprocs_${i}" ]
 EXCLUDED_MEMBERS = ${excluded_members}
@@ -103,6 +104,7 @@ RUNNING = date
 SYNCHRONIZE = member
 WALLCLOCK = 00:30
 EC_QUEUE = ecs
+QUEUE = ef
 EOF
 );
 

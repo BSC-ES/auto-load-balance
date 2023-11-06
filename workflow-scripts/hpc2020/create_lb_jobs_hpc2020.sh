@@ -101,6 +101,7 @@ WALLCLOCK = 02:00
 PROCESSORS = total_nproc_${it}_${i}
 THREADS = 1
 QUEUE = np
+EC_QUEUE = hpc
 CHECK = on_submission
 CUSTOM_DIRECTIVES = [ "#SBATCH --export=ALL,MY_IFS_NPROC=ATMIFS_nprocs_${it}_${i},MY_NEM_NPROC=oceanx_nprocs_${it}_${i}" ] 
 EXCLUDED_MEMBERS = ${excluded_members}
@@ -122,6 +123,7 @@ DEPENDENCIES = ${post_lucia_dependencies}
 RUNNING = date
 SYNCHRONIZE = member
 WALLCLOCK = 00:30
+QUEUE = ef
 EC_QUEUE = ecs
 EOF
 );
