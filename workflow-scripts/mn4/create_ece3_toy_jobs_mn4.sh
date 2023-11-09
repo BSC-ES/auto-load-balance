@@ -141,7 +141,7 @@ EOF
 
     lb_job=$(cat << EOF
 [LOAD_BALANCE_${lb_iteration}]
-FILE = templates/LOAD_BALANCE.tmpl.sh
+FILE = templates/load_balance.tmpl.sh
 DEPENDENCIES = POST_LUCIA_${lb_iteration}
 RUNNING = once
 SYNCHRONIZE = member
