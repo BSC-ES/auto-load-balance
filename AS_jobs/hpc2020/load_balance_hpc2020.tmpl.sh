@@ -289,7 +289,7 @@ previous_iteration=$((current_iteration-1))
 #fi
  
 # Get results from remote
-#get_results_from_remote
+get_results_from_remote
 
 # Load performance values from previous iteration
 for (( iter=0; iter<=${current_iteration}; iter++ ))
