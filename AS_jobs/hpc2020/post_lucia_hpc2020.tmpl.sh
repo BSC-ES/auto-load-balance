@@ -45,7 +45,7 @@ do
     # Load balance experiment
     if [ "$is_loadbalance_experiment" == true ]; then
       ci=$(cat ${ROOTDIR}/current.lb.iteration)
-      lucia_dir=${ROOTDIR}/lucia_logs_lb/iteration_${ci}
+      lucia_dir=${ROOTDIR}/lucia_logs_lb
       lucia_target_dir=${lucia_dir}/lucia_logs_${ci}_${mem}_${chunk}
     # Scalability experiment
     else
