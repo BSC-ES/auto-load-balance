@@ -289,7 +289,7 @@ if [[ ${current_iteration} -eq 0 ]]; then
 fi
  
 # Get results from remote
-get_results_from_remote
+# get_results_from_remote
 
 # Load performance values from previous iteration
 for (( iter=0; iter<=${current_iteration}; iter++ ))
