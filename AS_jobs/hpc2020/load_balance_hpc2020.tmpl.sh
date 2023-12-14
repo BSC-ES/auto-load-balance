@@ -283,10 +283,10 @@ new_nproc_config_file="nproc_config_${ni}"
 # Previous iteration
 previous_iteration=$((current_iteration-1))
 
-# Create lucia_dir directory on the first lb iteration
-if [[ ${current_iteration} -eq 0 ]]; then
-  mkdir ${lucia_dir}
-fi
+# Create lucia_dir directory on the first lb iteration (already done in POST_LUCIA)
+#if [[ ${current_iteration} -eq 0 ]]; then
+#  mkdir ${lucia_dir}
+#fi
  
 # Get results from remote
 # get_results_from_remote
