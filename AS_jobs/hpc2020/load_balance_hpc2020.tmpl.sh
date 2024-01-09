@@ -32,14 +32,14 @@ for ((mem=0; mem<${nMembers}; mem++));
 do
   for ((chunk=1; chunk<=${nChunks}; chunk++));
   do
-    lucia_dir=lucia_logs/lucia_logs_${current_iteration}_${mem}_${chunk}
-    if [[ -d ${lucia_dir} ]]; then
-      rm -rf ${lucia_dir}
+    lucia_target_dir=${lucia_dir}/lucia_logs_${current_iteration}_${mem}_${chunk}
+    if [[ -d ${lucia_target_dir} ]]; then
+      rm -rf ${lucia_target_dir}
     fi
-    mkdir ${lucia_dir}
+    mkdir ${lucia_target_dir}
     remote_dir=${EXPID}/${SDATE}/${memberNames[${mem}]}/runtime/log/${chunkNames[${chunk}]}/
-    rsync -avz ${HPCUSER}@${HPCHOST}:${remote_dir} ${lucia_dir} || {
-      echo "Error: Failed to rsync from ${HPCHOST}:${remote_dir} to ${lucia_dir}"
+    rsync -avz ${HPCUSER}@${HPCHOST}:${remote_dir} ${lucia_target_dir} || {
+      echo "Error: Failed to rsync from ${HPCHOST}:${remote_dir} to ${lucia_target_dir}"
       exit 1
     }
   done
@@ -283,13 +283,13 @@ new_nproc_config_file="nproc_config_${ni}"
 # Previous iteration
 previous_iteration=$((current_iteration-1))
 
-# Create lucia_dir directory if it does not exist
-#if [[ ! -d ${lucia_dir} ]]; then
-#    mkdir ${lucia_logs}
+# Create lucia_dir directory on the first lb iteration (already done in POST_LUCIA)
+#if [[ ${current_iteration} -eq 0 ]]; then
+#  mkdir ${lucia_dir}
 #fi
  
 # Get results from remote
-#get_results_from_remote
+# get_results_from_remote
 
 # Load performance values from previous iteration
 for (( iter=0; iter<=${current_iteration}; iter++ ))
