@@ -231,6 +231,30 @@ ssh meluxina
 mkdir project/scratch/p200191/u100xxx/
 ```
 
+### Error in prediction script whith scalability CSV files ending with a comma (',')
+
+```
+python main.py config.yaml
+
+Using a limitation of 81 processes at most.
+No information per timestep available. Assuming regular timestep lengths
+Traceback (most recent call last):
+  File "main.py", line 297, in <module>
+    optimal_result = new_brute_force(num_components, list_components_class_interpolated, max_nproc, show_plots)
+  File "/esarchive/autosubmit/a718/auto_lb_workflow/prediction-script/brute_force.py", line 277, in new_brute_force
+    nproc_c1, nproc_c2 = final_fitness.stack().idxmax()
+  File "/shared/earth/software/pandas/0.24.2-foss-2015a-Python-3.7.3/lib/python3.7/site-packages/pandas-0.24.2-py3.7-linux-x86_64.egg/pandas/core/series.py", line 1951, in idxmax
+    i = nanops.nanargmax(com.values_from_object(self), skipna=skipna)
+  File "/shared/earth/software/pandas/0.24.2-foss-2015a-Python-3.7.3/lib/python3.7/site-packages/pandas-0.24.2-py3.7-linux-x86_64.egg/pandas/core/nanops.py", line 76, in _f
+    return f(*args, **kwargs)
+  File "/shared/earth/software/pandas/0.24.2-foss-2015a-Python-3.7.3/lib/python3.7/site-packages/pandas-0.24.2-py3.7-linux-x86_64.egg/pandas/core/nanops.py", line 780, in nanargmax
+    result = values.argmax(axis)
+ValueError: attempt to get argmax of an empty sequence
+```
+
+Just **remove the comma** at the end of each line from the scalability CSV files
+
+
 # Auto-loadbalance
 
 You can reuse the experiment used for the auto-scalability or create a copy of it.
