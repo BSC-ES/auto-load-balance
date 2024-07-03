@@ -90,15 +90,15 @@ function setup_paths() {
 
 setup_paths
 cd ${RUN_dir}
-# module load python/3.6.1 # removed <MCF>
-set +xuve # added <MCF>
-module load intel/2023.2.0 # added <MCF>
-module load mkl/2023.2.0 # added <MCF>
-module load miniconda/24.1.2 # added <MCF>
-source /apps/GPP/MINICONDA/24.1.2/etc/profile.d/conda.sh # added <MCF>
-# export PYTHONPATH="/apps/GPP/MINICONDA/24.1.2/bin/python" # added <MCF>
-conda activate /gpfs/projects/bsc32/repository/apps/conda_envs/cmor_env_trunk # added <MCF>
-set -xuve # added <MCF>
+# module load python/3.6.1
+set +xuve
+module load intel/2023.2.0
+module load mkl/2023.2.0
+module load miniconda/24.1.2
+source /apps/GPP/MINICONDA/24.1.2/etc/profile.d/conda.sh
+# export PYTHONPATH="/apps/GPP/MINICONDA/24.1.2/bin/python"
+conda activate /gpfs/projects/bsc32/repository/apps/conda_envs/cmor_env_trunk
+set -xuve
 
 LUCIA=-3
 post_process_logs
