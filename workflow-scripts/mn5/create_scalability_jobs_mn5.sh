@@ -92,7 +92,7 @@ EOF
   # Create the POST job
   post_job=$(cat << EOF
 [POST_LUCIA_${i}]
-FILE = templates/post_lucia.tmpl.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/mn5/post_lucia.tmpl.sh
 PLATFORM = marenostrum4
 DEPENDENCIES = SIM_${i}
 RUNNING = member
@@ -110,7 +110,7 @@ done  # Resource configurations (members)
 
 scalability_job=$(cat << EOF
 [SCALABILTY]
-FILE = templates/scalability.tmpl.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/mn5/scalability.tmpl.sh
 DEPENDENCIES = ${scalability_dependencies}
 RUNNING = once
 SYNCHRONIZE = member

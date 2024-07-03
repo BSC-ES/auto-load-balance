@@ -93,7 +93,7 @@ EOF
     post_job=$(
       cat <<EOF
 [POST_LUCIA_${it}_${i}]
-FILE = templates/post_lucia.tmpl.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/mn5/post_lucia.tmpl.sh
 PLATFORM = marenostrum5
 DEPENDENCIES = SIM_${it}_${i}
 RUNNING = member
@@ -113,7 +113,7 @@ EOF
   lb_job=$(
     cat <<EOF
 [LOAD_BALANCE_${it}]
-FILE = templates/load_balance.tmpl.sh
+FILE = ${rootdir}/auto_lb_workflow/AS_jobs/mn5/load_balance.tmpl.sh
 DEPENDENCIES = ${lb_dependencies}
 RUNNING = once
 SYNCHRONIZE = member
