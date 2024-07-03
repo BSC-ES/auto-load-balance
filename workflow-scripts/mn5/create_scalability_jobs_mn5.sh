@@ -83,7 +83,6 @@ PROCESSORS = total_nprocs_${i}
 TASKS = 48
 THREADS = 1
 CHECK = on_submission
-#QUEUE = debug
 CUSTOM_DIRECTIVES = [ "#SBATCH --export=MY_IFS_NPROC=ATMIFS_nprocs_${i},MY_NEM_NPROC=oceanx_nprocs_${i}" ]
 EXCLUDED_MEMBERS = ${excluded_members}
 EOF
@@ -96,7 +95,7 @@ FILE = ${rootdir}/auto_lb_workflow/AS_jobs/mn5/post_lucia.tmpl.sh
 DEPENDENCIES = SIM_${i}
 RUNNING = member
 WALLCLOCK = 00:15
-QUEUE = debug
+QUEUE = gp_debug
 CHECK = true
 EXCLUDED_MEMBERS = ${excluded_members}
 EOF
