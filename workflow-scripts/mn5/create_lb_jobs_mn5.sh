@@ -94,7 +94,6 @@ EOF
       cat <<EOF
 [POST_LUCIA_${it}_${i}]
 FILE = ${rootdir}/auto_lb_workflow/AS_jobs/mn5/post_lucia.tmpl.sh
-PLATFORM = marenostrum5
 DEPENDENCIES = SIM_${it}_${i}
 RUNNING = member
 WALLCLOCK = 00:15
