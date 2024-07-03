@@ -78,7 +78,7 @@ do
 FILE = sources/runtime/autosubmit/ece-esm.sh
 DEPENDENCIES = ${SIM_dependencies}
 RUNNING = chunk
-WALLCLOCK = 01:00
+WALLCLOCK = 0:30
 PROCESSORS = total_nprocs_${i}
 CHECK = on_submission
 CUSTOM_DIRECTIVES = [ "#SBATCH --export=MY_IFS_NPROC=ATMIFS_nprocs_${i},MY_NEM_NPROC=oceanx_nprocs_${i}" ]
