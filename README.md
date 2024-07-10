@@ -23,23 +23,28 @@ Work done for MareNostrum4
 
 # Auto-scalability
 
-## Copy the experiment 
-For now, let's take "a6az" as a reference. I recommend you run everything on the Autosubmit machine (bscesautosubmit01.bsc.es)
+## Copy the experiment
+
+For now, let's take "a6az" as a reference. I recommend you run everything on the Autosubmit machine (bscesautosubmit01.bsc.es or bsceshub02.bsc.es).
 
 ```sh
-ssh autosubmit
+ssh bsceshub02
 module add autosubmit/3.15.0b-foss-2015a-Python-2.7.9
-module add git
-autosubmit expid -y a6az --HPC meluxina --description "test auto-scalability on Meluxina"
+autosubmit expid --copy a6az --HPC marenostrum5 --description "Test Auto-EC-Earth MN5"
 ```
+
 Save your **EXPID**
 
 Go to the experiment rootdir and clone the **auto_lb_workflow** repo
+
 ```sh
 cd /esarchive/autosubmit/EXPID
-git clone --recurse-submodules https://earth.bsc.es/gitlab/spalomas/auto_lb_workflow.git
+module add git
+git clone --recurse-submodules https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
 ```
+
 Inside this repo you will find:
+
 - **AS_jobs**: has the scripts for the new Autosubmit jobs (POST_LUCIA, SCALABILITY and LOAD_BALANCE)
 - **workflow-scripts**: useful scripts to create the jobs and their dependencies among other things
 - **lucia-alternative**: Python script to get the performance metrics of coupled ESMs using Oasis3-MCT
@@ -50,15 +55,19 @@ Inside this repo you will find:
 Create a file with the different nproc configurations to run in the experiment rootdir
 
 ```sh
-cd /esarchive/autosubmit/EXPID
+cd /esarchive/autosubmit/<EXPID>
 vim scalability_nproc_configs.txt
 ```
+
 For instance, it should contain something like this:
 
-    ATMIFS_nprocs=( 64 128 192 256 384 576 )
-    oceanx_nprocs=( 64 128 192 256 384 576 )
+```
+ATMIFS_nprocs=( 64 128 192 256 384 576 )
+oceanx_nprocs=( 64 128 192 256 384 576 )
+```
 
-### In expdef.conf
+### In `conf/expdef_*.conf`
+
 - 1 single start date
   - DATELIST = 19900201
 
@@ -69,9 +78,9 @@ For instance, it should contain something like this:
   - CHUNKS = 2
 
 - The branch must be this one for now. At some point Eric will merge it into trunk
-  - PROJECT_BRANCH = 1844-Porting_to_meluxina
+  - PROJECT_BRANCH = 1991-Porting_to_MN5
 
-### In proj.conf
+### In `conf/proj_*.conf`
 - We will use a placeholder for IFS and NEMO nproc:
   - NEM_NUMPROC = ${MY_NEM_NPROC}
   - IFS_NUMPROC = ${MY_IFS_NPROC}
@@ -115,19 +124,21 @@ https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/userguide
 Clone the sources
 
 ```sh
-cd /esarchive/autosubmit/EXPID
-autosubmit create EXPID
+cd /esarchive/autosubmit/<EXPID>
+autosubmit create <EXPID>
 ```
-Run the script to create the jobs and dependencies for the auto-scalability workflow in Meluxina. Note that it overwrittes the current jobs.conf, so make a backup just in case.
 
-    bash auto_lb_workflow/workflow-scripts/meluxina/create_scalability_jobs_meluxina.sh EXPID scalability_nproc_configs.txt 
+Run the script to create the jobs and dependencies for the auto-scalability workflow in MareNostrum 5. Note that it overwrittes the current jobs.conf, so make a backup just in case.
 
+```
+bash auto_lb_workflow/workflow-scripts/mn5/create_scalability_jobs_mn5.sh EXPID scalability_nproc_configs.txt 
+```
 
 The resulting job.conf should only contain the LOCAL_SETUP, SYNCHRONIZE, REMOTE_SETUP, SIM, POST_LUCIA and SCALABILITY jobs.
 
 At this point, you should see something like this in the AS GUI (the status of all jobs being WAITING):
 
-https://earth.bsc.es/autosubmitapp/experiment/a6az
+https://earth.bsc.es/autosubmittest/experiment/a6az/graph
 
 ## Run the experiment
 
@@ -332,8 +343,9 @@ cp nproc_config_0 /esarchive/autosubmit/EXPID
 Simmilarly to what we did for the auto-scalability workflow, we will first generate the list of jobs and their dependencies. The SIM jobs will use the number of resources defined in nproc_config_0
 
 ```sh
-bash auto_lb_workflow/workflow-scripts/meluxina/create_lb_jobs_meluxina.sh EXPID nproc_config_0
+bash auto_lb_workflow/workflow-scripts/mn5/create_lb_jobs_mn5.sh EXPID nproc_config_0
 ```
+
 ### Run the lb workflow
 
 Before running the workflow, we must **ensure that the number of members defined in the expdef_EXPID.conf equals to 5** (the number of initial resource configurations in nproc_config_0). Thus, you should have this:
