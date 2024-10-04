@@ -4,20 +4,18 @@
 # TODO: Description
 #
 
-import yaml, csv, os, subprocess, re
-import pandas as pd
-# import numpy as np
+import yaml, csv, subprocess
 
 
 # Autosubmit environment variables
-EXPID = str("a7py")
-NUMCHUNKS = int("2")
-NUMMEMBERS = int("5")
-DATELIST = str("20000101")
-HPCUSER = str("bsc335617")
-HPCHOST = str("glogin1.bsc.es")
-HPCROOTDIR = str("/gpfs/scratch/bsc32/bsc335617/a7py")
-ROOTDIR = str("/esarchive/autosubmit/a7py")
+EXPID = str("%EXPID%")
+NUMCHUNKS = int("%NUMCHUNKS%")
+NUMMEMBERS = int("%NUMMEMBERS%")
+DATELIST = str("%DATELIST%")
+HPCUSER = str("%HPCUSER%")
+HPCHOST = str("%HPCHOST%")
+HPCROOTDIR = str("%HPCROOTDIR%")
+ROOTDIR = str("%CURRENT_ROOTDIR%")
 
 # Globals
 AUTOLBDATADIR = f"{ROOTDIR}/auto_lb_data"
@@ -85,7 +83,6 @@ def load_metrics(ci, member, components):
     min_cpl_cost = float()
     max_cpl_cost = float()
 
-
     for k in components:
         components_sypd[k] = acc_sypd[k] / NUMCHUNKS
         components_chsy[k] = acc_chsy[k] / NUMCHUNKS
@@ -132,7 +129,7 @@ def lookup_history(nprocs_data, member, ci, candidate_nproc_min_cpl, candidate_n
     
     return match
 
-def get_fitness(ci, performance_results, TTS_ratio, ETS_ratio):
+def get_fitness(ci, performance_results, tts_ratio, ets_ratio):
     # Initialize variables
     min_sypd = 0
     max_sypd = 0
@@ -142,8 +139,8 @@ def get_fitness(ci, performance_results, TTS_ratio, ETS_ratio):
     # Loop on previous iterations
     for i in range(ci + 1):
         for m in range(NUMMEMBERS):
-            sypd = performance_results[f"Coupled_SYPD_{i}"][m]
-            chsy = performance_results[f"Coupled_CHSY_{i}"][m]
+            sypd = performance_results[f"coupled_sypd_{i}"][m]
+            chsy = performance_results[f"coupled_chsy_{i}"][m]
             print(f"sypd {sypd}")
             print(f"chsy {chsy}")
             if (i == 0) and (m == 0):
@@ -160,11 +157,11 @@ def get_fitness(ci, performance_results, TTS_ratio, ETS_ratio):
     for i in range(ci + 1):
         str_fitness = []
         for m in range(NUMMEMBERS):
-            sypd = performance_results[f"Coupled_SYPD_{i}"][m]
-            chsy = performance_results[f"Coupled_CHSY_{i}"][m]
+            sypd = performance_results[f"coupled_sypd_{i}"][m]
+            chsy = performance_results[f"coupled_chsy_{i}"][m]
             sypd_n = (sypd - min_sypd) / (max_sypd - min_sypd)
             chsy_n = 1 - (chsy - min_chsy) / (max_chsy - min_chsy)
-            f = sypd_n * TTS_ratio + chsy_n * ETS_ratio
+            f = sypd_n * tts_ratio + chsy_n * ets_ratio
             str_fitness.append((round(f, 4)))
         
         print(f"str_fitness {str_fitness}")
@@ -194,7 +191,7 @@ def load_configuration():
     with open(f"{AUTOLBDATADIR}/components.yaml", encoding="utf8") as f:
         content = yaml.safe_load(f)
     
-    return content["components"] + ["Coupled"], content["tts_ratio"], content["ets_ratio"], content["default_step"], content["min_step"]
+    return content["components"] + ["Coupled"], float(content["tts_ratio"]), float(content["ets_ratio"]), int(content["default_step"]), int(content["min_step"])
 
 def load_current_lb_iteration() -> int:
     """
@@ -267,7 +264,7 @@ def main():
         min_cpl_component, max_cpl_component, components_sypd, components_chsy, components_cpl_cost = load_metrics(ci, member, components)
 
         # Set the step to use, based on the one used in the previous iteration by the same member from the first component
-        step = default_step if ci == 0 else abs(nprocs_data[ci][components[0]][member] - nprocs_data[pi][components[0]][member])
+        step = int(default_step) if ci == 0 else int(abs(nprocs_data[ci][components[0]][member] - nprocs_data[pi][components[0]][member]))
         print(f"step {step}")
 
         candidate_nproc_min_cpl[member] = nprocs_data[ci][min_cpl_component][member]
@@ -283,9 +280,13 @@ def main():
 
         # While to find the new nproc config for the current member
         while (found == False) and (step >= min_step):
+            # Prevent negative steps
+            step = min(candidate_nproc_min_cpl[member], candidate_nproc_max_cpl[member], step)
+            
             candidate_nproc_min_cpl[member] += step
             candidate_nproc_max_cpl[member] -= step
 
+            print(f"step {step}")
             print(f"candidate_nproc_min_cpl[member] {[member]} {candidate_nproc_min_cpl[member]}")
             print(f"candidate_nproc_max_cpl[member] {[member]} {candidate_nproc_max_cpl[member]}")
 
@@ -295,20 +296,16 @@ def main():
             
             # If it is a new configuration, go on
             if match == False:
-                print(nprocs_data[ni][min_cpl_component][member])
-
-
                 nprocs_data[ni][min_cpl_component][member] = candidate_nproc_min_cpl[member]
                 nprocs_data[ni][max_cpl_component][member] = candidate_nproc_max_cpl[member]
                 found = True
             
-            # If it is not a new configuration, reduce the step and try again
+            # If it is not a new configuration, reduce the step and try again (integer division)
             else:
-                step /= 2
+                step //= 2
 
         print(f"nprocs_data {nprocs_data}")
         print(f"nprocs_data[ni] {nprocs_data[ni]}")
-        print(f"step {step}")
 
         # If could NOT find a new configuration for this member, use the previous nproc config and increment the num_members_without_new_config counter
         print(f"found {found}")
@@ -328,7 +325,7 @@ def main():
                 for sdate in DATELIST.split():
                     tmp_job_name = f"{EXPID}_{sdate}_fc{member:02d}_{chunk}_SIM_{ni}_{member}"
                 
-                jobs_to_set_as_completed += f"{tmp_job_name}   COMPLETED\n"
+                jobs_to_set_as_completed += f"{tmp_job_name} COMPLETED\n"
 
     # Save the current SYPD and CHSY to a file
     performance_metrics_yaml = {
@@ -351,15 +348,11 @@ def main():
     print(f"performance_results {performance_results}")
 
     # Update the fitness results with the new performance metrics
-    fitness_results = get_fitness(ci, performance_results, TTS_ratio, ETS_ratio)
+    fitness_results = get_fitness(ci, performance_results, tts_ratio, ets_ratio)
 
     # If it was not possible to find at least 1 new configuration to test, print the best result and stop the workflow
     if num_members_without_new_config == NUMMEMBERS:
-        print("""
-            ################################
-            Warning!! Not possible to find new configurations in any of the members. 
-            Exiting the auto-lb method....\n
-        """)
+        print("Warning!! Not possible to find new configurations in any of the members. Exiting the auto-lb method...")
 
         # Get the best config (max fitness) id (lb_iter and member)
         max_fitness = fitness_results[f"fitness_0"][0]
@@ -375,30 +368,15 @@ def main():
                     max_mem = m
 
         # Get the best configuration metrics
-        best_sypd = performance_results[f"Coupled_SYPD_{max_iter}"][max_mem]
-        best_chsy = performance_results[f"Coupled_CHSY_{max_iter}"][max_mem]
-        best_cpl_c = performance_results[f"Coupled_cost_{max_iter}"][max_mem]
+        best_sypd = performance_results[f"coupled_sypd_{max_iter}"][max_mem]
+        best_chsy = performance_results[f"coupled_chsy_{max_iter}"][max_mem]
+        best_cpl_c = performance_results[f"coupled_cost_{max_iter}"][max_mem]
         
         print(f"best_sypd {best_sypd}")
         print(f"best_chsy {best_chsy}")
         print(f"best_cpl_c {best_cpl_c}")
         
-        print(f"""
-            ----------------------------------------------------------------------------"
-            echo "The best configuration has been found (TTS={TTS_ratio}, ETS={ETS_ratio}):"
-        """)
-
-        c_best_nproc = 0
-
-        for k in components:
-            if (k == "Coupled") or (k == "RNFMAP"):
-                continue
-            
-            c_best_nproc_key = f"{k}_NPROC_{ci}"
-            print(f"c_best_nproc_key {c_best_nproc_key}")
-
-            c_best_nproc = nprocs_data.get(c_best_nproc_key, [])[max_mem]
-            print(f"c_best_nproc {c_best_nproc}")
+        print(f"The best configuration has been found (TTS={tts_ratio}, ETS={ets_ratio})")
 
         # Stop the workflow without stopping the experiment by setting the next iteration status to SUSPENDED
         for m in range(NUMMEMBERS):
@@ -413,10 +391,8 @@ def main():
     # If a new configuration has been found print it to a file and replace the nprocs on the jobs.conf file
     else:
         # Save the next nproc configurations to a file
-        # Filter keys by their ending value
-        nproc_next_filtered = {k: v for k, v in nprocs_data.items() if int(k.split('_')[-1]) == ni}
         with open(f"{AUTOLBDATADIR}/nproc_config_{ni}.yaml", 'w') as file:
-            yaml.dump(nproc_next_filtered, file, default_flow_style = False)
+            yaml.dump(nprocs_data[ni], file, default_flow_style = False)
         
         jobs_conf_file = f"{ROOTDIR}/conf/jobs_{EXPID}.conf"
         
@@ -427,20 +403,20 @@ def main():
                 if (k == "Coupled") or (k == "RNFMAP"):
                     continue
                 
-                component_next_nproc = nprocs_data[f"{k}_NPROC_{ni}"][m]
+                component_next_nproc = nprocs_data[ni][k][m]
                 print(f"component_next_nproc {component_next_nproc}")
 
                 # TODO: use Python's text replacement tools
-                subprocess.Popen(f""" sed -i "s/{k}_nprocs_{ni}_{m}/{component_next_nproc}/g" {jobs_conf_file} """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
+                subprocess.Popen(f""" sed -i "s/{k}_NPROC_{ni}_{m}/{component_next_nproc}/g" {jobs_conf_file} """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
                 
                 total_nproc += component_next_nproc
 
             # Set nprocs to allocate for the run
             # TODO: use Python's text replacement tools
             if TOY_MODEL:
-                subprocess.Popen(f""" sed -i "s/total_nproc_{ni}_{m}/{10}/g" {jobs_conf_file} """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
+                subprocess.Popen(f""" sed -i "s/TOTAL_NPROC_{ni}_{m}/{10}/g" {jobs_conf_file} """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
             else:
-                subprocess.Popen(f""" sed -i "s/total_nproc_{ni}_{m}/{total_nproc}/g" {jobs_conf_file} """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
+                subprocess.Popen(f""" sed -i "s/TOTAL_NPROC_{ni}_{m}/{total_nproc}/g" {jobs_conf_file} """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
 
         # Set jobs that whould repeat a configuration to completed
         with open(f"{ROOTDIR}/pkl/updated_list_{EXPID}.txt", 'w') as file:
@@ -464,7 +440,6 @@ def main():
         if remove_runtime:
             subprocess.Popen(f""" ssh {HPCUSER}@{HPCHOST} "rm --recursive --force {HPCROOTDIR}/{DATELIST.split()[0]}/fc{int(m):02d}/runtime" """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
 
-
     print("\nFINAL STATS")
     print(f"nprocs_data {nprocs_data}")
     print(f"performance_results {performance_results}")
@@ -474,8 +449,6 @@ def main():
     print(f"coupled_sypd_ci {coupled_sypd_ci}")
     print(f"coupled_chsy_ci {coupled_chsy_ci}")
     print(f"coupled_cost_ci {coupled_cost_ci}")
-
-    # 1/0
 
 
 if __name__ == '__main__':
