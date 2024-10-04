@@ -1,0 +1,66 @@
+[
+    [
+        {'components': {
+                1: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                2: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                3: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                }
+            }, 'coupled': {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0, 'fitness': 0
+            }, 'max_cpl_component': '', 'min_cpl_component': ''
+        },
+        {'components': {
+                1: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                2: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                3: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                }
+            }, 'coupled': {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0, 'fitness': 0
+            }, 'max_cpl_component': '', 'min_cpl_component': ''
+        },
+        {'components': {
+                1: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                2: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                3: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                }
+            }, 'coupled': {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0, 'fitness': 0
+            }, 'max_cpl_component': '', 'min_cpl_component': ''
+        }
+    ],
+    [
+        {'components': {
+                1: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                2: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                3: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                }
+            }, 'coupled': {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0, 'fitness': 0
+            }, 'max_cpl_component': '', 'min_cpl_component': ''
+        },
+        {'components': {
+                1: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                2: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                3: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                }
+            }, 'coupled': {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0, 'fitness': 0
+            }, 'max_cpl_component': '', 'min_cpl_component': ''
+        },
+        {'components': {
+                1: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                2: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                },
+                3: {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0
+                }
+            }, 'coupled': {'sypd': 0, 'cpl_cost': 0, 'chsy': 0, 'nproc': 0, 'fitness': 0
+            }, 'max_cpl_component': '', 'min_cpl_component': ''
+        }
+    ]
+]

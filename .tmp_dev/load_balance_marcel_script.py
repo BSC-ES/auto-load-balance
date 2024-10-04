@@ -218,8 +218,9 @@ def main():
     # Parameters
     TTS_ratio = 0.5
     ETS_ratio = 0.5
-    default_step = 56
-    min_step = 14
+    default_step = 4
+    min_step = 1
+    processes_per_node = 112
 
     jobs_conf_file = f"{ROOTDIR}/conf/jobs_{EXPID}.conf"
     lucia_dir = f"{ROOTDIR}/lucia_logs_lb"
@@ -323,7 +324,7 @@ def main():
             if new_nproc_key not in nprocs_data:
                 nprocs_data[new_nproc_key] = list([0] * NUMMEMBERS)
             
-            nprocs_data[new_nproc_key][member] = int(previous_nproc_value)
+            nprocs_data[new_nproc_key][member] = previous_nproc_value
 
         print(f"CHECKPOINT: nprocs_data {nprocs_data}")
 
@@ -347,8 +348,8 @@ def main():
 
             # If it is a new configuration, go on
             if is_match_with_previous_nproc_configuration == False:
-                nprocs_data[f"{min_cpl_component}_NPROC_{ni}"][member] = int(candidate_nproc_min_cpl[member])
-                nprocs_data[f"{max_cpl_component}_NPROC_{ni}"][member] = int(candidate_nproc_max_cpl[member])
+                nprocs_data[f"{min_cpl_component}_NPROC_{ni}"][member] = candidate_nproc_min_cpl[member]
+                nprocs_data[f"{max_cpl_component}_NPROC_{ni}"][member] = candidate_nproc_max_cpl[member]
                 new_nproc_config_found = True
             
             # If it is not a new configuration, reduce the step and try again
@@ -359,8 +360,8 @@ def main():
         print(f"new_nproc_config_found {new_nproc_config_found}")
         if new_nproc_config_found == False:
             print(f"Could not find a new configuration for lb iteration {ni} member {member}")
-            nprocs_data[f"{min_cpl_component}_NPROC_{ni}"][member] = int(min_cpl_nproc)
-            nprocs_data[f"{max_cpl_component}_NPROC_{ni}"][member] = int(max_cpl_nproc)
+            nprocs_data[f"{min_cpl_component}_NPROC_{ni}"][member] = min_cpl_nproc
+            nprocs_data[f"{max_cpl_component}_NPROC_{ni}"][member] = max_cpl_nproc
 
             num_members_without_new_config += 1
             print(f"num_members_without_new_config {num_members_without_new_config}")

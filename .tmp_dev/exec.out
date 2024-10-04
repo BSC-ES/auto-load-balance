@@ -1,0 +1,148 @@
+EXPID: a7py
+NUMCHUNKS: 2
+NUMMEMBERS: 5
+DATELIST: 20000101
+HPCUSER: bsc335617
+HPCHOST: glogin1.bsc.es
+HPCROOTDIR: /gpfs/scratch/bsc32/bsc335617/a7py
+ROOTDIR: /esarchive/autosubmit/a7py
+AUTOLBDATA: /esarchive/autosubmit/a7py/auto_lb_data
+components ['COMP1', 'COMP2', 'COMP3', 'Coupled']
+nprocs_data [{'COMP1': [480, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}]
+member 0
+table_columns ['component_name', 'nproc', 'number_ts', 'exec_time', 'waiting_time', 'interpo_time', 'sending_time', 'sypd', 'chsy', 'cpl_cost']
+num_lines 5
+values ['COMP1', '1', '88', '30.355', '114.884', '1.613', '0.070', '21.201', '1.132', '26.447']
+values ['COMP2', '1', '88', '16.881', '129.741', '0.274', '0.027', '38.125', '0.630', '29.504']
+values ['COMP3', '1', '88', '42.182', '104.100', '0.589', '0.050', '15.257', '1.573', '23.763']
+values ['Coupled', '3', '88', '146.922', '348.724', '2.476', '0.147', '4.380', '16.437', '79.713']
+table_columns ['component_name', 'nproc', 'number_ts', 'exec_time', 'waiting_time', 'interpo_time', 'sending_time', 'sypd', 'chsy', 'cpl_cost']
+num_lines 5
+values ['COMP1', '1', '88', '30.364', '115.112', '0.715', '0.062', '21.195', '1.132', '26.413']
+values ['COMP2', '1', '88', '16.787', '129.224', '0.218', '0.024', '38.337', '0.626', '29.507']
+values ['COMP3', '1', '88', '42.034', '103.707', '0.475', '0.037', '15.310', '1.568', '23.753']
+values ['Coupled', '3', '88', '146.253', '348.044', '1.407', '0.123', '4.400', '16.362', '79.673']
+acc_sypd {'COMP1': 42.396, 'COMP2': 76.462, 'COMP3': 30.567, 'Coupled': 8.780000000000001}
+acc_chsy {'COMP1': 2.264, 'COMP2': 1.256, 'COMP3': 3.141, 'Coupled': 32.799}
+acc_cpl_cost {'COMP1': 52.86, 'COMP2': 59.011, 'COMP3': 47.516000000000005, 'Coupled': 159.386}
+FINAL load_metrics
+Component with max cpl cost for member 0: COMP2 29.5055
+Component with min cpl cost for member 0: COMP3 23.758000000000003
+step 100
+candidate_nproc_min_cpl[member] [0] 1064
+candidate_nproc_max_cpl[member] [0] 212
+match False
+964
+nprocs_data [{'COMP1': [480, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [212, 288, 264, 240, 216], 'COMP3': [1064, 964, 964, 964, 964]}]
+nprocs_data[ni] {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [212, 288, 264, 240, 216], 'COMP3': [1064, 964, 964, 964, 964]}
+step 100
+found True
+member 1
+table_columns ['component_name', 'nproc', 'number_ts', 'exec_time', 'waiting_time', 'interpo_time', 'sending_time', 'sypd', 'chsy', 'cpl_cost']
+num_lines 5
+values ['COMP1', '1', '88', '30.261', '114.698', '1.715', '0.079', '21.267', '1.128', '26.460']
+values ['COMP2', '1', '88', '16.813', '129.646', '0.266', '0.027', '38.277', '0.627', '29.514']
+values ['COMP3', '1', '88', '42.091', '104.016', '0.605', '0.040', '15.290', '1.570', '23.773']
+values ['Coupled', '3', '88', '146.752', '348.360', '2.586', '0.147', '4.385', '16.418', '79.747']
+table_columns ['component_name', 'nproc', 'number_ts', 'exec_time', 'waiting_time', 'interpo_time', 'sending_time', 'sypd', 'chsy', 'cpl_cost']
+num_lines 5
+values ['COMP1', '1', '88', '31.225', '114.067', '2.384', '0.361', '20.611', '1.164', '26.302']
+values ['COMP2', '1', '88', '17.073', '130.447', '0.480', '0.038', '37.695', '0.637', '29.489']
+values ['COMP3', '1', '88', '42.323', '103.920', '1.722', '0.073', '15.206', '1.578', '23.804']
+values ['Coupled', '3', '88', '148.037', '348.435', '4.586', '0.471', '4.347', '16.562', '79.595']
+acc_sypd {'COMP1': 41.878, 'COMP2': 75.97200000000001, 'COMP3': 30.496, 'Coupled': 8.732}
+acc_chsy {'COMP1': 2.292, 'COMP2': 1.264, 'COMP3': 3.148, 'Coupled': 32.980000000000004}
+acc_cpl_cost {'COMP1': 52.762, 'COMP2': 59.003, 'COMP3': 47.577, 'Coupled': 159.34199999999998}
+FINAL load_metrics
+Component with max cpl cost for member 1: COMP2 29.5015
+Component with min cpl cost for member 1: COMP3 23.7885
+step 0
+nprocs_data [{'COMP1': [480, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [212, 288, 264, 240, 216], 'COMP3': [1064, 964, 964, 964, 964]}]
+nprocs_data[ni] {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [212, 288, 264, 240, 216], 'COMP3': [1064, 964, 964, 964, 964]}
+step 0
+found False
+Could not find a new configuration for lb iteration 2 member 1
+num_members_without_new_config 1
+members_without_new_config [1]
+member 2
+table_columns ['component_name', 'nproc', 'number_ts', 'exec_time', 'waiting_time', 'interpo_time', 'sending_time', 'sypd', 'chsy', 'cpl_cost']
+num_lines 5
+values ['COMP1', '1', '88', '30.482', '115.336', '1.646', '0.081', '21.113', '1.137', '26.447']
+values ['COMP2', '1', '88', '18.085', '129.157', '0.277', '0.027', '35.585', '0.674', '29.248']
+values ['COMP3', '1', '88', '42.189', '104.667', '0.648', '0.041', '15.254', '1.573', '23.802']
+values ['Coupled', '3', '88', '147.546', '349.161', '2.572', '0.149', '4.362', '16.507', '79.497']
+table_columns ['component_name', 'nproc', 'number_ts', 'exec_time', 'waiting_time', 'interpo_time', 'sending_time', 'sypd', 'chsy', 'cpl_cost']
+num_lines 5
+values ['COMP1', '1', '88', '30.307', '115.502', '0.753', '0.090', '21.235', '1.130', '26.445']
+values ['COMP2', '1', '88', '18.038', '128.372', '0.219', '0.024', '35.679', '0.673', '29.233']
+values ['COMP3', '1', '88', '42.070', '104.010', '0.510', '0.062', '15.298', '1.569', '23.771']
+values ['Coupled', '3', '88', '146.652', '347.884', '1.482', '0.176', '4.388', '16.407', '79.449']
+acc_sypd {'COMP1': 42.348, 'COMP2': 71.26400000000001, 'COMP3': 30.552, 'Coupled': 8.75}
+acc_chsy {'COMP1': 2.267, 'COMP2': 1.347, 'COMP3': 3.142, 'Coupled': 32.914}
+acc_cpl_cost {'COMP1': 52.891999999999996, 'COMP2': 58.481, 'COMP3': 47.573, 'Coupled': 158.946}
+FINAL load_metrics
+Component with max cpl cost for member 2: COMP2 29.2405
+Component with min cpl cost for member 2: COMP3 23.7865
+step 0
+nprocs_data [{'COMP1': [480, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [212, 288, 264, 240, 216], 'COMP3': [1064, 964, 964, 964, 964]}]
+nprocs_data[ni] {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [212, 288, 264, 240, 216], 'COMP3': [1064, 964, 964, 964, 964]}
+step 0
+found False
+Could not find a new configuration for lb iteration 2 member 2
+num_members_without_new_config 2
+members_without_new_config [1, 2]
+member 3
+table_columns ['component_name', 'nproc', 'number_ts', 'exec_time', 'waiting_time', 'interpo_time', 'sending_time', 'sypd', 'chsy', 'cpl_cost']
+num_lines 5
+values ['COMP1', '1', '88', '30.163', '115.853', '0.685', '0.061', '21.336', '1.125', '26.482']
+values ['COMP2', '1', '88', '17.990', '128.540', '0.210', '0.024', '35.774', '0.671', '29.247']
+values ['COMP3', '1', '88', '42.004', '104.245', '0.478', '0.036', '15.321', '1.566', '23.793']
+values ['Coupled', '3', '88', '146.763', '348.638', '1.372', '0.121', '4.385', '16.419', '79.523']
+table_columns ['component_name', 'nproc', 'number_ts', 'exec_time', 'waiting_time', 'interpo_time', 'sending_time', 'sypd', 'chsy', 'cpl_cost']
+num_lines 5
+values ['COMP1', '1', '88', '30.191', '116.051', '0.691', '0.070', '21.316', '1.126', '26.487']
+values ['COMP2', '1', '88', '18.040', '128.730', '0.209', '0.024', '35.675', '0.673', '29.243']
+values ['COMP3', '1', '88', '42.005', '104.467', '0.494', '0.037', '15.321', '1.566', '23.809']
+values ['Coupled', '3', '88', '147.002', '349.248', '1.393', '0.130', '4.378', '16.446', '79.539']
+acc_sypd {'COMP1': 42.652, 'COMP2': 71.449, 'COMP3': 30.642, 'Coupled': 8.763}
+acc_chsy {'COMP1': 2.251, 'COMP2': 1.344, 'COMP3': 3.132, 'Coupled': 32.865}
+acc_cpl_cost {'COMP1': 52.968999999999994, 'COMP2': 58.489999999999995, 'COMP3': 47.602000000000004, 'Coupled': 159.062}
+FINAL load_metrics
+Component with max cpl cost for member 3: COMP2 29.244999999999997
+Component with min cpl cost for member 3: COMP3 23.801000000000002
+step 0
+nprocs_data [{'COMP1': [480, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [212, 288, 264, 240, 216], 'COMP3': [1064, 964, 964, 964, 964]}]
+nprocs_data[ni] {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [212, 288, 264, 240, 216], 'COMP3': [1064, 964, 964, 964, 964]}
+step 0
+found False
+Could not find a new configuration for lb iteration 2 member 3
+num_members_without_new_config 3
+members_without_new_config [1, 2, 3]
+member 4
+table_columns ['component_name', 'nproc', 'number_ts', 'exec_time', 'waiting_time', 'interpo_time', 'sending_time', 'sypd', 'chsy', 'cpl_cost']
+num_lines 5
+values ['COMP1', '1', '88', '30.301', '118.084', '0.697', '0.363', '21.239', '1.130', '26.575']
+values ['COMP2', '1', '88', '22.691', '126.523', '0.208', '0.024', '28.362', '0.846', '28.272']
+values ['COMP3', '1', '88', '42.053', '106.888', '0.468', '0.036', '15.304', '1.568', '23.954']
+values ['Coupled', '3', '88', '149.446', '351.495', '1.374', '0.423', '4.306', '16.720', '78.801']
+table_columns ['component_name', 'nproc', 'number_ts', 'exec_time', 'waiting_time', 'interpo_time', 'sending_time', 'sypd', 'chsy', 'cpl_cost']
+num_lines 5
+values ['COMP1', '1', '88', '30.362', '118.190', '0.706', '0.143', '21.196', '1.132', '26.559']
+values ['COMP2', '1', '88', '22.700', '126.469', '0.208', '0.025', '28.351', '0.847', '28.269']
+values ['COMP3', '1', '88', '42.096', '106.772', '0.480', '0.055', '15.288', '1.570', '23.941']
+values ['Coupled', '3', '88', '149.402', '351.431', '1.394', '0.222', '4.308', '16.715', '78.769']
+acc_sypd {'COMP1': 42.435, 'COMP2': 56.712999999999994, 'COMP3': 30.592, 'Coupled': 8.614}
+acc_chsy {'COMP1': 2.2619999999999996, 'COMP2': 1.693, 'COMP3': 3.138, 'Coupled': 33.435}
+acc_cpl_cost {'COMP1': 53.134, 'COMP2': 56.541, 'COMP3': 47.894999999999996, 'Coupled': 157.57}
+FINAL load_metrics
+Component with max cpl cost for member 4: COMP2 28.2705
+Component with min cpl cost for member 4: COMP3 23.947499999999998
+step 0
+nprocs_data [{'COMP1': [480, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [312, 288, 264, 240, 216], 'COMP3': [964, 964, 964, 964, 964]}, {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [212, 288, 264, 240, 216], 'COMP3': [1064, 964, 964, 964, 964]}]
+nprocs_data[ni] {'COMP1': [580, 480, 480, 480, 480], 'COMP2': [212, 288, 264, 240, 216], 'COMP3': [1064, 964, 964, 964, 964]}
+step 0
+found False
+Could not find a new configuration for lb iteration 2 member 4
+num_members_without_new_config 4
+members_without_new_config [1, 2, 3, 4]
+performance_metrics_yaml {'coupled_sypd_1': [4.39, 4.37, 4.38, 4.38, 4.31], 'coupled_chsy_1': [16, 16, 16, 16, 17], 'coupled_cost_1': [79.69, 79.67, 79.47, 79.53, 78.78]}
