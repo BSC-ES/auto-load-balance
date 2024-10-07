@@ -28,24 +28,22 @@ class UnknownComponent(Exception):
     pass
 
 def load_metrics(ci, member, components):
+    acc_cpl_exec_time = dict()
+    acc_cpl_waiting_time = dict()
     acc_sypd = dict()
     acc_chsy = dict()
     acc_cpl_cost = dict()
-
+    
     for chunk in range(1, NUMCHUNKS + 1):
         table_file = f"{LUCIADIR}/lucia_logs_{ci}_{member}_{chunk}/lucia_lite_results/table.csv"
 
         # Get the header of the table and convert it to an array with the column names
         with open(table_file, 'r') as file:
             reader = csv.reader(file)
-
             table_columns = next(reader)  # Get the header of the table
             lines = list(reader)
             num_lines = len(lines) + 1  # Total number of lines - 2 (header and Coupled)
         
-        print(f"table_columns {table_columns}")
-        print(f"num_lines {num_lines}")
-
         # Iterate through each component
         for line_number in range(1, num_lines):  # Skip header, keep the tail with the coupled run metrics
             values = lines[line_number - 1]
@@ -58,56 +56,34 @@ def load_metrics(ci, member, components):
                 raise UnknownComponent(f""" Component "{k}" from lucia_logs is not defined in the configuration YAML. """)
             
             if chunk == 1:
+                acc_cpl_exec_time[k] = 0
+                acc_cpl_waiting_time[k] = 0
                 acc_sypd[k] = 0
                 acc_chsy[k] = 0
                 acc_cpl_cost[k] = 0
             
-            # Get the SYPD, CHSY and cpl_cost (partial coupling cost) for each component and accumulate the value for each chunk
+            # Get the times, SYPD, CHSY and cpl_cost (partial coupling cost) for each component and accumulate the value for each chunk
+            acc_cpl_exec_time[k] += float(values[3])
+            acc_cpl_waiting_time[k] += float(values[4])
             acc_sypd[k] += float(values[7])
             acc_chsy[k] += float(values[8])
             acc_cpl_cost[k] += float(values[9])
     
-    print(f"acc_sypd {acc_sypd}")
-    print(f"acc_chsy {acc_chsy}")
-    print(f"acc_cpl_cost {acc_cpl_cost}")
-
-    first = True
-
     # Compute the average of the Chunks for each component
+    components_exec_time = dict()
+    components_waiting_time = dict()
     components_sypd = dict()
     components_chsy = dict()
     components_cpl_cost = dict()
 
-    min_cpl_component = str()
-    max_cpl_component = str()
-    min_cpl_cost = float()
-    max_cpl_cost = float()
-
     for k in components:
+        components_exec_time[k] = acc_cpl_exec_time[k] / NUMCHUNKS
+        components_waiting_time[k] = acc_cpl_waiting_time[k] / NUMCHUNKS
         components_sypd[k] = acc_sypd[k] / NUMCHUNKS
         components_chsy[k] = acc_chsy[k] / NUMCHUNKS
         components_cpl_cost[k] = acc_cpl_cost[k] / NUMCHUNKS
 
-        # Get the slowest and fastest components ignoring the Coupled stats
-        if (k.lower() != "coupled") and (k.lower() != "rnfmap"):
-            if first:
-                min_cpl_component = k
-                max_cpl_component = k
-                min_cpl_cost = components_cpl_cost[k]
-                max_cpl_cost = components_cpl_cost[k]
-                first = False
-            else:
-                if components_cpl_cost[k] < min_cpl_cost:
-                    min_cpl_component = k
-                    min_cpl_cost = components_cpl_cost[k]
-                elif components_cpl_cost[k] > max_cpl_cost:
-                    max_cpl_component = k
-                    max_cpl_cost = components_cpl_cost[k]
-
-    print(f"FINAL load_metrics")
-    print(f"Component with max cpl cost for member {member}: {max_cpl_component} {max_cpl_cost}")
-    print(f"Component with min cpl cost for member {member}: {min_cpl_component} {min_cpl_cost}")
-    return min_cpl_component, max_cpl_component, components_sypd, components_chsy, components_cpl_cost
+    return components_exec_time, components_waiting_time, components_sypd, components_chsy, components_cpl_cost
 
 def lookup_history(nprocs_data, member, ci, candidate_nproc_min_cpl, candidate_nproc_max_cpl, min_cpl_component, max_cpl_component):
     # Is match with previous nproc configuration?
@@ -129,7 +105,7 @@ def lookup_history(nprocs_data, member, ci, candidate_nproc_min_cpl, candidate_n
     
     return match
 
-def get_fitness(ci, performance_results, tts_ratio, ets_ratio):
+def get_fitness(ci, performance_data, tts_ratio, ets_ratio):
     # Initialize variables
     min_sypd = 0
     max_sypd = 0
@@ -139,8 +115,8 @@ def get_fitness(ci, performance_results, tts_ratio, ets_ratio):
     # Loop on previous iterations
     for i in range(ci + 1):
         for m in range(NUMMEMBERS):
-            sypd = performance_results[f"coupled_sypd_{i}"][m]
-            chsy = performance_results[f"coupled_chsy_{i}"][m]
+            sypd = performance_data[f"coupled_sypd_{i}"][m]
+            chsy = performance_data[f"coupled_chsy_{i}"][m]
             print(f"sypd {sypd}")
             print(f"chsy {chsy}")
             if (i == 0) and (m == 0):
@@ -157,8 +133,8 @@ def get_fitness(ci, performance_results, tts_ratio, ets_ratio):
     for i in range(ci + 1):
         str_fitness = []
         for m in range(NUMMEMBERS):
-            sypd = performance_results[f"coupled_sypd_{i}"][m]
-            chsy = performance_results[f"coupled_chsy_{i}"][m]
+            sypd = performance_data[f"coupled_sypd_{i}"][m]
+            chsy = performance_data[f"coupled_chsy_{i}"][m]
             sypd_n = (sypd - min_sypd) / (max_sypd - min_sypd)
             chsy_n = 1 - (chsy - min_chsy) / (max_chsy - min_chsy)
             f = sypd_n * tts_ratio + chsy_n * ets_ratio
@@ -221,7 +197,6 @@ def load_nprocs_data(ci: int, ni: int) -> list:
     return nprocs_data
 
 def main():
-
     # Autosubmit environment variables
     print(f"EXPID: {EXPID}")
     print(f"NUMCHUNKS: {NUMCHUNKS}")
@@ -242,6 +217,7 @@ def main():
 
     # Get number of processes
     nprocs_data = load_nprocs_data(ci, ni)
+    print(f"nprocs_data {nprocs_data}")
 
     # Couter to store the number of members for which a new nproc configuration could not be found.
     # If equals to nMembers --> exit auto-lb method
@@ -251,29 +227,63 @@ def main():
 
     candidate_nproc_min_cpl = list([0] * NUMMEMBERS)
     candidate_nproc_max_cpl = list([0] * NUMMEMBERS)
+    coupled_exec_time_ci = list([0] * NUMMEMBERS)
+    coupled_waiting_time_ci = list([0] * NUMMEMBERS)
     coupled_sypd_ci = list([0] * NUMMEMBERS)
     coupled_chsy_ci = list([0] * NUMMEMBERS)
     coupled_cost_ci = list([0] * NUMMEMBERS)
-
-    print(f"nprocs_data {nprocs_data}")
 
     # Main loop: Iterate over each one of the members
     for member in range(NUMMEMBERS):
         print(f"member {member}")
         
-        min_cpl_component, max_cpl_component, components_sypd, components_chsy, components_cpl_cost = load_metrics(ci, member, components)
+        components_exec_time, components_waiting_time, components_sypd, components_chsy, components_cpl_cost = load_metrics(ci, member, components)
 
-        # Set the step to use, based on the one used in the previous iteration by the same member from the first component
-        step = int(default_step) if ci == 0 else int(abs(nprocs_data[ci][components[0]][member] - nprocs_data[pi][components[0]][member]))
-        print(f"step {step}")
+        # Get the slowest and fastest components ignoring the Coupled stats
+        min_cpl_component = str()
+        max_cpl_component = str()
+        min_cpl_cost = float()
+        max_cpl_cost = float()
+
+        first = True
+        for k in components:
+            if (k.lower() != "coupled") and (k.lower() != "rnfmap"):
+                if first:
+                    min_cpl_component = k
+                    max_cpl_component = k
+                    min_cpl_cost = components_cpl_cost[k]
+                    max_cpl_cost = components_cpl_cost[k]
+                    first = False
+                else:
+                    if components_cpl_cost[k] < min_cpl_cost:
+                        min_cpl_component = k
+                        min_cpl_cost = components_cpl_cost[k]
+                    elif components_cpl_cost[k] > max_cpl_cost:
+                        max_cpl_component = k
+                        max_cpl_cost = components_cpl_cost[k]
+
+        print(f"components_exec_time {components_exec_time}")
+        print(f"components_waiting_time {components_waiting_time}")
+        print(f"components_sypd {components_sypd}")
+        print(f"components_chsy {components_chsy}")
+        print(f"components_cpl_cost {components_cpl_cost}")
+
+        print(f"Component with max cpl cost for member {member}: {max_cpl_component} {max_cpl_cost}")
+        print(f"Component with min cpl cost for member {member}: {min_cpl_component} {min_cpl_cost}")
 
         candidate_nproc_min_cpl[member] = nprocs_data[ci][min_cpl_component][member]
         candidate_nproc_max_cpl[member] = nprocs_data[ci][max_cpl_component][member]
 
         # Get the SYPD and CHSY of the current iteration
-        coupled_sypd_ci[member] = round(components_sypd["Coupled"], 2)
-        coupled_chsy_ci[member] = round(components_chsy["Coupled"])
-        coupled_cost_ci[member] = round(components_cpl_cost["Coupled"], 2)
+        coupled_exec_time_ci[member] = round(components_sypd["Coupled"], 4)
+        coupled_waiting_time_ci[member] = round(components_sypd["Coupled"], 4)
+        coupled_sypd_ci[member] = round(components_sypd["Coupled"], 4)
+        coupled_chsy_ci[member] = round(components_chsy["Coupled"], 4)
+        coupled_cost_ci[member] = round(components_cpl_cost["Coupled"], 4)
+
+        # Set the step to use, based on the one used in the previous iteration by the same member from the first component
+        step = int(default_step) if ci == 0 else int(abs(nprocs_data[ci][components[0]][member] - nprocs_data[pi][components[0]][member]))
+        print(f"step {step}")
 
         # While a new nproc configurations has not been assigned (done) and the step to use is greater than min_step, look for new configurations not used in the past (new_nproc_config_found)
         found = False
@@ -309,7 +319,7 @@ def main():
 
         # If could NOT find a new configuration for this member, use the previous nproc config and increment the num_members_without_new_config counter
         print(f"found {found}")
-        if found == False:
+        if not found:
             print(f"Could not find a new configuration for lb iteration {ni} member {member}")
             nprocs_data[ni][min_cpl_component][member] = candidate_nproc_min_cpl[member]
             nprocs_data[ni][max_cpl_component][member] = candidate_nproc_max_cpl[member]
@@ -329,6 +339,8 @@ def main():
 
     # Save the current SYPD and CHSY to a file
     performance_metrics_yaml = {
+        f"coupled_exec_time_{ci}": coupled_exec_time_ci,
+        f"coupled_waiting_time_{ci}": coupled_waiting_time_ci,
         f"coupled_sypd_{ci}": coupled_sypd_ci,
         f"coupled_chsy_{ci}": coupled_chsy_ci,
         f"coupled_cost_{ci}": coupled_cost_ci
@@ -340,15 +352,13 @@ def main():
         yaml.dump(performance_metrics_yaml, file, default_flow_style = False)
 
     # Load all performance metrics before updating the fitness
-    performance_results = dict()
+    performance_data = dict()
     for i in range(ci + 1):
         with open(f"{AUTOLBDATADIR}/performance_results_{i}.yaml", 'r') as file:
-            performance_results = performance_results | yaml.safe_load(file) # Append dict to dict
-
-    print(f"performance_results {performance_results}")
+            performance_data = performance_data | yaml.safe_load(file) # Append dict to dict
 
     # Update the fitness results with the new performance metrics
-    fitness_results = get_fitness(ci, performance_results, tts_ratio, ets_ratio)
+    fitness_results = get_fitness(ci, performance_data, tts_ratio, ets_ratio)
 
     # If it was not possible to find at least 1 new configuration to test, print the best result and stop the workflow
     if num_members_without_new_config == NUMMEMBERS:
@@ -368,9 +378,9 @@ def main():
                     max_mem = m
 
         # Get the best configuration metrics
-        best_sypd = performance_results[f"coupled_sypd_{max_iter}"][max_mem]
-        best_chsy = performance_results[f"coupled_chsy_{max_iter}"][max_mem]
-        best_cpl_c = performance_results[f"coupled_cost_{max_iter}"][max_mem]
+        best_sypd = performance_data[f"coupled_sypd_{max_iter}"][max_mem]
+        best_chsy = performance_data[f"coupled_chsy_{max_iter}"][max_mem]
+        best_cpl_c = performance_data[f"coupled_cost_{max_iter}"][max_mem]
         
         print(f"best_sypd {best_sypd}")
         print(f"best_chsy {best_chsy}")
@@ -442,10 +452,9 @@ def main():
 
     print("\nFINAL STATS")
     print(f"nprocs_data {nprocs_data}")
-    print(f"performance_results {performance_results}")
-    print(f"jobs_to_set_as_completed {jobs_to_set_as_completed}")
-    print(f"candidate_nproc_min_cpl {candidate_nproc_min_cpl}")
-    print(f"candidate_nproc_max_cpl {candidate_nproc_max_cpl}")
+    print(f"performance_data {performance_data}")
+    print(f"coupled_exec_time_ci {coupled_exec_time_ci}")
+    print(f"coupled_waiting_time_ci {coupled_waiting_time_ci}")
     print(f"coupled_sypd_ci {coupled_sypd_ci}")
     print(f"coupled_chsy_ci {coupled_chsy_ci}")
     print(f"coupled_cost_ci {coupled_cost_ci}")
