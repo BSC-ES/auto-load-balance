@@ -85,25 +85,31 @@ def load_metrics(ci, member, components):
 
     return components_exec_time, components_waiting_time, components_sypd, components_chsy, components_cpl_cost
 
-def lookup_history(nprocs_data, member, ci, candidate_nproc_min_cpl, candidate_nproc_max_cpl, min_cpl_component, max_cpl_component):
-    # Is match with previous nproc configuration?
-    match = False
-
+def lookup_history(nprocs_data, member, ci, min_step, candidate_nproc_min_cpl, candidate_nproc_max_cpl, min_cpl_component, max_cpl_component):
+    """
+    Check if the candidate nproc configuration has to be tested or not.
+    Returns True if the candidates do not have to be tested, False otherwise.
+    """
     # Check if the new candidate config was not assigned on the same iteration
     for m in range(member):
         if (candidate_nproc_min_cpl[m] == candidate_nproc_min_cpl[member]) and (candidate_nproc_max_cpl[m] == candidate_nproc_max_cpl[member]):
-            match = True
+            return True
 
-    # Check that this config was not assigned in an old lb iteration
-    # Loop on previous iterations
+    # Check that this config was not assigned in an old lb iteration (loop on previous iterations)
     for i in range(ci + 1):
         # Loop all members
         for m in range(NUMMEMBERS):
             # Check if the new coupled nproc config matches with any of the ones triied before    
             if (candidate_nproc_min_cpl[member] == nprocs_data[i][min_cpl_component][m]) and (candidate_nproc_max_cpl[member] == nprocs_data[i][max_cpl_component][m]):  
-                match = True
+                return True
     
-    return match
+    # Check if difference of procs among candidates < min_step (discard the candidates) 
+    if abs(candidate_nproc_min_cpl[member] - candidate_nproc_max_cpl[member]) < min_step:
+        print("Check if difference of procs among candidates < min_step (discard the candidates)  TRUE")
+        print(f"abs(candidate_nproc_min_cpl[{member}] ({candidate_nproc_min_cpl[member]}) - candidate_nproc_max_cpl[{member}] ({candidate_nproc_max_cpl[member]})) < min_step ({min_step})")
+        return True
+
+    return False
 
 def get_fitness(ci, performance_data, tts_ratio, ets_ratio):
     # Initialize variables
@@ -164,7 +170,7 @@ def load_configuration():
     Load configuration parameters defined by the user.
     """
      # Get components name to create the metrics dictionary
-    with open(f"{AUTOLBDATADIR}/components.yaml", encoding="utf8") as f:
+    with open(f"{AUTOLBDATADIR}/config.yml", encoding="utf8") as f:
         content = yaml.safe_load(f)
     
     return content["components"] + ["Coupled"], float(content["tts_ratio"]), float(content["ets_ratio"]), int(content["default_step"]), int(content["min_step"])
@@ -173,8 +179,10 @@ def load_current_lb_iteration() -> int:
     """
     Load current lb iteration.
     """
-    with open(f"{AUTOLBDATADIR}/current.lb.iteration", 'r', encoding="utf8") as f:
-        ci = int(f.read())
+    with open(f"{AUTOLBDATADIR}/current_iteration.yml", encoding="utf8") as f:
+        content = yaml.safe_load(f)
+
+    ci = int(content['ci'])
 
     return ci, ci+1, ci-1
 
@@ -275,8 +283,8 @@ def main():
         candidate_nproc_max_cpl[member] = nprocs_data[ci][max_cpl_component][member]
 
         # Get the SYPD and CHSY of the current iteration
-        coupled_exec_time_ci[member] = round(components_sypd["Coupled"], 4)
-        coupled_waiting_time_ci[member] = round(components_sypd["Coupled"], 4)
+        coupled_exec_time_ci[member] = round(components_exec_time["Coupled"], 4)
+        coupled_waiting_time_ci[member] = round(components_waiting_time["Coupled"], 4)
         coupled_sypd_ci[member] = round(components_sypd["Coupled"], 4)
         coupled_chsy_ci[member] = round(components_chsy["Coupled"], 4)
         coupled_cost_ci[member] = round(components_cpl_cost["Coupled"], 4)
@@ -301,7 +309,7 @@ def main():
             print(f"candidate_nproc_max_cpl[member] {[member]} {candidate_nproc_max_cpl[member]}")
 
             # Check if the candidate nproc configuration has been already tested in the past
-            match = lookup_history(nprocs_data, member, ci, candidate_nproc_min_cpl, candidate_nproc_max_cpl, min_cpl_component, max_cpl_component)
+            match = lookup_history(nprocs_data, member, ci, min_step, candidate_nproc_min_cpl, candidate_nproc_max_cpl, min_cpl_component, max_cpl_component)
             print(f"match {match}")
             
             # If it is a new configuration, go on
@@ -360,46 +368,9 @@ def main():
     # Update the fitness results with the new performance metrics
     fitness_results = get_fitness(ci, performance_data, tts_ratio, ets_ratio)
 
-    # If it was not possible to find at least 1 new configuration to test, print the best result and stop the workflow
-    if num_members_without_new_config == NUMMEMBERS:
-        print("Warning!! Not possible to find new configurations in any of the members. Exiting the auto-lb method...")
-
-        # Get the best config (max fitness) id (lb_iter and member)
-        max_fitness = fitness_results[f"fitness_0"][0]
-        max_iter = 0
-        max_mem = 0
-
-        for i in range(ci + 1):
-            for m in range(NUMMEMBERS):
-                fitness = fitness_results[f"fitness_{i}"][m]
-                if fitness > max_fitness:
-                    max_fitness = fitness
-                    max_iter = i
-                    max_mem = m
-
-        # Get the best configuration metrics
-        best_sypd = performance_data[f"coupled_sypd_{max_iter}"][max_mem]
-        best_chsy = performance_data[f"coupled_chsy_{max_iter}"][max_mem]
-        best_cpl_c = performance_data[f"coupled_cost_{max_iter}"][max_mem]
-        
-        print(f"best_sypd {best_sypd}")
-        print(f"best_chsy {best_chsy}")
-        print(f"best_cpl_c {best_cpl_c}")
-        
-        print(f"The best configuration has been found (TTS={tts_ratio}, ETS={ets_ratio})")
-
-        # Stop the workflow without stopping the experiment by setting the next iteration status to SUSPENDED
-        for m in range(NUMMEMBERS):
-            for sdate in DATELIST.split():
-                tmp_job_name = f"{EXPID}_{sdate}_fc{m:02d}_1_SIM_{ni}_{m}"
-                with open(f"pkl/updated_list_{EXPID}.txt", 'a') as file: # append
-                    file.write(f"{tmp_job_name} SUSPENDED\n")
-
-        # TODO: Create a plot using dot (graphviz)
-        # create_plot
-    
     # If a new configuration has been found print it to a file and replace the nprocs on the jobs.conf file
-    else:
+    # Stopping condition
+    if num_members_without_new_config < NUMMEMBERS:
         # Save the next nproc configurations to a file
         with open(f"{AUTOLBDATADIR}/nproc_config_{ni}.yaml", 'w') as file:
             yaml.dump(nprocs_data[ni], file, default_flow_style = False)
@@ -435,8 +406,46 @@ def main():
         print(f"jobs_to_set_as_completed {jobs_to_set_as_completed}")
 
         # Update the current iteration
-        with open(f"{AUTOLBDATADIR}/current.lb.iteration", 'w') as file:
-            file.write(f"{ni}")
+        with open(f"{AUTOLBDATADIR}/current_iteration.yml", 'w') as file:
+            yaml.dump({"ci": ni}, file, default_flow_style = False)
+
+    # If it was not possible to find at least 1 new configuration to test, print the best result and stop the workflow
+    else:
+        print("Warning!! Not possible to find new configurations in any of the members. Exiting the auto-lb method...")
+
+        # Get the best config (max fitness) id (lb_iter and member)
+        max_fitness = fitness_results[f"fitness_0"][0]
+        max_iter = 0
+        max_mem = 0
+
+        for i in range(ci + 1):
+            for m in range(NUMMEMBERS):
+                fitness = fitness_results[f"fitness_{i}"][m]
+                if fitness > max_fitness:
+                    max_fitness = fitness
+                    max_iter = i
+                    max_mem = m
+
+        # Get the best configuration metrics
+        best_sypd = performance_data[f"coupled_sypd_{max_iter}"][max_mem]
+        best_chsy = performance_data[f"coupled_chsy_{max_iter}"][max_mem]
+        best_cpl_c = performance_data[f"coupled_cost_{max_iter}"][max_mem]
+        
+        print(f"best_sypd {best_sypd}")
+        print(f"best_chsy {best_chsy}")
+        print(f"best_cpl_c {best_cpl_c}")
+        
+        print(f"The best configuration has been found (TTS={tts_ratio}, ETS={ets_ratio})")
+
+        # Stop the workflow without stopping the experiment by setting the next iteration status to SUSPENDED
+        for m in range(NUMMEMBERS):
+            for sdate in DATELIST.split():
+                tmp_job_name = f"{EXPID}_{sdate}_fc{m:02d}_1_SIM_{ni}_{m}"
+                with open(f"pkl/updated_list_{EXPID}.txt", 'a') as file: # append
+                    file.write(f"{tmp_job_name} SUSPENDED\n")
+
+        # TODO: Create a plot using dot (graphviz)
+        # create_plot
 
     # Remove runtime directories
     for m in range(NUMMEMBERS):
