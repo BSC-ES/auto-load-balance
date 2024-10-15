@@ -33,7 +33,7 @@ prediction:
   ets_ratio: 0.5
   max_nproc: 2000
   interpolation: quadratic
-  show_plots: False
+  show_plots: false
   default_step: 56
   min_step: 14
 
@@ -56,13 +56,6 @@ prediction:
 
 # ignored_components:
 #   - RNFMAP
-
-# # Prediction script specific config
-# tts: 0.5
-# max_nproc: 2000
-# interpo_method: quadratic
-# show_plots: False
-# nproc_step: 24
 
 # # LB script specific config
 # lb_method: min_max

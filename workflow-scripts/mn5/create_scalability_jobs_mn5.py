@@ -115,6 +115,17 @@ def main():
         "PLATFORM": "LOCAL"
         }
 
+    # TODO: programmatically change parameters in conf/
+    # # Make changes to conf/expdef*.conf
+    # expdef = configparser.ConfigParser()
+    # expdef.optionxform = str
+    # expdef.read(f"conf/expdef_{expid}.conf")
+    # expdef["experiment"]["MEMBERS"] = "fcXX"
+
+    # # Write expdef to conf/expdef*.conf
+    # with open(f"conf/expdef_{expid}.conf", 'w') as file:
+    #     expdef.write(file)
+
     # Make a backup of the previous conf/jobs*.conf
     os.rename(f"conf/jobs_{expid}.conf", f"conf/jobs_{expid}.conf.bak")
     print(f"Backup created for jobs_{expid}.conf.bak")
@@ -122,7 +133,7 @@ def main():
     # Write the jobs to conf/jobs*.conf
     with open(f"conf/jobs_{expid}.conf", 'w') as file:
         jobs.write(file)
-    print(f"Jobs created successfully. Check conf/jobs_{expid}.conf")    
+    print(f"Jobs created successfully. Check conf/jobs_{expid}.conf")
     
 
 if __name__ == "__main__":
