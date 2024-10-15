@@ -4,7 +4,7 @@
 # TODO: Description
 #
 
-import yaml, sys, os, configparser
+import yaml, os, configparser
 
 class ArgsError(Exception):
     pass
@@ -13,18 +13,12 @@ class SizeError(Exception):
     pass
 
 def main():
-    if len(sys.argv) < 2:
-        raise ArgsError("Wrong arguments. Usage: python create_scalability_jobs.py")
-
-
-    with open(f"auto_lb_worflow/config.yml", encoding="utf8") as file:
+    with open(f"auto_lb_workflow/config.yml", encoding="utf8") as file:
         config_dt = yaml.safe_load(file)
 
-    expid = config_dt["expid"]
+    expid = config_dt["global"]["expid"]
     root = f"/esarchive/autosubmit/{expid}"
     scalability_dt = config_dt["autoscalability"]
-    print(scalability_dt)
-    1/0
     components = list(scalability_dt.keys()) # Components
     nprocs = list(scalability_dt.values()) # Configurations of processes to test
 
@@ -33,7 +27,7 @@ def main():
     if ln.count(ln[0]) == len(ln):
         nconf = ln[0]
     else:
-        raise SizeError("Components do not have the same number of configutations to test. Check 'scalability_nproc_configs.yml'.") # Number of configurations of processes to test
+        raise SizeError("Components do not have the same number of configutations to test. Check 'config.yml' -> autoscalability.") # Number of configurations of processes to test
 
     jobs = configparser.ConfigParser()
     jobs.optionxform = str # https://stackoverflow.com/questions/19359556/configparser-reads-capital-keys-and-make-them-lower-case
