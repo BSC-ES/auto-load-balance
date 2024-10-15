@@ -1,4 +1,4 @@
-# Table of contents
+# Table of contents <!-- omit in toc -->
 [TOC]
 
 # Useful links
@@ -13,57 +13,66 @@ Work done for MareNostrum4
 
 [AS GUI](https://earth.bsc.es/autosubmitapp/)
 
-[Auto-lb-workflow](https://earth.bsc.es/gitlab/spalomas/auto_lb_workflow)
+[Auto-lb-workflow](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow)
 
 [Lucia-alternative](https://earth.bsc.es/gitlab/es/lucia-alternative)
 
-[Prediction-script](https://earth.bsc.es/gitlab/spalomas/auto_lb_prediction_script)
+[Prediction-script](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_prediction_script)
 
 [Coupling workshop presentation (Auto-lb)](https://docs.google.com/presentation/d/1-ntfqM1j_omgDtvXoXupXXEpHZJnckdjeXRO-b0vk98/edit?usp=sharing)
 
 # Auto-scalability
 
-## Copy the experiment
+## Create the experiment
 
-For now, let's take "a6az" as a reference. I recommend you run everything on the Autosubmit machine (bscesautosubmit01.bsc.es or bsceshub02.bsc.es).
+For now, let's take "a6az" as a reference. SSH connect to the Hub (bsceshub02.bsc.es) and load Autosubmit.
 
 ```sh
 ssh bsceshub02
-module add autosubmit/3.15.0b-foss-2015a-Python-2.7.9
+module load autosubmit/3.15.18-foss-2021b-Python-2.7.18
 autosubmit expid --copy a6az --HPC marenostrum5 --description "Test Auto-EC-Earth MN5"
 ```
 
 Save your **EXPID**
 
-Go to the experiment rootdir and clone the **auto_lb_workflow** repo
+Go to the experiment rootdir and clone the **auto_lb_workflow** repo with submodules.
 
 ```sh
 cd /esarchive/autosubmit/EXPID
-module add git
 git clone --recurse-submodules https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
 ```
 
 Inside this repo you will find:
 
-- **AS_jobs**: has the scripts for the new Autosubmit jobs (POST_LUCIA, SCALABILITY and LOAD_BALANCE)
-- **workflow-scripts**: useful scripts to create the jobs and their dependencies among other things
-- **lucia-alternative**: Python script to get the performance metrics of coupled ESMs using Oasis3-MCT
-- **prediction-script**: tool to find the best combination of processes to use for each component in a coupled run given the individual scalability curves
+- **AS_jobs**: has the scripts for the new Autosubmit jobs (POST_LUCIA, SCALABILITY and LOAD_BALANCE).
+- **workflow-scripts**: useful scripts to create the jobs and their dependencies among other things.
+- **lucia-alternative**: Python script to get the performance metrics of coupled ESMs using Oasis3-MCT.
+- **prediction-script**: tool to find the best combination of processes to use for each component in a coupled run given the individual scalability curves.
+- **config.yml**: general parameters for auto-scalability and auto load-balance.
 
 ## Configure the experiment
 
-Create a file with the different nproc configurations to run in the experiment rootdir
+Set ```conf/auto_lb_workflow/config.yml``` with the proper global parameters abd set different nproc configurations to run in the experiment rootdir. It should contain something like this:
 
-```sh
-cd /esarchive/autosubmit/<EXPID>
-vim scalability_nproc_configs.txt
+```yaml
+global:
+  expid: a7py
 ```
 
-For instance, it should contain something like this:
-
-```
-ATMIFS_nprocs=( 64 128 192 256 384 576 )
-oceanx_nprocs=( 64 128 192 256 384 576 )
+```yaml
+autoscalability:
+  COMP1:
+    - 112
+    - 224
+    - 336
+  COMP2:
+    - 224
+    - 448
+    - 672
+  COMP3:
+    - 56
+    - 56
+    - 56
 ```
 
 ### In `conf/expdef_*.conf`
@@ -96,8 +105,7 @@ oceanx_nprocs=( 64 128 192 256 384 576 )
 
 - Here is where you change the outclass. And you may need to re-run the whole workflow for different outclasses:
   - BSC_OUTCLASS =
-  - CMIP6/ScenarioMIP/EC-EARTH-CC/cmip6-experiment-ScenarioMIP-ssp245
-  - CMIP6_OUTCLASS =
+  - CMIP6_OUTCLASS = CMIP6/ScenarioMIP/EC-EARTH-CC/cmip6-experiment-ScenarioMIP-ssp245
 
 - We keep the machinefiles to false for now, as it is still not working properly on both, Meluxina and HPC2020. But you should investigate this option specially for runs with LPJG:
   - USE_MACHINEFILE = FALSE
@@ -118,20 +126,19 @@ Remember to modify the **platforms.conf to add your credentials** and the usual 
 Check the auto-ecearth3 user guide for more info: 
 https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/userguide
 
-
 ## Create the experiment
 
-Clone the sources
+Clone the sources.
 
 ```sh
-cd /esarchive/autosubmit/<EXPID>
 autosubmit create <EXPID>
 ```
 
-Run the script to create the jobs and dependencies for the auto-scalability workflow in MareNostrum 5. Note that it overwrittes the current jobs.conf, so make a backup just in case.
+Run the script to create the jobs and dependencies for the auto-scalability workflow in MareNostrum 5.
 
-```
-bash auto_lb_workflow/workflow-scripts/mn5/create_scalability_jobs_mn5.sh EXPID scalability_nproc_configs.txt 
+```sh
+chmod +x auto_lb_workflow/workflow-scripts/mn5/create_scalability_jobs_mn5.py
+./auto_lb_workflow/workflow-scripts/mn5/create_scalability_jobs_mn5.py
 ```
 
 The resulting job.conf should only contain the LOCAL_SETUP, SYNCHRONIZE, REMOTE_SETUP, SIM, POST_LUCIA and SCALABILITY jobs.
@@ -151,7 +158,6 @@ You must follow what descrived in [the wiki](https://earth.bsc.es/gitlab/es/auto
 Regardless of the platform, you will end up submitting the job:
 
     nohup autosubmit run EXPID &
-
 
 ## Results
  In your experiment Rootdir you should find a directory called **lucia_logs_scalability** which contains the performance metrics for each simulation, and the scalability curve for each component in separate CSV files:
