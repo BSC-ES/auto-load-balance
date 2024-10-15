@@ -72,7 +72,7 @@ def main():
 
     # Populate SIM
     proj = configparser.ConfigParser()
-    proj.read(f"{root}/conf/proj_{expid}.conf")
+    proj.read(f"conf/proj_{expid}.conf")
     nprocs_xio = int(proj.get("common","XIO_NUMPROC")) # get XIOS processes defined in conf/proj*.conf
     nprocs_rnf = 1 # run-off processes
 
@@ -98,7 +98,7 @@ def main():
         excluded_members = list(range(nconf))
         excluded_members.pop(n)
         jobs[f"POST_LUCIA_{n}"] = {
-            "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/post_lucia.tmpl.sh", # TODO: unify templates with LB, use local version and adapt this script accordingly
+            "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/post_lucia.tmpl.sh", # TODO: unify post_lucia templates with LB, use local version (hub) and adapt this script accordingly
             "DEPENDENCIES": f"SIM_{n}",
             "RUNNING": "member",
             "WALLCLOCK": "00:15",
@@ -116,13 +116,13 @@ def main():
         }
 
     # Make a backup of the previous conf/jobs*.conf
-    os.rename(f"{root}/conf/jobs_{expid}.conf", f"{root}/conf/jobs_{expid}.conf.bak")
+    os.rename(f"conf/jobs_{expid}.conf", f"conf/jobs_{expid}.conf.bak")
     print(f"Backup created for jobs_{expid}.conf.bak")
 
     # Write the jobs to conf/jobs*.conf
-    with open(f"{root}/conf/jobs_{expid}.conf", 'w') as file:
+    with open(f"conf/jobs_{expid}.conf", 'w') as file:
         jobs.write(file)
-    print(f"Jobs created successfully. Check {root}/conf/jobs_{expid}.conf")    
+    print(f"Jobs created successfully. Check conf/jobs_{expid}.conf")    
     
 
 if __name__ == "__main__":
