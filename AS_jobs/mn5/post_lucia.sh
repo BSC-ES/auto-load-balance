@@ -49,7 +49,7 @@ function get_results_from_remote () {
             lucia_dir=${ROOTDIR}/lucia_logs_lb
             lucia_target_dir=${lucia_dir}/lucia_logs_${ci}_${member_n}_${chunk}
         else
-            lucia_dir=${ROOTDIR}/lucia_logs_scalability
+            lucia_dir=${AUTOLBDATADIR}/lucia_logs_scalability
             lucia_target_dir=${lucia_dir}/lucia_logs_${member_n}_${chunk}
         fi
 
@@ -77,10 +77,10 @@ function post_process_lucia_lite_logs() {
         lucia_log=${lucia_target_dir}/lucia_logs.out
         data_path=${lucia_target_dir}
         method="average"
-        ignore_init_ts=5
-        ignore_end_ts=5
-        num_ts_print=16
-        components_to_ignore=""
+        ignore_init_ts=30
+        ignore_end_ts=30
+        num_ts_print=128
+        components_to_ignore="RNFMAP"
         args=" --data_path ${data_path} ${method} ${ignore_init_ts} ${ignore_end_ts} ${num_ts_print} --components_to_ignore ${components_to_ignore}"
         echo "Starting lucia_lite analysis"
         python ${lucia_script_file} ${args} > ${lucia_log}
@@ -93,7 +93,10 @@ function post_process_lucia_lite_logs() {
 
 main() {
     # Load modules
-    source $ROOTDIR/proj/toy-model/sources/ece3-toy-model/bsceshub02.env
+    source $ROOTDIR/auto_lb_workflow/dependencies/bsceshub02.env
+
+    # Create auto_lb_data directory to contain all auto-lb generated files
+    mkdir -p ${AUTOLBDATADIR}
 
     # Get results from remote and execute Lucia-lite
     post_process_logs

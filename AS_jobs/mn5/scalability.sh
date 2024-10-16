@@ -1,21 +1,24 @@
 HPCUSER=%HPCUSER%
 HPCHOST=%HPCHOST%
 HPCROOTDIR=%HPCROOTDIR%
+ROOTDIR=%CURRENT_ROOTDIR%
 EXPID=%EXPID%
-str=$(sed -n -e 's/^DATELIST* //p' conf/expdef_${EXPID}.conf)
-# Remove spaces and '=' sign
-SDATE=$(echo ${str#*=} | xargs)
+
+# Globals
+AUTOLBDATADIR="${ROOTDIR}/auto_lb_data"
+
+cd ${AUTOLBDATADIR}
 
 # Get metrics from remote
 set -xuve
-for file in $(ls -rt /esarchive/autosubmit/a7ug/lucia_logs_scalability/lucia_logs_*/lucia_lite_results/table.csv); do
+for file in $(ls -rt lucia_logs_scalability/lucia_logs_*/lucia_lite_results/table.csv); do
     tmp_filename=tmp_scalability_table.csv
     rsync -avz ${file} ${tmp_filename}
     {
         read
-        while IFS=, read -r component_name nproc number_ts exec_time waiting_time interpo_time SYPD CHPSY cpl_cost
+        while IFS=, read -r component_name nproc number_ts exec_time waiting_time interpo_time sending_time sypd chsy cpl_cost
         do
-            echo "${nproc},${SYPD}" >> ${component_name}_scalability.csv
+            echo "${nproc},${sypd}" >> scalability_${component_name}.csv
         done
     } < ${tmp_filename}
 
@@ -24,11 +27,13 @@ done
 
 
 # Sort and average of the results
-for f in *_scalability.csv; do
+for f in scalability_*.csv; do
 
     sort -t"," -k1n,1 ${f} >  sorted_${f}
     awk -F, 'BEGIN { OFS=","} {if (!keys[$1]) {keys[$1] = 1}; for (i=2;i<=NF;i++){array[$1,i]+=$i}; count[$1]+=1}END{for (i in keys) {printf ("%s,", i); for (j=2;j<=NF;j++) {printf ("%.2f", array[i,j]/count[i])}; printf ("%s","\n")}}' sorted_${f} > ${f}
 
     rm  sorted_${f}
-    sed -i '1s/^/nproc,SYPD\n/' ${f}
+    sed -i '1s/^/nproc,sypd\n/' ${f}
 done
+
+cd ${ROOTDIR}
