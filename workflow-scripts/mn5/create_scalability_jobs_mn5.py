@@ -98,19 +98,18 @@ def main():
         excluded_members = list(range(nconf))
         excluded_members.pop(n)
         jobs[f"POST_LUCIA_{n}"] = {
-            "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/post_lucia.sh",
+            "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/post_lucia.tmpl.sh", # TODO: unify post_lucia templates with LB, use local version (hub) and adapt this script accordingly
             "DEPENDENCIES": f"SIM_{n}",
             "RUNNING": "member",
             "WALLCLOCK": "00:15",
             "CHECK": "true",
-            "EXCLUDED_MEMBERS": f"{excluded_members}".replace('[','').replace(']','').replace(' ',''),
-            "PLATFORM": "LOCAL"
+            "EXCLUDED_MEMBERS": f"{excluded_members}".replace('[','').replace(']','').replace(' ','')
             }
 
     # Populate SCALABILTY
     jobs["SCALABILTY"] = {
-        "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/scalability.sh",
-        "DEPENDENCIES": f"""{[k for k in jobs if "POST_LUCIA_" in k]}""".replace('[','').replace(']','').replace("'",''),
+        "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/scalability.tmpl.sh",
+        "DEPENDENCIES": f"""{[k for k in jobs if "POST_LUCIA_" in k]}""".replace('[','').replace(']','').replace("'",'').replace(",",''),
         "RUNNING": "once",
         "SYNCHRONIZE": "member",
         "PLATFORM": "LOCAL"
@@ -128,8 +127,11 @@ def main():
     #     expdef.write(file)
 
     # Make a backup of the previous conf/jobs*.conf
-    os.rename(f"conf/jobs_{expid}.conf", f"conf/jobs_{expid}.conf.bak")
-    print(f"Backup created for jobs_{expid}.conf.bak")
+    try:
+        os.rename(f"conf/jobs_{expid}.conf", f"conf/jobs_{expid}.conf.bak")
+        print(f"Backup created for jobs_{expid}.conf.bak")
+    except:
+        pass
 
     # Write the jobs to conf/jobs*.conf
     with open(f"conf/jobs_{expid}.conf", 'w') as file:
