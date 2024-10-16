@@ -8,9 +8,9 @@ SDATE=$(echo ${str#*=} | xargs)
 
 # Get metrics from remote
 set -xuve
-for file in $(ssh ${HPCUSER}@${HPCHOST} "ls -rt ${HPCROOTDIR}/${SDATE}/fc*/runtime/log/*/lucia_lite_results/table.csv"); do
+for file in $(ls -rt /esarchive/autosubmit/a7ug/lucia_logs_scalability/lucia_logs_*/lucia_lite_results/table.csv); do
     tmp_filename=tmp_scalability_table.csv
-    rsync -avz ${HPCUSER}@${HPCHOST}:${file} ${tmp_filename}
+    rsync -avz ${file} ${tmp_filename}
     {
         read
         while IFS=, read -r component_name nproc number_ts exec_time waiting_time interpo_time SYPD CHPSY cpl_cost
@@ -32,5 +32,3 @@ for f in *_scalability.csv; do
     rm  sorted_${f}
     sed -i '1s/^/nproc,SYPD\n/' ${f}
 done
-
-
