@@ -93,7 +93,7 @@ function post_process_lucia_lite_logs() {
 
 main() {
     # Load modules
-    source $ROOTDIR/auto_lb_workflow/dependencies/bsceshub02.env
+    source $ROOTDIR/auto_lb_workflow/bsceshub02.env
 
     # Create auto_lb_data directory to contain all auto-lb generated files
     mkdir -p ${AUTOLBDATADIR}
