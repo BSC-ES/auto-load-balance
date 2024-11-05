@@ -1,476 +1,418 @@
-#!/shared/earth/easybuild/rocky/8.4/x86_64/software/ESMValTool/2.11.0/bin/python
+import pandas as pd
+import yaml
+import subprocess
 
-#
-# TODO: Description
-#
+EXPID = "%EXPID%"
 
-import yaml, csv, subprocess
+LUCIA = "%LUCIA%"
+NCHUNKS = int("%NUMCHUNKS%")
+NMEMBERS = int("%NUMMEMBERS%")
+SDATE = "%DATELIST%"
 
+HPCUSER = "%HPCUSER%"
+HPCHOST = "%HPCHOST%"
+DT_HOST = "%DT_HOST%"
+DT_USER = "%DT_USER%"
 
-# Autosubmit environment variables
-EXPID = str("%EXPID%")
-NUMCHUNKS = int("%NUMCHUNKS%")
-NUMMEMBERS = int("%NUMMEMBERS%")
-DATELIST = str("%DATELIST%")
-HPCUSER = str("%HPCUSER%")
-HPCHOST = str("%HPCHOST%")
-HPCROOTDIR = str("%HPCROOTDIR%")
-ROOTDIR = str("%CURRENT_ROOTDIR%")
+HPCROOTDIR = "%HPCROOTDIR%"
+ROOTDIR = "%CURRENT_ROOTDIR%"
+PROJDEST = "%PROJECT_DESTINATION%"
 
-# Globals
-AUTOLBDATADIR = f"{ROOTDIR}/auto_lb_data"
-LUCIADIR = f"{ROOTDIR}/lucia_logs_lb"
+MODEL = "%MODEL%"
 
-# TODO: how to get this parameter
-TOY_MODEL = True
+def dictionary_pointer(dictionary, address):
+    """
+    It creates the proper dictionary structure according to an address provided.
+    In case the proper structure already exists it only retrieves it.
+    :param dictionary:
+    :param address:
+    :return: dictionary section
+    """
 
-class UnknownComponent(Exception):
+    def initialize_dictionary_section(d, section):
+        return d[section]
+
+    for step in address:
+        dictionary = initialize_dictionary_section(dictionary, step)
+    return dictionary
+
+class NotValidMethod(Exception):
     pass
 
-def load_metrics(ci, member, components):
-    acc_cpl_exec_time = dict()
-    acc_cpl_waiting_time = dict()
-    acc_sypd = dict()
-    acc_chsy = dict()
-    acc_cpl_cost = dict()
-    
-    for chunk in range(1, NUMCHUNKS + 1):
-        table_file = f"{LUCIADIR}/lucia_logs_{ci}_{member}_{chunk}/lucia_lite_results/table.csv"
+class LB:
+    """
+    Class that contains different load balancing methods for multi-component applications.
 
-        # Get the header of the table and convert it to an array with the column names
-        with open(table_file, 'r') as file:
-            reader = csv.reader(file)
-            table_columns = next(reader)  # Get the header of the table
-            lines = list(reader)
-            num_lines = len(lines) + 1  # Total number of lines - 2 (header and Coupled)
+    :ivar nmem: number of workflow's members  
+    :ivar nchunks: number of workflow's chunks
+    :ivar root_dir: current experiment root directory
+    :ivar ci: current iteration, starting from 0
+    :ivar ni: next iteration, ci + 1
+    :ivar metrics: matrix with ni + 1 rows and nmem columns containing a the member metrics dictionary
+    in each cell 
+    :ivar fastest_config: (i, j) indexes of the metrics matrix containing the fastest configuration
+    :ivar component_names: list of components run in the experiment
+    """
+    def __init__(self, nmem : int, nchunks: int, root_dir : str, ci: int):
+        self.ci = ci
+        self.ni = ci + 1
+        self.root_dir = root_dir
+        self.nmem = nmem
+        self.nchunks = nchunks
+        self.metrics = None
+        self.fastest_config = None
+        self.component_names = None
+
+
+    def load_metrics(self) -> None:
+        """
+        Loads the metrics for all self.nmembers and all iterations up to self.ci
+        :post The self.metrics data structure contains all data for all members and iterations
+        :return None
+        """
+        lucia_dir = f"{self.root_dir}/lucia_logs_lb"
+
+        # Get components name to create the metrics dictionary
+        components_config_0 = {}
+        with open(f"{self.root_dir}/nproc_config_0.yml", encoding="utf8") as nproc_config_f:
+            components_config_0 = yaml.safe_load(nproc_config_f)
+        self.component_names = list(components_config_0.keys())
+
+        # Create the metrics dict with an extra element for the next iteration
+        self.metrics = [
+            [{
+                "components": {k: {"sypd": 0, "cpl_cost": 0, "chsy": 0, "nproc": 0} for k in self.component_names},
+                "coupled": {"sypd": 0, "cpl_cost": 0, "chsy": 0, "nproc": 0, "fitness": 0},
+                "max_cpl_component": "",
+                "min_cpl_component": "" 
+            } for _ in range(self.nmem)] for _ in range(self.ni + 1)]
+
+        for it in range(self.ni):
+            components_config = {}
+            with open(f"{self.root_dir}/nproc_config_{it}.yml", encoding="utf8") as nproc_config_f:
+                components_config = yaml.safe_load(nproc_config_f)
+                print(components_config)
+
+            for mem in range(self.nmem):
+                for component in components_config:
+                    member_nproc = components_config[component][mem]
+                    self.metrics[it][mem]["components"][component]["nproc"] = member_nproc
+                    self.metrics[it][mem]["coupled"]["nproc"] += member_nproc
+
+            for mem in range(self.nmem):
+                max_cpl_cost = 0
+                min_cpl_cost = float("inf")
+                for chunk in range(self.nchunks):
+                    table_fn = f"{lucia_dir}/lucia_logs_{it}_{mem}_{chunk + 1}/lucia_lite_results/table.csv"
+                    table = pd.read_csv(table_fn, delimiter=",", header=0)
+                    for i, component in enumerate(table["component_name"]):                        
+                        if component == "Coupled":
+                            component_dict = dictionary_pointer(self.metrics[it][mem], ["coupled"])
+                        # Ignore component if it is not in the processors config file
+                        elif not component in self.component_names:
+                            continue
+                        else:
+                            component_dict = dictionary_pointer(self.metrics[it][mem], ["components", component])
+
+                        component_dict["sypd"] += table["sypd"][i]
+                        component_dict["cpl_cost"] += table["cpl_cost"][i]
+                        component_dict["chsy"] += table["chsy"][i]
+
+                        if chunk == self.nchunks - 1:
+                            component_dict["sypd"] /= self.nchunks
+                            component_dict["cpl_cost"] /= self.nchunks
+                            component_dict["chsy"] /= self.nchunks
+                            if component != "Coupled":
+                                if component_dict["cpl_cost"] < min_cpl_cost:
+                                    self.metrics[it][mem]["min_cpl_component"] = component
+                                    min_cpl_cost = component_dict["cpl_cost"]
+                                if component_dict["cpl_cost"] > max_cpl_cost:
+                                    self.metrics[it][mem]["max_cpl_component"] = component
+                                    max_cpl_cost = component_dict["cpl_cost"]
+
+                if it == self.ci:
+                    mem_max_component = self.metrics[it][mem]["max_cpl_component"]
+                    mem_max_cpl_cost = self.metrics[it][mem]["components"][mem_max_component]["cpl_cost"]
+                    mem_min_component = self.metrics[it][mem]["min_cpl_component"]
+                    mem_min_cpl_cost = self.metrics[it][mem]["components"][mem_min_component]["cpl_cost"]
+
+                    print(f"{mem}: Max cpl cost component: {mem_max_component} with {mem_max_cpl_cost}")
+                    print(f"{mem}: Min cpl cost component: {mem_min_component} with {mem_min_cpl_cost}")
         
-        # Iterate through each component
-        for line_number in range(1, num_lines):  # Skip header, keep the tail with the coupled run metrics
-            values = lines[line_number - 1]
-            print(f"values {values}")
+    def compute_fitness(self, tts: float = 0.5, ets: float = 0.5) -> None:
+        """
+        Computes the fitness for all members and iterations
+        :param tts: Time To Solution ratio 
+        :param ets: Energy To Solution ratio
+        :pre The metrics data structure must be setup
+        :post Each metrics[iteration][member]["coupled"]["fitness"] contains its fitness
+        :return None
+        """
+        max_chsy = max_sypd = 0
+        min_chsy = min_sypd = float("inf")
 
-            # Get the component name from the first column and store it in an array
-            k = values[0]
-            
-            if k not in components:
-                raise UnknownComponent(f""" Component "{k}" from lucia_logs is not defined in the configuration YAML. """)
-            
-            if chunk == 1:
-                acc_cpl_exec_time[k] = 0
-                acc_cpl_waiting_time[k] = 0
-                acc_sypd[k] = 0
-                acc_chsy[k] = 0
-                acc_cpl_cost[k] = 0
-            
-            # Get the times, SYPD, CHSY and cpl_cost (partial coupling cost) for each component and accumulate the value for each chunk
-            acc_cpl_exec_time[k] += float(values[3])
-            acc_cpl_waiting_time[k] += float(values[4])
-            acc_sypd[k] += float(values[7])
-            acc_chsy[k] += float(values[8])
-            acc_cpl_cost[k] += float(values[9])
-    
-    # Compute the average of the Chunks for each component
-    components_exec_time = dict()
-    components_waiting_time = dict()
-    components_sypd = dict()
-    components_chsy = dict()
-    components_cpl_cost = dict()
+        for it in range(self.ni):
+            for mem in range(self.nmem):
+                max_chsy = max(self.metrics[it][mem]["coupled"]["chsy"], max_chsy)
+                max_sypd = max(self.metrics[it][mem]["coupled"]["sypd"], max_sypd)
+                min_chsy = min(self.metrics[it][mem]["coupled"]["chsy"], min_chsy)
+                min_sypd = min(self.metrics[it][mem]["coupled"]["sypd"], min_sypd)
 
-    for k in components:
-        components_exec_time[k] = acc_cpl_exec_time[k] / NUMCHUNKS
-        components_waiting_time[k] = acc_cpl_waiting_time[k] / NUMCHUNKS
-        components_sypd[k] = acc_sypd[k] / NUMCHUNKS
-        components_chsy[k] = acc_chsy[k] / NUMCHUNKS
-        components_cpl_cost[k] = acc_cpl_cost[k] / NUMCHUNKS
+        max_fitness = 0.
+        for it in range(self.ni):
+            for mem in range(self.nmem):
+                curr_sypd = self.metrics[it][mem]["coupled"]["sypd"]
+                sypd_f = (curr_sypd - min_sypd) / (max_sypd - min_sypd)
 
-    return components_exec_time, components_waiting_time, components_sypd, components_chsy, components_cpl_cost
+                curr_chsy = self.metrics[it][mem]["coupled"]["chsy"]
+                chsy_f = 1 - (curr_chsy - min_chsy) / (max_chsy - min_chsy)
 
-def lookup_history(nprocs_data, member, ci, min_step, candidate_nproc_min_cpl, candidate_nproc_max_cpl, min_cpl_component, max_cpl_component):
-    """
-    Check if the candidate nproc configuration has to be tested or not.
-    Returns True if the candidates do not have to be tested, False otherwise.
-    """
-    # Check if the new candidate config was not assigned on the same iteration
-    for m in range(member):
-        if (candidate_nproc_min_cpl[m] == candidate_nproc_min_cpl[member]) and (candidate_nproc_max_cpl[m] == candidate_nproc_max_cpl[member]):
-            return True
-
-    # Check that this config was not assigned in an old lb iteration (loop on previous iterations)
-    for i in range(ci + 1):
-        # Loop all members
-        for m in range(NUMMEMBERS):
-            # Check if the new coupled nproc config matches with any of the ones triied before    
-            if (candidate_nproc_min_cpl[member] == nprocs_data[i][min_cpl_component][m]) and (candidate_nproc_max_cpl[member] == nprocs_data[i][max_cpl_component][m]):  
-                return True
-    
-    # Check if difference of procs among candidates < min_step (discard the candidates) 
-    if abs(candidate_nproc_min_cpl[member] - candidate_nproc_max_cpl[member]) < min_step:
-        print("Check if difference of procs among candidates < min_step (discard the candidates)  TRUE")
-        print(f"abs(candidate_nproc_min_cpl[{member}] ({candidate_nproc_min_cpl[member]}) - candidate_nproc_max_cpl[{member}] ({candidate_nproc_max_cpl[member]})) < min_step ({min_step})")
-        return True
-
-    return False
-
-def get_fitness(ci, performance_data, tts_ratio, ets_ratio):
-    # Initialize variables
-    min_sypd = 0
-    max_sypd = 0
-    min_chsy = 0
-    max_chsy = 0
-
-    # Loop on previous iterations
-    for i in range(ci + 1):
-        for m in range(NUMMEMBERS):
-            sypd = performance_data[f"coupled_sypd_{i}"][m]
-            chsy = performance_data[f"coupled_chsy_{i}"][m]
-            print(f"sypd {sypd}")
-            print(f"chsy {chsy}")
-            if (i == 0) and (m == 0):
-                min_sypd = max_sypd = sypd
-                min_chsy = max_chsy = chsy
-            else:
-                min_sypd = min(min_sypd, sypd)
-                max_sypd = max(max_sypd, sypd)
-                min_chsy = min(min_chsy, chsy)
-                max_chsy = max(max_chsy, chsy)
-
-    # MinMax normalization for all tests and computing the fitness
-    # Loop on previous iterations
-    for i in range(ci + 1):
-        str_fitness = []
-        for m in range(NUMMEMBERS):
-            sypd = performance_data[f"coupled_sypd_{i}"][m]
-            chsy = performance_data[f"coupled_chsy_{i}"][m]
-            sypd_n = (sypd - min_sypd) / (max_sypd - min_sypd)
-            chsy_n = 1 - (chsy - min_chsy) / (max_chsy - min_chsy)
-            f = sypd_n * tts_ratio + chsy_n * ets_ratio
-            str_fitness.append((round(f, 4)))
-        
-        print(f"str_fitness {str_fitness}")
-
-        fitness_dic = dict()
-        fitness_dic[f"fitness_{i}"] = str_fitness
-        
-        # Save fitness results into a file
-        with open(f"{AUTOLBDATADIR}/fitness_results_{i}.yaml", 'w') as file:
-            yaml.dump(fitness_dic, file, default_flow_style = False)
-
-    # Load the new fitness values
-    fitness_results = dict()
-    for i in range(ci + 1):
-        with open(f"{AUTOLBDATADIR}/fitness_results_{i}.yaml", 'r') as file:
-            fitness_results = fitness_results | yaml.safe_load(file) # Append dict to dict
-
-    print(f"fitness_results {fitness_results}")
-    
-    return fitness_results
-
-def load_configuration():
-    """
-    Load configuration parameters defined by the user.
-    """
-     # Get components name to create the metrics dictionary
-    with open(f"{AUTOLBDATADIR}/config.yml", encoding="utf8") as f:
-        content = yaml.safe_load(f)
-    
-    return content["components"] + ["Coupled"], float(content["tts_ratio"]), float(content["ets_ratio"]), int(content["default_step"]), int(content["min_step"])
-
-def load_current_lb_iteration() -> int:
-    """
-    Load current lb iteration.
-    """
-    with open(f"{AUTOLBDATADIR}/current_iteration.yml", encoding="utf8") as f:
-        content = yaml.safe_load(f)
-
-    ci = int(content['ci'])
-
-    return ci, ci+1, ci-1
-
-def load_nprocs_data(ci: int, ni: int) -> list:
-    """
-    Load number of processes.
-    """
-    # Create data structure to contain nprocs
-    nprocs_data = list(range(ni + 1))
-
-    # Load nproc values from all iterations
-    for i in range(ci + 1):
-        with open(f"{AUTOLBDATADIR}/nproc_config_{i}.yaml", 'r') as file:
-            nprocs_data[i] = yaml.safe_load(file)
-
-    # Define next iteration structure (fill with data that will be replaced)
-    with open(f"{AUTOLBDATADIR}/nproc_config_{ci}.yaml", 'r') as file:
-        nprocs_data[ni] = yaml.safe_load(file)
-
-    return nprocs_data
-
-def main():
-    # Autosubmit environment variables
-    print(f"EXPID: {EXPID}")
-    print(f"NUMCHUNKS: {NUMCHUNKS}")
-    print(f"NUMMEMBERS: {NUMMEMBERS}")
-    print(f"DATELIST: {DATELIST}")
-    print(f"HPCUSER: {HPCUSER}")
-    print(f"HPCHOST: {HPCHOST}")
-    print(f"HPCROOTDIR: {HPCROOTDIR}")
-    print(f"ROOTDIR: {ROOTDIR}")
-    print(f"AUTOLBDATA: {AUTOLBDATADIR}")
-
-    # Get parameters
-    components, tts_ratio, ets_ratio, default_step, min_step = load_configuration()
-    print(f"components {components}")
-
-    # Get current.lb.iteration (and next, previous iterations)
-    ci, ni, pi = load_current_lb_iteration()
-
-    # Get number of processes
-    nprocs_data = load_nprocs_data(ci, ni)
-    print(f"nprocs_data {nprocs_data}")
-
-    # Couter to store the number of members for which a new nproc configuration could not be found.
-    # If equals to nMembers --> exit auto-lb method
-    num_members_without_new_config = 0
-    members_without_new_config = list()
-    jobs_to_set_as_completed = str()
-
-    candidate_nproc_min_cpl = list([0] * NUMMEMBERS)
-    candidate_nproc_max_cpl = list([0] * NUMMEMBERS)
-    coupled_exec_time_ci = list([0] * NUMMEMBERS)
-    coupled_waiting_time_ci = list([0] * NUMMEMBERS)
-    coupled_sypd_ci = list([0] * NUMMEMBERS)
-    coupled_chsy_ci = list([0] * NUMMEMBERS)
-    coupled_cost_ci = list([0] * NUMMEMBERS)
-
-    # Main loop: Iterate over each one of the members
-    for member in range(NUMMEMBERS):
-        print(f"member {member}")
-        
-        components_exec_time, components_waiting_time, components_sypd, components_chsy, components_cpl_cost = load_metrics(ci, member, components)
-
-        # Get the slowest and fastest components ignoring the Coupled stats
-        min_cpl_component = str()
-        max_cpl_component = str()
-        min_cpl_cost = float()
-        max_cpl_cost = float()
-
-        first = True
-        for k in components:
-            if (k.lower() != "coupled") and (k.lower() != "rnfmap"):
-                if first:
-                    min_cpl_component = k
-                    max_cpl_component = k
-                    min_cpl_cost = components_cpl_cost[k]
-                    max_cpl_cost = components_cpl_cost[k]
-                    first = False
-                else:
-                    if components_cpl_cost[k] < min_cpl_cost:
-                        min_cpl_component = k
-                        min_cpl_cost = components_cpl_cost[k]
-                    elif components_cpl_cost[k] > max_cpl_cost:
-                        max_cpl_component = k
-                        max_cpl_cost = components_cpl_cost[k]
-
-        print(f"components_exec_time {components_exec_time}")
-        print(f"components_waiting_time {components_waiting_time}")
-        print(f"components_sypd {components_sypd}")
-        print(f"components_chsy {components_chsy}")
-        print(f"components_cpl_cost {components_cpl_cost}")
-
-        print(f"Component with max cpl cost for member {member}: {max_cpl_component} {max_cpl_cost}")
-        print(f"Component with min cpl cost for member {member}: {min_cpl_component} {min_cpl_cost}")
-
-        candidate_nproc_min_cpl[member] = nprocs_data[ci][min_cpl_component][member]
-        candidate_nproc_max_cpl[member] = nprocs_data[ci][max_cpl_component][member]
-
-        # Get the SYPD and CHSY of the current iteration
-        coupled_exec_time_ci[member] = round(components_exec_time["Coupled"], 4)
-        coupled_waiting_time_ci[member] = round(components_waiting_time["Coupled"], 4)
-        coupled_sypd_ci[member] = round(components_sypd["Coupled"], 4)
-        coupled_chsy_ci[member] = round(components_chsy["Coupled"], 4)
-        coupled_cost_ci[member] = round(components_cpl_cost["Coupled"], 4)
-
-        # Set the step to use, based on the one used in the previous iteration by the same member from the first component
-        step = int(default_step) if ci == 0 else int(abs(nprocs_data[ci][components[0]][member] - nprocs_data[pi][components[0]][member]))
-        print(f"step {step}")
-
-        # While a new nproc configurations has not been assigned (done) and the step to use is greater than min_step, look for new configurations not used in the past (new_nproc_config_found)
-        found = False
-
-        # While to find the new nproc config for the current member
-        while (found == False) and (step >= min_step):
-            # Prevent negative steps
-            step = min(candidate_nproc_min_cpl[member], candidate_nproc_max_cpl[member], step)
-            
-            candidate_nproc_min_cpl[member] += step
-            candidate_nproc_max_cpl[member] -= step
-
-            print(f"step {step}")
-            print(f"candidate_nproc_min_cpl[member] {[member]} {candidate_nproc_min_cpl[member]}")
-            print(f"candidate_nproc_max_cpl[member] {[member]} {candidate_nproc_max_cpl[member]}")
-
-            # Check if the candidate nproc configuration has been already tested in the past
-            match = lookup_history(nprocs_data, member, ci, min_step, candidate_nproc_min_cpl, candidate_nproc_max_cpl, min_cpl_component, max_cpl_component)
-            print(f"match {match}")
-            
-            # If it is a new configuration, go on
-            if match == False:
-                nprocs_data[ni][min_cpl_component][member] = candidate_nproc_min_cpl[member]
-                nprocs_data[ni][max_cpl_component][member] = candidate_nproc_max_cpl[member]
-                found = True
-            
-            # If it is not a new configuration, reduce the step and try again (integer division)
-            else:
-                step //= 2
-
-        print(f"nprocs_data {nprocs_data}")
-        print(f"nprocs_data[ni] {nprocs_data[ni]}")
-
-        # If could NOT find a new configuration for this member, use the previous nproc config and increment the num_members_without_new_config counter
-        print(f"found {found}")
-        if not found:
-            print(f"Could not find a new configuration for lb iteration {ni} member {member}")
-            nprocs_data[ni][min_cpl_component][member] = candidate_nproc_min_cpl[member]
-            nprocs_data[ni][max_cpl_component][member] = candidate_nproc_max_cpl[member]
-
-            num_members_without_new_config += 1
-            print(f"num_members_without_new_config {num_members_without_new_config}")
-
-            members_without_new_config.append(member)
-            print(f"members_without_new_config {members_without_new_config}")
-
-            tmp_job_name = str()
-            for chunk in range(1, NUMCHUNKS + 1):
-                for sdate in DATELIST.split():
-                    tmp_job_name = f"{EXPID}_{sdate}_fc{member:02d}_{chunk}_SIM_{ni}_{member}"
-                
-                jobs_to_set_as_completed += f"{tmp_job_name} COMPLETED\n"
-
-    # Save the current SYPD and CHSY to a file
-    performance_metrics_yaml = {
-        f"coupled_exec_time_{ci}": coupled_exec_time_ci,
-        f"coupled_waiting_time_{ci}": coupled_waiting_time_ci,
-        f"coupled_sypd_{ci}": coupled_sypd_ci,
-        f"coupled_chsy_{ci}": coupled_chsy_ci,
-        f"coupled_cost_{ci}": coupled_cost_ci
-    }
-
-    print(f"performance_metrics_yaml {performance_metrics_yaml}")
-
-    with open(f"{AUTOLBDATADIR}/performance_results_{ci}.yaml", 'w') as file:
-        yaml.dump(performance_metrics_yaml, file, default_flow_style = False)
-
-    # Load all performance metrics before updating the fitness
-    performance_data = dict()
-    for i in range(ci + 1):
-        with open(f"{AUTOLBDATADIR}/performance_results_{i}.yaml", 'r') as file:
-            performance_data = performance_data | yaml.safe_load(file) # Append dict to dict
-
-    # Update the fitness results with the new performance metrics
-    fitness_results = get_fitness(ci, performance_data, tts_ratio, ets_ratio)
-
-    # If a new configuration has been found print it to a file and replace the nprocs on the jobs.conf file
-    # Stopping condition
-    if num_members_without_new_config < NUMMEMBERS:
-        # Save the next nproc configurations to a file
-        with open(f"{AUTOLBDATADIR}/nproc_config_{ni}.yaml", 'w') as file:
-            yaml.dump(nprocs_data[ni], file, default_flow_style = False)
-        
-        jobs_conf_file = f"{ROOTDIR}/conf/jobs_{EXPID}.conf"
-        
-        # Replace the new nprocs to use in jobs.conf
-        for m in range(NUMMEMBERS):
-            total_nproc = 0
-            for k in components:
-                if (k == "Coupled") or (k == "RNFMAP"):
-                    continue
-                
-                component_next_nproc = nprocs_data[ni][k][m]
-                print(f"component_next_nproc {component_next_nproc}")
-
-                # TODO: use Python's text replacement tools
-                subprocess.Popen(f""" sed -i "s/{k}_NPROC_{ni}_{m}/{component_next_nproc}/g" {jobs_conf_file} """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
-                
-                total_nproc += component_next_nproc
-
-            # Set nprocs to allocate for the run
-            # TODO: use Python's text replacement tools
-            if TOY_MODEL:
-                subprocess.Popen(f""" sed -i "s/TOTAL_NPROC_{ni}_{m}/{10}/g" {jobs_conf_file} """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
-            else:
-                subprocess.Popen(f""" sed -i "s/TOTAL_NPROC_{ni}_{m}/{total_nproc}/g" {jobs_conf_file} """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
-
-        # Set jobs that whould repeat a configuration to completed
-        with open(f"{ROOTDIR}/pkl/updated_list_{EXPID}.txt", 'w') as file:
-            file.write(f"{jobs_to_set_as_completed}")
-        
-        print(f"jobs_to_set_as_completed {jobs_to_set_as_completed}")
-
-        # Update the current iteration
-        with open(f"{AUTOLBDATADIR}/current_iteration.yml", 'w') as file:
-            yaml.dump({"ci": ni}, file, default_flow_style = False)
-
-    # If it was not possible to find at least 1 new configuration to test, print the best result and stop the workflow
-    else:
-        print("Warning!! Not possible to find new configurations in any of the members. Exiting the auto-lb method...")
-
-        # Get the best config (max fitness) id (lb_iter and member)
-        max_fitness = fitness_results[f"fitness_0"][0]
-        max_iter = 0
-        max_mem = 0
-
-        for i in range(ci + 1):
-            for m in range(NUMMEMBERS):
-                fitness = fitness_results[f"fitness_{i}"][m]
-                if fitness > max_fitness:
+                fitness = ets * chsy_f + tts * sypd_f
+                if max_fitness < fitness:
+                    self.fastest_config = (it, mem)
                     max_fitness = fitness
-                    max_iter = i
-                    max_mem = m
+                self.metrics[it][mem]["coupled"]["fitness"] = fitness
 
-        # Get the best configuration metrics
-        best_sypd = performance_data[f"coupled_sypd_{max_iter}"][max_mem]
-        best_chsy = performance_data[f"coupled_chsy_{max_iter}"][max_mem]
-        best_cpl_c = performance_data[f"coupled_cost_{max_iter}"][max_mem]
-        
-        print(f"best_sypd {best_sypd}")
-        print(f"best_chsy {best_chsy}")
-        print(f"best_cpl_c {best_cpl_c}")
-        
-        print(f"The best configuration has been found (TTS={tts_ratio}, ETS={ets_ratio})")
+    def history_match(self, cm: int, min_step: int) -> bool:
+        """
+        Checks if there is any match with the previous members of cm
+        :param cm: Member to check with the previous
+        :pre The metrics data structure must be setup
+        :post None
+        :return Returns True if there is a match, False otherwise
+        """
+        for mem in range(cm):
+            same_it_match = True
+            for component in self.component_names:
+                mem_component_nproc = self.metrics[self.ni][mem]["components"][component]["nproc"]
+                cm_component_nproc = self.metrics[self.ni][cm]["components"][component]["nproc"]
+                same_it_match = same_it_match and (abs(mem_component_nproc - cm_component_nproc) < min_step) 
+                if not same_it_match:
+                    break      
+            if same_it_match:
+                print(f"{mem}: Match in the same iteration {self.ni}, member {mem}")
+                return True
 
-        # Stop the workflow without stopping the experiment by setting the next iteration status to SUSPENDED
-        for m in range(NUMMEMBERS):
-            for sdate in DATELIST.split():
-                tmp_job_name = f"{EXPID}_{sdate}_fc{m:02d}_1_SIM_{ni}_{m}"
-                with open(f"pkl/updated_list_{EXPID}.txt", 'a') as file: # append
-                    file.write(f"{tmp_job_name} SUSPENDED\n")
+        for it in range(self.ni):
+            for mem in range(self.nmem):
+                other_it_match = True
+                for component in self.component_names:
+                    mem_component_nproc = self.metrics[it][mem]["components"][component]["nproc"]
+                    cm_component_nproc = self.metrics[self.ni][cm]["components"][component]["nproc"]
+                    other_it_match = other_it_match and (abs(mem_component_nproc - cm_component_nproc) < min_step) 
+                    if not other_it_match:
+                        break
+                if other_it_match:
+                    print(f"{mem}: Match in iteration {it}, member {mem}")
+                    return True
 
-        # TODO: Create a plot using dot (graphviz)
-        # create_plot
+        return False
 
-    # Remove runtime directories
-    for m in range(NUMMEMBERS):
-        remove_runtime = True
-        for member_as_completed in members_without_new_config:
-            if m == member_as_completed:
-                remove_runtime = False
-        
-        # TODO: use Python's ssh libs
-        # TODO: fix: generalize SDATE
-        if remove_runtime:
-            subprocess.Popen(f""" ssh {HPCUSER}@{HPCHOST} "rm --recursive --force {HPCROOTDIR}/{DATELIST.split()[0]}/fc{int(m):02d}/runtime" """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
+    def min_max_lb(self, default_step, min_step) -> bool:
+        """
+        Creates a new nproc configuration by removing processors from the fastest component and 
+        adding processors to the slowest, if the configuration was already used it reduces the 
+        amount of processors to add/remove until the minimum step is reached
+        :param default_step: starting step of processors to add or remove
+        :param min_step: minimum step of processors to add or remove
+        :pre The metrics data structure must be setup
+        :post The last iteration row contains a new configuration of processors, that might be
+        repeated in the previous iterations
+        :return Returns True if any of the members configuration is new, False otherwise
+        """
+        found_new_config = False
+        for mem in range(self.nmem):
+            min_cpl_component = self.metrics[self.ci][mem]["min_cpl_component"]
+            max_cpl_component = self.metrics[self.ci][mem]["max_cpl_component"]
+            if self.ci == 0:
+                step = default_step
+            else:
+                pi = self.ci - 1
+                prev_max_cpl_component = self.metrics[pi][mem]["max_cpl_component"]
+                curr_it_nproc = self.metrics[self.ci][mem]["components"][prev_max_cpl_component]["nproc"]
+                prev_it_nproc = self.metrics[pi][mem]["components"][prev_max_cpl_component]["nproc"]
+                step = abs(curr_it_nproc - prev_it_nproc)
+            print(f"{mem}: Step {step}")
 
-    print("\nFINAL STATS")
-    print(f"nprocs_data {nprocs_data}")
-    print(f"performance_data {performance_data}")
-    print(f"coupled_exec_time_ci {coupled_exec_time_ci}")
-    print(f"coupled_waiting_time_ci {coupled_waiting_time_ci}")
-    print(f"coupled_sypd_ci {coupled_sypd_ci}")
-    print(f"coupled_chsy_ci {coupled_chsy_ci}")
-    print(f"coupled_cost_ci {coupled_cost_ci}")
+            new_mem_config = False
+            while (not new_mem_config) and step >= min_step:
+                for component in self.metrics[self.ni][mem]["components"]:
+                    curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
+                    self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
+                    if component == max_cpl_component:
+                        self.metrics[self.ni][mem]["components"][component]["nproc"] -= step
+                        print(f"{mem}: Removed {step} processors to {component}")
+                    if component == min_cpl_component:
+                        self.metrics[self.ni][mem]["components"][component]["nproc"] += step
+                        print(f"{mem}: Added {step} processors to {component}")
+
+                step /= 2
+                step = int(step)
+                new_mem_config = not self.history_match(mem, min_step)
+
+            found_new_config = found_new_config or new_mem_config
+
+            if not new_mem_config or step < min_step:
+                if step < min_step:
+                    print(f"{mem}: Min step reached without any new configuartion")
+                else:
+                    print(f"{mem}: Match with a previous configuration")
+                for component in self.metrics[self.ni][mem]["components"]:
+                    curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
+                    self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
+        return found_new_config
+
+    def create_plot(self) -> None:
+        """
+        Creates a plot of all tested configurations highlighting the best among them
+        :pre The metrics data structure must be setup and the fitness computed
+        :post Generates a plot called graph.png in the self.root_dir
+        """
+        try:
+            import graphviz
+        except ModuleNotFoundError:
+            print("graphviz module not installed, unable to create the plot")
+            return
+
+        gv = graphviz.Digraph()
+
+        for it in range(self.ni):
+            for mem in range(self.nmem):
+                node_name = f"node_{it}_{mem}"
+                curr_nproc = ""
+                for component in self.component_names:
+                    curr_nproc += f"""{component}: {self.metrics[it][mem]["components"][component]["nproc"]}\n"""
+
+                curr_sypd = self.metrics[it][mem]["coupled"]["sypd"]
+                curr_cpl_cost = self.metrics[it][mem]["coupled"]["cpl_cost"]
+                curr_chsy = self.metrics[it][mem]["coupled"]["chsy"]
+                curr_fitness = self.metrics[it][mem]["coupled"]["fitness"]
+
+                if self.fastest_config == (it, mem):
+                    gv.attr("node", shape="box", color="darkolivegreen2", style="filled")
+                else:
+                    gv.attr("node", shape="box", color="white", style="filled")
+                label = f"lb-iter {it}, test {mem}\n\n{curr_nproc}\nSYPD={curr_sypd:.2f}\nCHSY={curr_chsy:.2f}\nCpl_cost={curr_cpl_cost:.2f}\nfitness={curr_fitness:.2f}"
+                gv.node(node_name, label)
+                if it > 0:
+                    gv.edge(f"node_{it - 1}_{mem}", f"node_{it}_{mem}")
+        gv.render(f"graph", format="png", directory=self.root_dir)
+
+    def create_new_jobs(self, expid) -> None:
+        """
+        Modifies the AS jobs configuration to add the new processors configuration
+        :param expid: AS experiment id
+        :pre The lb algorithm has to had been run
+        :post Generates a plot called graph.png in the experiment's root dir
+        """
+        jobs_fn = f"{self.root_dir}/conf/jobs_{expid}.conf"
+        with open(jobs_fn, "r", encoding="utf8") as jobs_f:
+            jobs_content = jobs_f.read()
+
+        for mem in range(self.nmem):
+            total_nproc = 0
+            for component in self.component_names:
+                component_next_nproc = self.metrics[self.ni][mem]["components"][component]["nproc"]
+                jobs_content = jobs_content.replace(f"{component}_nprocs_{self.ni}_{mem}", f"{component_next_nproc}")
+                if MODEL == "toy_model":
+                    total_nproc += 1
+                else:
+                    total_nproc += component_next_nproc
+
+            jobs_content = jobs_content.replace(f"total_nproc_{self.ni}_{mem}", f"{total_nproc}")
+
+        with open(jobs_fn, "w", encoding="utf8") as jobs_f:
+            jobs_f.write(jobs_content)
+
+    def suspend_jobs(self, sdate : str, expid : str) -> None:
+        """
+        Suspends the AS jobs of the next iteration
+        :param sdate: start date of the current experiment
+        :param expid: AS experiment id
+        :post ROOT_DIR/pkl/updated_list_EXPID.txt is created, and contains the jobs to suspend
+        """
+        job_list_fn = f"{self.root_dir}/pkl/updated_list_{expid}.txt"
+        with open(job_list_fn, "w", encoding="utf8") as status_f:
+            for mem in range(self.nmem):
+                suspend_cmd = f"{expid}_{sdate}_fc{mem:02}_1_SIM_{self.ni}_{mem} SUSPENDED\n"
+                status_f.write(suspend_cmd)
+
+    def save_results(self) -> None:
+        """
+        Saves the new processors configuration into a yaml file and all recomputed fitness
+        into different yaml files for each iteration
+        :pre The lb algorithm has to had been run and the fitness computed
+        :post A new file with the new processors config is created and a file for each iteration
+        containing the fitness of all the members
+        """
+        config_results = {}
+        for component in self.metrics[self.ni][0]["components"]:
+            config_results[component] = [0] * self.nmem
+            for mem in range(self.nmem):
+                config_results[component][mem] = self.metrics[self.ni][mem]["components"][component]["nproc"]
+
+        with open(f"{self.root_dir}/nproc_config_{self.ni}.yml", "w", encoding="utf8") as nproc_f:
+            yaml.dump(config_results, nproc_f)
+
+        for it in range(self.ni):
+            fitness_results = [0] * self.nmem
+            for mem in range(self.nmem):
+                mem_f = self.metrics[it][mem]["coupled"]["fitness"]
+                fitness_results[mem] = f"{mem_f:02f}"
+            fitness_fn = f"{self.root_dir}/fitness_results_{it}.yml"
+            with open(fitness_fn, "w", encoding="utf8") as fitness_f:
+                yaml.dump(fitness_results, fitness_f)
 
 
-if __name__ == '__main__':
-    main()
+    def lb(self, method: str = "min_max", tts: float = 0.5, ets: float = 0.5) -> bool:
+        """
+        Runs the load balance method, computes the fitness and saves the results
+        :param method: Load balance method to use, possible values: min_max
+        :param tts: Time To Solution ratio
+        :param ets: Energy To Solution ratio
+        :return True if a new configuartion is found for any of the members, False otherwise
+        and stops the workflow
+        """
+        balanced = False
+        print()
+        print(f"Starting LB {method}")
+        if method == "min_max":
+            balanced = self.min_max_lb(56, 14)
+        else:
+            raise NotValidMethod(f"{method} is not a valid lb method")
+        print(f"Finished LB {method}")
+        print()
 
+        self.compute_fitness(tts, ets)
+        self.save_results()
 
-print("LOAD_BALANCE.py End")
+        return balanced
+
+if __name__ == "__main__":
+    current_lb_fn = f"{ROOTDIR}/current.lb.iteration"
+    with open(current_lb_fn, "r", encoding="utf8") as current_lb_f:
+        CI = int(current_lb_f.read())
+
+    config_fn = f"{ROOTDIR}/auto_lb_workflow/config.yml"
+    with open(config_fn, encoding="utf8") as config_f:
+        config_df = yaml.safe_load(config_f)
+
+    lb = LB(NMEMBERS, NCHUNKS, ROOTDIR, CI)
+    lb.load_metrics()
+
+    LB_METHOD = config_df["lb_method"]
+    TTS = config_df["tts"]
+    ETS = 1 - TTS
+    NEW_CONFIG_FOUND = lb.lb(LB_METHOD, TTS, ETS)
+    if NEW_CONFIG_FOUND:
+        print("Found a new configuration")
+        lb.create_new_jobs(EXPID)
+        with open(current_lb_fn, "w", encoding="utf8") as current_lb_f:
+            current_lb_f.write(f"{CI + 1}")
+    else:
+        print("Not possible to find new configurations in any of the members")
+        lb.suspend_jobs(SDATE, EXPID)
+        lb.create_plot()
+
+    for mem in range(NMEMBERS):
+        subprocess.Popen(f""" ssh {HPCUSER}@{HPCHOST} "rm --recursive --force {HPCROOTDIR}/{SDATE}/fc{int(mem):02d}/runtime" """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
