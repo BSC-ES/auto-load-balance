@@ -11,6 +11,7 @@ HPCUSER=%HPCUSER%
 HPCHOST=%HPCHOST%
 HPCROOTDIR=%HPCROOTDIR%
 ROOTDIR=%CURRENT_ROOTDIR%
+EXPID=%EXPID%
 
 # Globals
 AUTOLBDATADIR="${ROOTDIR}/auto_lb_data"
@@ -43,14 +44,20 @@ function get_results_from_remote () {
     for ((chunk=1; chunk<=nChunks; chunk++)); do
         # Setup lucia and target dir
         if [ -f ${AUTOLBDATADIR}/current_iteration.yml ]; then
+            # Case: Load-Balance
             ci=$(grep 'ci:' "${AUTOLBDATADIR}/current_iteration.yml" | awk '{print $2}')
             echo "ci"
             echo "$ci"
-            lucia_dir=${ROOTDIR}/lucia_logs_lb
-            lucia_target_dir=${lucia_dir}/lucia_logs_${ci}_${member_n}_${chunk}
+            logs_dir=${AUTOLBDATADIR}/logs/load_balance
+            lucia_target_dir=${logs_dir}/lucia_logs_${ci}_${member_n}_${chunk}
+            ear_target_dir=${logs_dir}/ear_logs_${ci}_${member_n}_${chunk}
+            talp_target_dir=${logs_dir}/talp_logs_${ci}_${member_n}_${chunk}
         else
-            lucia_dir=${AUTOLBDATADIR}/lucia_logs_scalability
-            lucia_target_dir=${lucia_dir}/lucia_logs_${member_n}_${chunk}
+            # Case: Scalability
+            logs_dir=${AUTOLBDATADIR}/logs/scalability
+            lucia_target_dir=${logs_dir}/lucia_logs_${member_n}_${chunk}
+            ear_target_dir=${logs_dir}/ear_logs_${member_n}_${chunk}
+            talp_target_dir=${logs_dir}/talp_logs_${member_n}_${chunk}
         fi
 
         # Remove lucia target dir if it exists
@@ -59,14 +66,18 @@ function get_results_from_remote () {
         fi
 
         mkdir --parents "${lucia_target_dir}"
+        mkdir --parents "${ear_target_dir}"
+        mkdir --parents "${talp_target_dir}"
         remote_dir=${HPCROOTDIR}/${SDATE}/$(printf 'fc%02d' "${member_n}")/runtime/log/$(printf '%03d' ${chunk})/
         rsync --archive --verbose --compress ${HPCUSER}@${HPCHOST}:"${remote_dir}" "${lucia_target_dir}"
         post_process_lucia_lite_logs "${lucia_target_dir}"
+        post_process_ear_logs "${ear_target_dir}" "${chunk}" "${member_n}"
+        post_process_talp_logs "${talp_target_dir}"
 
     done
 }
 
-# Run the lucia-lite.py script to get the performance metrics 
+# Run the lucia lite script to get the performance metrics from scratch (remote) and fetch results
 function post_process_lucia_lite_logs() {
     # Get the lucia_target_dir from the argument
     lucia_target_dir=$1
@@ -89,6 +100,29 @@ function post_process_lucia_lite_logs() {
         echo "No Lucia logs found in ${lucia_target_dir}"
         exit 1
     fi
+}
+
+# Generate and fetch EAR logs from scratch (remote)
+function post_process_ear_logs() {
+    ear_target_dir=$1
+    chunk=$2
+    member_n=$3
+    # Set a start date to list all recent jobs with sacct (current date -1 month) and keep only last record (in case multiple runs have been made for the same JobName)
+    start_date=$(date -d "$(date +%F) -1 month" +%F)
+    # Build JobName
+    job_name="${EXPID}_${SDATE}_${MEMBER}_${chunk}_SIM_${member_n}"
+    # Fetch JobId from JobName
+    job_id=$(ssh ${HPCUSER}@${HPCHOST} "sacct -n -X --format jobid -S ${start_date} --name ${job_name} | tail -n 1")
+    # ssh ${HPCUSER}@${HPCHOST} "module load ear && eacct -j ${job_id}" > ${ear_target_dir}/ear.txt
+    remote_dir=${HPCROOTDIR}/${SDATE}/$(printf 'fc%02d' "${member_n}")/runtime/log/$(printf '%03d' ${chunk})/
+    ssh ${HPCUSER}@${HPCHOST} "module load ear && eacct -j ${job_id} -c ${remote_dir}/ear.csv"
+    rsync --archive --verbose --compress ${HPCUSER}@${HPCHOST}:"${remote_dir}/ear.csv" "${ear_target_dir}"
+}
+
+# Generate and fetch TALP logs from scratch (remote)
+function post_process_talp_logs() {
+    talp_target_dir=$1
+
 }
 
 main() {
