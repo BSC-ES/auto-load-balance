@@ -21,7 +21,38 @@ AUTOLBDATADIR="${ROOTDIR}/auto_lb_data"
 function post_process_logs() {
     if [ ${LUCIA} == -3 ]; then
         # post_process_lucia_lite_logs "${lucia_target_dir}"
-        get_results_from_remote
+        # get_results_from_remote
+        local member_n
+        member_n=$(convert_to_int $MEMBER)
+        for ((chunk=1; chunk<=nChunks; chunk++)); do
+            # Setup lucia and target dir
+            if [ -f ${AUTOLBDATADIR}/current_iteration.yml ]; then
+                # Case: Load-Balance
+                ci=$(grep 'ci:' "${AUTOLBDATADIR}/current_iteration.yml" | awk '{print $2}')
+                echo "ci"
+                echo "$ci"
+                logs_dir=${AUTOLBDATADIR}/logs/load_balance
+                lucia_target_dir=${logs_dir}/lucia_logs_${ci}_${member_n}_${chunk}
+                ear_target_dir=${logs_dir}/ear_logs_${ci}_${member_n}_${chunk}
+                talp_target_dir=${logs_dir}/talp_logs_${ci}_${member_n}_${chunk}
+            else
+                # Case: Scalability
+                logs_dir=${AUTOLBDATADIR}/logs/scalability
+                lucia_target_dir=${logs_dir}/lucia_logs_${member_n}_${chunk}
+                ear_target_dir=${logs_dir}/ear_logs_${member_n}_${chunk}
+                talp_target_dir=${logs_dir}/talp_logs_${member_n}_${chunk}
+            fi
+
+            # Remove lucia target dir if it exists
+            if [[ -d ${lucia_target_dir} ]]; then
+                rm --recursive --force "${lucia_target_dir}"
+            fi
+
+            post_process_lucia_lite_logs "${lucia_target_dir}" "${chunk}" "${member_n}"
+            post_process_ear_logs "${ear_target_dir}" "${chunk}" "${member_n}"
+            # post_process_talp_logs "${talp_target_dir}" "${chunk}" "${member_n}"
+
+        done
     else
         echo "Lucia variable is ${LUCIA}. And should be -3 to run lucia-lite.py for the scalability metrics. Check the you proj.conf."
         exit 1
@@ -37,50 +68,15 @@ function convert_to_int () {
     echo $((10#$number))
 }
 
-# Get results from HPC arch and store them in the archives workstation (such as bsceshub02)
-function get_results_from_remote () {
-    local member_n
-    member_n=$(convert_to_int $MEMBER)
-    for ((chunk=1; chunk<=nChunks; chunk++)); do
-        # Setup lucia and target dir
-        if [ -f ${AUTOLBDATADIR}/current_iteration.yml ]; then
-            # Case: Load-Balance
-            ci=$(grep 'ci:' "${AUTOLBDATADIR}/current_iteration.yml" | awk '{print $2}')
-            echo "ci"
-            echo "$ci"
-            logs_dir=${AUTOLBDATADIR}/logs/load_balance
-            lucia_target_dir=${logs_dir}/lucia_logs_${ci}_${member_n}_${chunk}
-            ear_target_dir=${logs_dir}/ear_logs_${ci}_${member_n}_${chunk}
-            talp_target_dir=${logs_dir}/talp_logs_${ci}_${member_n}_${chunk}
-        else
-            # Case: Scalability
-            logs_dir=${AUTOLBDATADIR}/logs/scalability
-            lucia_target_dir=${logs_dir}/lucia_logs_${member_n}_${chunk}
-            ear_target_dir=${logs_dir}/ear_logs_${member_n}_${chunk}
-            talp_target_dir=${logs_dir}/talp_logs_${member_n}_${chunk}
-        fi
-
-        # Remove lucia target dir if it exists
-        if [[ -d ${lucia_target_dir} ]]; then
-            rm --recursive --force "${lucia_target_dir}"
-        fi
-
-        mkdir --parents "${lucia_target_dir}"
-        mkdir --parents "${ear_target_dir}"
-        mkdir --parents "${talp_target_dir}"
-        remote_dir=${HPCROOTDIR}/${SDATE}/$(printf 'fc%02d' "${member_n}")/runtime/log/$(printf '%03d' ${chunk})/
-        rsync --archive --verbose --compress ${HPCUSER}@${HPCHOST}:"${remote_dir}" "${lucia_target_dir}"
-        post_process_lucia_lite_logs "${lucia_target_dir}"
-        post_process_ear_logs "${ear_target_dir}" "${chunk}" "${member_n}"
-        post_process_talp_logs "${talp_target_dir}"
-
-    done
-}
-
 # Run the lucia lite script to get the performance metrics from scratch (remote) and fetch results
 function post_process_lucia_lite_logs() {
     # Get the lucia_target_dir from the argument
     lucia_target_dir=$1
+    chunk=$2
+    member_n=$3
+    mkdir --parents "${lucia_target_dir}"
+    remote_dir=${HPCROOTDIR}/${SDATE}/$(printf 'fc%02d' "${member_n}")/runtime/log/$(printf '%03d' ${chunk})/
+    rsync --archive --verbose --compress ${HPCUSER}@${HPCHOST}:"${remote_dir}" "${lucia_target_dir}"
     #check if there are Lucia logs present (either timeline_*.nc or lucia.??.000000)
     if ls "${lucia_target_dir}"/timeline_*.nc > /dev/null 2>&1 || ls "${lucia_target_dir}"/lucia.??.?????? > /dev/null 2>&1; then
         cd "${lucia_target_dir}"
@@ -107,6 +103,7 @@ function post_process_ear_logs() {
     ear_target_dir=$1
     chunk=$2
     member_n=$3
+    mkdir --parents "${ear_target_dir}"
     # Set a start date to list all recent jobs with sacct (current date -1 month) and keep only last record (in case multiple runs have been made for the same JobName)
     start_date=$(date -d "$(date +%F) -1 month" +%F)
     # Build JobName
@@ -122,7 +119,9 @@ function post_process_ear_logs() {
 # Generate and fetch TALP logs from scratch (remote)
 function post_process_talp_logs() {
     talp_target_dir=$1
-
+    chunk=$2
+    member_n=$3
+    mkdir --parents "${talp_target_dir}"
 }
 
 main() {
