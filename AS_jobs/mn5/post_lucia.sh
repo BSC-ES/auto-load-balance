@@ -19,29 +19,24 @@ AUTOLBDATADIR="${ROOTDIR}/auto_lb_data"
 
 # Post-process lucia logs if they exist, later CLEAN will transfer it to intermediate storage or esarchive
 function post_process_logs() {
-    if [ ${LUCIA} == -3 ]; then
-        # post_process_lucia_lite_logs "${lucia_target_dir}"
-        # get_results_from_remote
-        local member_n
-        member_n=$(convert_to_int $MEMBER)
+    if [ ${LUCIA} != -3 ]; then
+        echo "Lucia variable is ${LUCIA}. And should be -3 to run lucia-lite.py for the scalability metrics. Check the you proj.conf."
+        exit 1
+    
+    fi
+
+    local member_n
+    member_n=$(convert_to_int $MEMBER)
+
+    # Case: Load-Balance
+    if [ -f ${AUTOLBDATADIR}/current_iteration.yml ]; then
+        logs_dir=${AUTOLBDATADIR}/logs/load_balance
         for ((chunk=1; chunk<=nChunks; chunk++)); do
-            # Setup lucia and target dir
-            if [ -f ${AUTOLBDATADIR}/current_iteration.yml ]; then
-                # Case: Load-Balance
-                ci=$(grep 'ci:' "${AUTOLBDATADIR}/current_iteration.yml" | awk '{print $2}')
-                echo "ci"
-                echo "$ci"
-                logs_dir=${AUTOLBDATADIR}/logs/load_balance
-                lucia_target_dir=${logs_dir}/lucia_logs_${ci}_${member_n}_${chunk}
-                ear_target_dir=${logs_dir}/ear_logs_${ci}_${member_n}_${chunk}
-                talp_target_dir=${logs_dir}/talp_logs_${ci}_${member_n}_${chunk}
-            else
-                # Case: Scalability
-                logs_dir=${AUTOLBDATADIR}/logs/scalability
-                lucia_target_dir=${logs_dir}/lucia_logs_${member_n}_${chunk}
-                ear_target_dir=${logs_dir}/ear_logs_${member_n}_${chunk}
-                talp_target_dir=${logs_dir}/talp_logs_${member_n}_${chunk}
-            fi
+            ci=$(grep 'ci:' "${AUTOLBDATADIR}/current_iteration.yml" | awk '{print $2}')
+            echo "ci"
+            echo "$ci"
+            lucia_target_dir=${logs_dir}/lucia_logs_${ci}_${member_n}_${chunk}
+            ear_target_dir=${logs_dir}/ear_logs_${ci}_${member_n}_${chunk}
 
             # Remove lucia target dir if it exists
             if [[ -d ${lucia_target_dir} ]]; then
@@ -50,12 +45,35 @@ function post_process_logs() {
 
             post_process_lucia_lite_logs "${lucia_target_dir}" "${chunk}" "${member_n}"
             post_process_ear_logs "${ear_target_dir}" "${chunk}" "${member_n}"
-            # post_process_talp_logs "${talp_target_dir}" "${chunk}" "${member_n}"
-
+        
         done
+
+        # Post-process TALP (all chunks are contained in the same csv)
+        talp_target_dir=${logs_dir}/talp_logs_${member_n}
+        post_process_talp_logs "${talp_target_dir}""${member_n}"
+
+    # Case: Scalability
     else
-        echo "Lucia variable is ${LUCIA}. And should be -3 to run lucia-lite.py for the scalability metrics. Check the you proj.conf."
-        exit 1
+        logs_dir=${AUTOLBDATADIR}/logs/scalability
+        for ((chunk=1; chunk<=nChunks; chunk++)); do
+            lucia_target_dir=${logs_dir}/lucia_logs_${member_n}_${chunk}
+            ear_target_dir=${logs_dir}/ear_logs_${member_n}_${chunk}
+
+            # Remove lucia target dir if it exists
+            if [[ -d ${lucia_target_dir} ]]; then
+                rm --recursive --force "${lucia_target_dir}"
+            fi
+
+            # Post-process Lucia and EAR
+            post_process_lucia_lite_logs "${lucia_target_dir}" "${chunk}" "${member_n}"
+            post_process_ear_logs "${ear_target_dir}" "${chunk}" "${member_n}"
+        
+        done
+
+        # Post-process TALP (all chunks are contained in the same csv)
+        talp_target_dir=${logs_dir}/talp_logs_${member_n}
+        post_process_talp_logs "${talp_target_dir}""${member_n}"
+
     fi
 }
 
@@ -108,20 +126,24 @@ function post_process_ear_logs() {
     start_date=$(date -d "$(date +%F) -1 month" +%F)
     # Build JobName
     job_name="${EXPID}_${SDATE}_${MEMBER}_${chunk}_SIM_${member_n}"
-    # Fetch JobId from JobName
+    # Obtain JobId from JobName
     job_id=$(ssh ${HPCUSER}@${HPCHOST} "sacct -n -X --format jobid -S ${start_date} --name ${job_name} | tail -n 1")
     # ssh ${HPCUSER}@${HPCHOST} "module load ear && eacct -j ${job_id}" > ${ear_target_dir}/ear.txt
+    # Create EAR CSV on remote
     remote_dir=${HPCROOTDIR}/${SDATE}/$(printf 'fc%02d' "${member_n}")/runtime/log/$(printf '%03d' ${chunk})/
     ssh ${HPCUSER}@${HPCHOST} "module load ear && eacct -j ${job_id} -c ${remote_dir}/ear.csv"
+    # Copy CSV to the experiment's archive
     rsync --archive --verbose --compress ${HPCUSER}@${HPCHOST}:"${remote_dir}/ear.csv" "${ear_target_dir}"
 }
 
-# Generate and fetch TALP logs from scratch (remote)
+# Fetch TALP logs from scratch (remote)
 function post_process_talp_logs() {
     talp_target_dir=$1
-    chunk=$2
-    member_n=$3
+    member_n=$2
     mkdir --parents "${talp_target_dir}"
+    # Copy CSV to the experiment's archive
+    remote_dir=${HPCROOTDIR}/${SDATE}/$(printf 'fc%02d' "${member_n}")/runtime/
+    rsync --archive --verbose --compress ${HPCUSER}@${HPCHOST}:"${remote_dir}/talp-*.csv" "${talp_target_dir}"
 }
 
 main() {
