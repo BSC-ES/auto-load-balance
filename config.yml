@@ -4,7 +4,9 @@
 
 # Global parameters
 global:
-  expid: a7py
+  expid: a7ug
+  toy_model: true
+  python_interpreter: /shared/earth/easybuild/rocky/8.4/x86_64/software/ESMValTool/2.11.0/bin/python
 
 # List of components
 components:
@@ -18,11 +20,17 @@ autoscalability:
     - 112
     - 224
     - 336
+    - 448
+    - 560
   COMP2:
     - 224
     - 448
     - 672
+    - 896
+    - 1120
   COMP3:
+    - 56
+    - 56
     - 56
     - 56
     - 56

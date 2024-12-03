@@ -128,17 +128,17 @@ https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/userguide
 
 ## Create the experiment
 
-Clone the sources.
-
-```sh
-autosubmit create <EXPID>
-```
-
 Run the script to create the jobs and dependencies for the auto-scalability workflow in MareNostrum 5.
 
 ```sh
 chmod +x auto_lb_workflow/workflow-scripts/mn5/create_scalability_jobs_mn5.py
 ./auto_lb_workflow/workflow-scripts/mn5/create_scalability_jobs_mn5.py
+```
+
+Clone the sources.
+
+```sh
+autosubmit create <EXPID>
 ```
 
 The resulting job.conf should only contain the LOCAL_SETUP, SYNCHRONIZE, REMOTE_SETUP, SIM, POST_LUCIA and SCALABILITY jobs.

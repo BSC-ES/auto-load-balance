@@ -11,7 +11,7 @@ cd ${AUTOLBDATADIR}
 
 # Get metrics from remote
 set -xuve
-for file in $(ls -rt lucia_logs_scalability/lucia_logs_*/lucia_lite_results/table.csv); do
+for file in $(ls -rt logs/scalability/lucia_logs_*/lucia_lite_results/table.csv); do
     tmp_filename=tmp_scalability_table.csv
     rsync -avz ${file} ${tmp_filename}
     {
