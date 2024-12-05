@@ -112,15 +112,17 @@ function post_process_lucia_lite_logs() {
         lucia_log=${lucia_target_dir}/lucia_logs.out
         data_path=${lucia_target_dir}
         method="average"
-        ignore_init_ts=5 # Only for Toy Model
-        ignore_end_ts=5 # Only for Toy Model
-        num_ts_print=16 # Only for Toy Model
-        # ignore_init_ts=30
-        # ignore_end_ts=30
-        # num_ts_print=128
         components_to_ignore="RNFMAP"
-        # If in Toy Model, create dimension 'toy_nprocs' so that Lucia uses processes defined in YAML instead of reals
+        ignore_init_ts=30
+        ignore_end_ts=30
+        num_ts_print=128
+
+        # If in Toy Model, create dimension 'toy_nprocs' so that Lucia uses processes defined in YAML instead of real procs
         if [ "$toy_model" == "true" ]; then
+            # Specific timesteps for Toy Model
+            ignore_init_ts=1
+            ignore_end_ts=1
+            num_ts_print=16
             # Check if there are any matching files
             shopt -s nullglob
             component_files=("$inidata_target_dir"/COMP*_toy_model.yaml)
