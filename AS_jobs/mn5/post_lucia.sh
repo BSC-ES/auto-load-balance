@@ -141,25 +141,7 @@ function post_process_lucia_lite_logs() {
         fi
         args=" --data_path ${data_path} ${method} ${ignore_init_ts} ${ignore_end_ts} ${num_ts_print} --components_to_ignore ${components_to_ignore} --toy_model ${toy_model}"
         echo "Starting lucia_lite analysis"
-        # python ${lucia_script_file} ${args} > ${lucia_log}
-        module list
-        PYTHON_INTERPRETER=$(grep -Po '(?<=python_interpreter: ).*' "${AUTOLBWORKFLOWDIR}/config.yml")
-        # $PYTHON_INTERPRETER ${lucia_script_file} ${args} > ${lucia_log}
-
-        # module unload SciPy-bundle
-        # module unload numpy
-        # module unload matplotlib
-        # chmod +x ${lucia_script_file}
-        # ${lucia_script_file} ${args} > ${lucia_log}
-
-        module purge
-        module load ESMValTool
         python ${lucia_script_file} ${args} > ${lucia_log}
-        
-        # module load ESMValTool
-        # python ${lucia_script_file} ${args} > ${lucia_log}
-        # module unload ESMValTool
-        
         cd ${ROOTDIR}
     else
         echo "No Lucia logs found in ${lucia_target_dir}"
@@ -199,7 +181,8 @@ function post_process_talp_logs() {
 
 main() {
     # Load modules
-    source $ROOTDIR/auto_lb_workflow/bsceshub02.env
+    MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config.yml")
+    module load $MODULE_LIST
 
     # Create auto_lb_data directory to contain all auto-lb generated files
     mkdir -p ${AUTOLBDATADIR}

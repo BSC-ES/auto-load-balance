@@ -6,7 +6,7 @@
 global:
   expid: a7ug
   toy_model: true
-  python_interpreter: /shared/earth/easybuild/rocky/8.4/x86_64/software/ESMValTool/2.11.0/bin/python
+  modules: ESMValTool
 
 # List of components
 components:
