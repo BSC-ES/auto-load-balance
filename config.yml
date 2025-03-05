@@ -4,9 +4,14 @@
 
 # Global parameters
 global:
-  expid: a7ug
-  toy_model: true
+  expid: a8gn
+  platform: marenostrum5
+  transfer: mn5_transfer_node
   modules: ESMValTool
+
+toy-model:
+  status: true
+  nprocs: 3
 
 # List of components
 components:
@@ -17,56 +22,54 @@ components:
 # Auto-Scalability configuration
 autoscalability:
   COMP1:
-    - 112
     - 224
-    - 336
     - 448
-    - 560
+    - 672
+    - 896
+    - 1120
+    - 1344
+    - 1568
+    - 1792
+    - 2016
   COMP2:
     - 224
     - 448
     - 672
     - 896
     - 1120
+    - 1344
+    - 1568
+    - 1792
+    - 2016
   COMP3:
-    - 56
-    - 56
-    - 56
-    - 56
-    - 56
+    - 224
+    - 448
+    - 672
+    - 896
+    - 1120
+    - 1344
+    - 1568
+    - 1792
+    - 2016
 
 # Prediction script configuration
 prediction:
+  num_configurations: 5
   tts_ratio: 0.5
   ets_ratio: 0.5
-  max_nproc: 2000
+  max_nproc: 8000
   interpolation: quadratic
   show_plots: false
-  default_step: 56
-  min_step: 14
+  nproc_step: 56
 
 # Auto Load-Balance configuration
-
-# curr_iteration: 0
-
-# # Load balance script parameters
-# components:
-# - name: ATMIFS
-#   file: data/ATMIFS_scalability_CMIP6.csv
-#   nproc_restriction: [288, 480, 576]
-#   timestep_info: #data/ts_data/ATMIFS_ts_CMIP6_384.csv
-#   timestep_nproc: 384
-# - name: oceanx
-#   file: data/oceanx_scalability_CMIP6.csv
-#   nproc_restriction:
-#   timestep_info: #data/ts_data/oceanx_ts_CMIP6_229.csv
-#   timestep_nproc: 229
-
-# ignored_components:
-#   - RNFMAP
-
-# # LB script specific config
-# lb_method: min_max
-
-# # WARNING: Absoulte path since is used by the predicition script and the load balance script
-# base_nproc_config: /esarchive/autosubmit/a7tr/nproc_config_0.yml
+auto_lb:
+  related_expid: aaaa
+  num_members: 5
+  max_lb_iterations: 40
+  lb_method: min_max
+  max_nproc: 4000
+  show_plots: true
+  tts: 0.5
+  default_step: 56
+  min_step: 14
