@@ -5,9 +5,9 @@ ROOTDIR=%CURRENT_ROOTDIR%
 EXPID=%EXPID%
 
 # Globals
-AUTOLBDATADIR="${ROOTDIR}/auto_lb_data"
+AUTOLBWORKFLOWDIR="${ROOTDIR}/auto_lb_workflow"
 
-cd ${AUTOLBDATADIR}
+cd ${AUTOLBWORKFLOWDIR}/data
 
 # Get metrics from remote
 set -xuve

@@ -15,24 +15,22 @@ EXPID=%EXPID%
 
 # Globals
 AUTOLBWORKFLOWDIR="${ROOTDIR}/auto_lb_workflow"
-AUTOLBDATADIR="${ROOTDIR}/auto_lb_data"
 
 # Post-process lucia logs if they exist, later CLEAN will transfer it to intermediate storage or esarchive
 function post_process_logs() {
     if [ ${LUCIA} != -3 ]; then
         echo "Lucia variable is ${LUCIA}. And should be -3 to run lucia-lite.py for the scalability metrics. Check the you proj.conf."
         exit 1
-    
     fi
 
     local member_n
     member_n=$(convert_to_int $MEMBER)
 
     # Case: Load-Balance
-    if [ -f ${AUTOLBDATADIR}/current_iteration.yml ]; then
-        logs_dir=${AUTOLBDATADIR}/logs/load_balance
+    if [ -f ${AUTOLBWORKFLOWDIR}/data/current_iteration.yml ]; then
+        logs_dir=${AUTOLBWORKFLOWDIR}/data/logs/load_balance
         for ((chunk=1; chunk<=nChunks; chunk++)); do
-            ci=$(grep 'ci:' "${AUTOLBDATADIR}/current_iteration.yml" | awk '{print $2}')
+            ci=$(grep 'ci:' "${AUTOLBWORKFLOWDIR}/data/current_iteration.yml" | awk '{print $2}')
             echo "ci"
             echo "$ci"
             lucia_target_dir=${logs_dir}/lucia_logs_${ci}_${member_n}_${chunk}
@@ -43,18 +41,18 @@ function post_process_logs() {
                 rm --recursive --force "${lucia_target_dir}"
             fi
 
-            post_process_lucia_lite_logs "${lucia_target_dir}" "${chunk}" "${member_n}"
+            post_process_lucia_lite_logs "${lucia_target_dir}" "${chunk}" "${member_n}" "${ci}"
             # post_process_ear_logs "${ear_target_dir}" "${chunk}" "${member_n}"
         
         done
 
         # Post-process TALP (all chunks are contained in the same csv)
-        talp_target_dir=${logs_dir}/talp_logs_${member_n}
-        post_process_talp_logs "${talp_target_dir}""${member_n}"
+        # talp_target_dir=${logs_dir}/talp_logs_${member_n}
+        # post_process_talp_logs "${talp_target_dir}""${member_n}"
 
     # Case: Scalability
     else
-        logs_dir=${AUTOLBDATADIR}/logs/scalability
+        logs_dir=${AUTOLBWORKFLOWDIR}/data/logs/scalability
         for ((chunk=1; chunk<=nChunks; chunk++)); do
             lucia_target_dir=${logs_dir}/lucia_logs_${member_n}_${chunk}
             ear_target_dir=${logs_dir}/ear_logs_${member_n}_${chunk}
@@ -65,7 +63,7 @@ function post_process_logs() {
             fi
 
             # Post-process Lucia and EAR
-            post_process_lucia_lite_logs "${lucia_target_dir}" "${chunk}" "${member_n}"
+            post_process_lucia_lite_logs "${lucia_target_dir}" "${chunk}" "${member_n}" "0"
             # post_process_ear_logs "${ear_target_dir}" "${chunk}" "${member_n}"
         
         done
@@ -92,6 +90,7 @@ function post_process_lucia_lite_logs() {
     lucia_target_dir=$1
     chunk=$2
     member_n=$3
+    ci=$4
 
     mkdir --parents "${lucia_target_dir}"
     remote_dir=${HPCROOTDIR}/${SDATE}/$(printf 'fc%02d' "${member_n}")/runtime/log/$(printf '%03d' ${chunk})/
@@ -99,7 +98,7 @@ function post_process_lucia_lite_logs() {
     
     toy_model=$(grep -Po '(?<=toy_model: )\w+' "${AUTOLBWORKFLOWDIR}/config.yml")
     if [ "$toy_model" == "true" ]; then
-        inidata_target_dir=$lucia_target_dir/../inidata_${member_n}
+        inidata_target_dir=$lucia_target_dir/../inidata_${ci}_${member_n}
         mkdir --parents "${inidata_target_dir}"
         remote_dir_inidata=${HPCROOTDIR}/${SDATE}/$(printf 'fc%02d' "${member_n}")/inidata/
         rsync --archive --verbose --compress ${HPCUSER}@${HPCHOST}:"${remote_dir_inidata}/COMP*_toy_model.yaml" "${inidata_target_dir}"
@@ -141,6 +140,7 @@ function post_process_lucia_lite_logs() {
         fi
         args=" --data_path ${data_path} ${method} ${ignore_init_ts} ${ignore_end_ts} ${num_ts_print} --components_to_ignore ${components_to_ignore} --toy_model ${toy_model}"
         echo "Starting lucia_lite analysis"
+        echo $(which python)
         python ${lucia_script_file} ${args} > ${lucia_log}
         cd ${ROOTDIR}
     else
@@ -185,7 +185,7 @@ main() {
     module load $MODULE_LIST
 
     # Create auto_lb_data directory to contain all auto-lb generated files
-    mkdir -p ${AUTOLBDATADIR}
+    mkdir -p ${AUTOLBWORKFLOWDIR}/data/
 
     # Get results from remote and execute Lucia-lite
     post_process_logs
