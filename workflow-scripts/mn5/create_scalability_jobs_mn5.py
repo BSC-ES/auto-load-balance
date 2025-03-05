@@ -4,7 +4,7 @@
 # TODO: Description
 #
 
-import yaml, os, configparser
+import yaml, sys, os, configparser
 
 class ArgsError(Exception):
     pass
@@ -12,29 +12,55 @@ class ArgsError(Exception):
 class SizeError(Exception):
     pass
 
-def main():
+def get_parameters():
+    """
+    abc
+    """
     with open(f"auto_lb_workflow/config.yml", encoding="utf8") as file:
         config_dt = yaml.safe_load(file)
 
-    expid = config_dt["global"]["expid"]
+    # global
+    global_dt = config_dt["global"]
+    expid = str(global_dt["expid"])
+    platform = str(global_dt["platform"])
+    transfer = str(global_dt["transfer"])
     root = f"/esarchive/autosubmit/{expid}"
+
+    toy_model_dt = config_dt["toy-model"]
+    toy_model_status = bool(toy_model_dt["status"])
+    toy_model_nprocs = int(toy_model_dt["nprocs"])
+
+    # autoscalability
     scalability_dt = config_dt["autoscalability"]
     components = list(scalability_dt.keys()) # Components
     nprocs = list(scalability_dt.values()) # Configurations of processes to test
+    num_members = len(list(scalability_dt.values())[0])
 
-    # Check correctness of scalability_nproc_configs.yml
-    ln = [len(_) for _ in nprocs] # len
+    # auto_lb
+    auto_lb_dt = None
+    max_lb_iterations = None
+
+    # Check correctness of config.yml
+    ln = [len(_) for _ in nprocs]
     if ln.count(ln[0]) == len(ln):
         nconf = ln[0]
     else:
         raise SizeError("Components do not have the same number of configutations to test. Check 'config.yml' -> autoscalability.") # Number of configurations of processes to test
+
+    return expid, toy_model_status, toy_model_nprocs, platform, transfer, root, scalability_dt, components, nprocs, num_members, max_lb_iterations
+
+def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, toy_model_nprocs, platform, transfer, root, scalability_dt, components, nprocs):
+    """
+    Create a template for the jobs.
+    Write jobs configuration to file and create backup of existing config.
+    """
 
     jobs = configparser.ConfigParser()
     jobs.optionxform = str # https://stackoverflow.com/questions/19359556/configparser-reads-capital-keys-and-make-them-lower-case
 
     # Populate LOCAL_SETUP
     jobs["LOCAL_SETUP"] = {
-        "FILE": "templates/localsetup.tmpl.sh",
+        "FILE": "templates/local_setup.sh",
         "PLATFORM": "LOCAL",
         "CHECK": "true",
         "NOTIFY_ON": "FAILED"
@@ -42,8 +68,8 @@ def main():
 
     # Populate SYNCHRONIZE
     jobs["SYNCHRONIZE"] = {
-        "FILE": "templates/synchronize.tmpl.sh",
-        "PLATFORM": "mn5_transfer_node",
+        "FILE": "templates/synchronize.sh",
+        "PLATFORM": transfer,
         "DEPENDENCIES": "LOCAL_SETUP",
         "CHECK": "true",
         "NOTIFY_ON": "FAILED",
@@ -51,18 +77,24 @@ def main():
         }
 
     # Populate REMOTE_SETUP
+    remote_nprocs = [
+        "48",
+        "1"
+    ]
     jobs["REMOTE_SETUP"] = {
-        "FILE": "sources/runtime/autosubmit/compilation.sh",
+        "FILE": "templates/remote_setup.sh",
+        "PLATFORM": platform,
         "DEPENDENCIES": "SYNCHRONIZE",
         "WALLCLOCK": "2:00",
-        "PROCESSORS": "24",
+        "PROCESSORS": remote_nprocs[1 if toy_model_status == True else 0],
         "CHECK": "true",
         "NOTIFY_ON": "FAILED"
         }
 
     # Populate INI
     jobs["INI"] = {
-        "FILE": "templates/ini.tmpl.sh",
+        "FILE": "templates/ini.sh",
+        "PLATFORM": platform,
         "DEPENDENCIES": "REMOTE_SETUP",
         "RUNNING": "member",
         "WALLCLOCK": "00:30",
@@ -76,26 +108,33 @@ def main():
     nprocs_xio = int(proj.get("common","XIO_NUMPROC")) # get XIOS processes defined in conf/proj*.conf
     nprocs_rnf = 1 # run-off processes
 
-    for n in range(nconf):
+    for n in range(num_members):
         nprocs_n = sum(_[n] for _ in nprocs)
-        excluded_members = list(range(nconf))
+        excluded_members = list(range(num_members))
         excluded_members.pop(n)
         custom_directives = str([f"{k}_NPROC={scalability_dt[k][n]}" for k in components]).replace('[','').replace(']','').replace(' ','').replace("'",'')
+
+        nprocs_n = [
+                f"{sum(_[n] for _ in nprocs)}",
+                toy_model_nprocs # only for toy-model,
+                ]
+        
         jobs[f"SIM_{n}"] = {
-            "FILE": "sources/runtime/autosubmit/ece-esm.sh",
+            "FILE": "templates/sim.sh",
+            "PLATFORM": platform,
             "DEPENDENCIES": f"INI SIM_{n}-1",
             "RUNNING": "chunk",
             "WALLCLOCK": "02:00",
-            "PROCESSORS": f"{int(nprocs_n + nprocs_xio + nprocs_rnf)}",
+            "PROCESSORS": nprocs_n[1 if toy_model_status == True else 0],
             "CHECK": "on_submission",
             "CUSTOM_DIRECTIVES": f"""[ "#SBATCH --export={custom_directives}" ]""",
             "EXCLUDED_MEMBERS": f"{excluded_members}".replace('[','').replace(']','').replace(' ','')
             }
 
     # Populate POST_LUCIA
-    for n in range(nconf):
+    for n in range(num_members):
         nprocs_n = sum(_[n] for _ in nprocs)
-        excluded_members = list(range(nconf))
+        excluded_members = list(range(num_members))
         excluded_members.pop(n)
         jobs[f"POST_LUCIA_{n}"] = {
             "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/post_lucia.sh",
@@ -115,17 +154,15 @@ def main():
         "SYNCHRONIZE": "member",
         "PLATFORM": "LOCAL"
         }
-
-    # TODO: programmatically change parameters in conf/
-    # # Make changes to conf/expdef*.conf
-    # expdef = configparser.ConfigParser()
-    # expdef.optionxform = str
-    # expdef.read(f"conf/expdef_{expid}.conf")
-    # expdef["experiment"]["MEMBERS"] = "fcXX"
-
-    # # Write expdef to conf/expdef*.conf
-    # with open(f"conf/expdef_{expid}.conf", 'w') as file:
-    #     expdef.write(file)
+    
+    # Populate PREDICTION_SCRIPT
+    jobs["PREDICTION_SCRIPT"] = {
+        "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/prediction_script.sh",
+        "DEPENDENCIES": "SCALABILTY",
+        "RUNNING": "once",
+        "SYNCHRONIZE": "member",
+        "PLATFORM": "LOCAL"
+        }
 
     # Make a backup of the previous conf/jobs*.conf
     try:
@@ -137,8 +174,39 @@ def main():
     # Write the jobs to conf/jobs*.conf
     with open(f"conf/jobs_{expid}.conf", 'w') as file:
         jobs.write(file)
-    print(f"Jobs created successfully. Check conf/jobs_{expid}.conf")
-    
+
+def set_members_expdef(expid, root, num_members):
+    """
+    Set the members for the experiment definition.
+    """
+    expdef_file = f"{root}/conf/expdef_{expid}.conf"
+    with open(expdef_file, 'r') as f:
+        lines = f.readlines()
+
+    members = ' '.join([f'fc{str(i).zfill(2)}' for i in range(num_members)])
+    new_lines = []
+
+    for line in lines:
+        if line.strip().startswith('MEMBERS'):
+            new_lines.append(f'MEMBERS = {members}\n')
+        else:
+            new_lines.append(line)
+
+    with open(expdef_file, 'w') as f:
+        f.writelines(new_lines)
+
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1:
+        raise ArgsError("Wrong arguments given to the script.")
+
+    expid, toy_model_status, toy_model_nprocs, platform, transfer, root, scalability_dt, components, nprocs, num_members, max_lb_iterations = get_parameters()
+
+    # Create data folder if it does not exist
+    data_path = f"{root}/auto_lb_workflow/data/"
+    os.makedirs(os.path.dirname(data_path), exist_ok=True)
+
+    set_members_expdef(expid, root, num_members)
+    create_jobs(expid, max_lb_iterations, num_members, toy_model_status, toy_model_nprocs, platform, transfer, root, scalability_dt, components, nprocs)
+    
+    print(f"Jobs created successfully. Check conf/jobs_{expid}.conf")

@@ -4,125 +4,229 @@
 # TODO: Description
 #
 
-import yaml
-import sys
+import yaml, sys, os, configparser
 
-def get_procs_export():
-    custom_directives =  "\"#SBATCH "
-    total_nproc = 0
-    for j, component in enumerate(config_df["components"]):
-        # Set export depending on the model
-        if model == "ece3":
-            if component == "oceanx":
-                custom_directives += "--export=MY_NEM_NPROC="
-            elif component == "ATMIFS":
-                custom_directives += "--export=MY_IFS_NPROC="
-        elif model == "toy-model":
-            custom_directives += f"--export=MY_COMP{j}_NPROC="
+class ArgsError(Exception):
+    pass
 
-        # Set the number of procs for the first iteration and a placeholder for the rest
-        if it == 0:
-            custom_directives += f"{nproc_config[component][mem]}"
-            total_nproc += nproc_config[component][mem]
+class SizeError(Exception):
+    pass
+
+def get_parameters():
+    """
+    abc
+    """
+    with open(f"auto_lb_workflow/config.yml", encoding="utf8") as file:
+        config_dt = yaml.safe_load(file)
+
+    # global
+    global_dt = config_dt["global"]
+    expid = str(global_dt["expid"])
+    platform = str(global_dt["platform"])
+    transfer = str(global_dt["transfer"])
+    root = f"/esarchive/autosubmit/{expid}"
+
+    toy_model_dt = config_dt["toy-model"]
+    toy_model_status = bool(toy_model_dt["status"])
+    toy_model_nprocs = int(toy_model_dt["nprocs"])
+
+    # autoscalability
+    scalability_dt = config_dt["autoscalability"]
+    components = list(scalability_dt.keys()) # Components
+    nprocs = list(scalability_dt.values()) # Configurations of processes to test
+
+    # auto_lb
+    auto_lb_dt = config_dt["auto_lb"]
+    related_expid = str(auto_lb_dt["related_expid"])
+    num_members = int(auto_lb_dt["num_members"])
+    max_lb_iterations = int(auto_lb_dt["max_lb_iterations"])
+
+    # Check correctness of config.yml
+    ln = [len(_) for _ in nprocs]
+    if ln.count(ln[0]) == len(ln):
+        nconf = ln[0]
+    else:
+        raise SizeError("Components do not have the same number of configutations to test. Check 'config.yml' -> autoscalability.") # Number of configurations of processes to test
+
+    return expid, toy_model_status, toy_model_nprocs, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations
+
+def set_members_expdef(expid, root, num_members):
+    """
+    Set the members for the experiment definition.
+    """
+    expdef_file = f"{root}/conf/expdef_{expid}.conf"
+    with open(expdef_file, 'r') as f:
+        lines = f.readlines()
+
+    members = ' '.join([f'fc{str(i).zfill(2)}' for i in range(num_members)])
+    new_lines = []
+
+    for line in lines:
+        if line.strip().startswith('MEMBERS'):
+            new_lines.append(f'MEMBERS = {members}\n')
         else:
-            custom_directives += f"{component}_nprocs_{it}_{mem}"
-            total_nproc = f"total_nproc_{it}_{mem}"
+            new_lines.append(line)
 
-        if it < len(config_df["components"]) - 1:
-            custom_directives += ","
+    with open(expdef_file, 'w') as f:
+        f.writelines(new_lines)
 
-    custom_directives += "\""
-    return custom_directives, total_nproc
+def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, toy_model_nprocs, platform, transfer, root, components, nprocs):
+    """
+    Create a template for the jobs.
+    Write jobs configuration to file and create backup of existing config.
+    """
+
+    jobs = configparser.ConfigParser()
+    jobs.optionxform = str # https://stackoverflow.com/questions/19359556/configparser-reads-capital-keys-and-make-them-lower-case
+
+    # Populate LOCAL_SETUP
+    jobs["LOCAL_SETUP"] = {
+        "FILE": "templates/local_setup.sh",
+        "PLATFORM": "LOCAL",
+        "CHECK": "true",
+        "NOTIFY_ON": "FAILED"
+        }
+    
+    # Populate SYNCHRONIZE
+    jobs["SYNCHRONIZE"] = {
+        "FILE": "templates/synchronize.sh",
+        "PLATFORM": transfer,
+        "DEPENDENCIES": "LOCAL_SETUP",
+        "CHECK": "true",
+        "NOTIFY_ON": "FAILED",
+        "WALLCLOCK": "0:30"
+        }
+
+    # Populate REMOTE_SETUP
+    remote_nprocs = [
+        "48",
+        "1"
+    ]
+    jobs["REMOTE_SETUP"] = {
+        "FILE": "templates/remote_setup.sh",
+        "PLATFORM": platform,
+        "DEPENDENCIES": "SYNCHRONIZE",
+        "WALLCLOCK": "2:00",
+        "PROCESSORS": remote_nprocs[1 if toy_model_status == True else 0],
+        "CHECK": "true",
+        "NOTIFY_ON": "FAILED"
+        }
+
+    # Populate INI
+    jobs["INI"] = {
+        "FILE": "templates/ini.sh",
+        "PLATFORM": platform,
+        "DEPENDENCIES": "REMOTE_SETUP",
+        "RUNNING": "member",
+        "WALLCLOCK": "00:30",
+        "CHECK": "true",
+        "NOTIFY_ON": "FAILED"
+        }
+
+    # Populate SIM
+    with open(f"{data_path}/nproc_config_0.yml", 'r') as f:
+        nproc_config_0 = yaml.safe_load(f)
+
+    for lb_iter in range(max_lb_iterations):
+        for branch_iter in range(num_members):
+            
+            # Set the number of procs for the first iteration and a placeholder for the rest
+            dependencies = [
+                    f"INI SIM_0_{branch_iter}-1",
+                    f"INI SIM_{lb_iter}_{branch_iter}-1 LOAD_BALANCE_{lb_iter-1}"
+                ]
+
+            nprocs_n = [
+                f"{sum(_[branch_iter] for _ in nprocs)}",
+                f"total_nproc_{lb_iter}_{branch_iter}",
+                toy_model_nprocs # only for toy-model
+                ]
+
+            custom_directives = [
+                str([f"{k}_NPROC={nproc_config_0[k][branch_iter]}" for k in components]).replace('[','').replace(']','').replace(' ','').replace("'",''),
+                str([f"{k}_NPROC={k}_{lb_iter}_{branch_iter}" for k in components]).replace('[','').replace(']','').replace(' ','').replace("'",'')
+                ]
+
+            excluded_members = list(range(num_members))
+            excluded_members.pop(branch_iter)
+            
+            jobs[f"SIM_{lb_iter}_{branch_iter}"] = {
+                "FILE": "templates/sim.sh",
+                "PLATFORM": platform,
+                "DEPENDENCIES": dependencies[0 if lb_iter == 0 else 1],
+                "RUNNING": "chunk",
+                "WALLCLOCK": "02:00",
+                "PROCESSORS": nprocs_n[2 if toy_model_status == True else 0 if lb_iter == 0 else 1],
+                "CHECK": "on_submission",
+                "CUSTOM_DIRECTIVES": f"""[ "#SBATCH --export=ALL,{custom_directives[0 if lb_iter == 0 else 1]}" ]""",
+                "EXCLUDED_MEMBERS": f"{excluded_members}".replace('[','').replace(']','').replace(' ','')
+                }
+
+    # Populate POST_LUCIA
+    for lb_iter in range(max_lb_iterations):
+        for branch_iter in range(num_members):
+            excluded_members = list(range(num_members))
+            excluded_members.pop(branch_iter)
+            jobs[f"POST_LUCIA_{lb_iter}_{branch_iter}"] = {
+                "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/post_lucia.sh",
+                "DEPENDENCIES": f"SIM_{lb_iter}_{branch_iter}",
+                "RUNNING": "member",
+                "WALLCLOCK": "00:15",
+                "CHECK": "true",
+                "EXCLUDED_MEMBERS": f"{excluded_members}".replace('[','').replace(']','').replace(' ',''),
+                "PLATFORM": "LOCAL"
+                }
+
+    # Populate LOAD_BALANCE
+    for lb_iter in range(max_lb_iterations):
+        jobs[f"LOAD_BALANCE_{lb_iter}"] = {
+            "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/load_balance.py",
+            "TYPE": "python",
+            "EXECUTABLE": "/shared/earth/easybuild/rocky/8.4/x86_64/software/ESMValTool/2.11.0/bin/python",
+            "DEPENDENCIES": f"""{[k for k in jobs if f"POST_LUCIA_{lb_iter}_" in k]}""".replace('[','').replace(']','').replace("'",'').replace(",",''),
+            "RUNNING": "once",
+            "SYNCHRONIZE": "member", 
+            "PLATFORM": "LOCAL"
+            }
+        
+    # Make a backup of the previous conf/jobs*.conf
+    try:
+        os.rename(f"conf/jobs_{expid}.conf", f"conf/jobs_{expid}.conf.bak")
+        print(f"Backup created for jobs_{expid}.conf.bak")
+    except:
+        pass
+
+    # Write the jobs to conf/jobs*.conf
+    with open(f"conf/jobs_{expid}.conf", 'w') as file:
+        jobs.write(file)
+
+def create_templates(data_path, related_expid):
+    """
+    Create a template for the unified results.
+    """
+    with open(f"{data_path}/current_iteration.yml", 'w') as f:
+        yaml.dump({'ci': 0}, f, default_flow_style=False)
+
+    # nproc_config_0 comes from prediction script output
+    with open(f"{root}/../{related_expid}/auto_lb_workflow/data/prediction-script/nproc_config_0.yml", 'r') as f:
+        nproc_config_0 = yaml.safe_load(f)
+
+    with open(f"{data_path}/nproc_config_0.yml", 'w') as f:
+        yaml.dump(nproc_config_0, f, default_flow_style=False)
+
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python3 create_lb_jobs.py lb_config_file.yml")
-        sys.exit(1)
+    if len(sys.argv) > 1:
+        raise ArgsError("Wrong arguments given to the script.")
 
-    config_fn = sys.argv[1]
-    with open(config_fn, encoding="utf8") as config_f:
-        config_df = yaml.safe_load(config_f)
+    expid, toy_model_status, toy_model_nprocs, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations = get_parameters()
 
-    try:
-        platform = config_df["platform"]
-        expid = config_df["expid"]
-        nproc_config_fn = config_df["base_nproc_config"]
-        components = config_df["components"]
-        model = config_df["model"]
-        num_lb_iterations = config_df["iterations"]
-    except KeyError:
-        print("Missing entry in the config file")
-        sys.exit(1)
+    # Create data folder if it does not exist
+    data_path = f"{root}/auto_lb_workflow/data/"
+    os.makedirs(os.path.dirname(data_path), exist_ok=True)
 
-    platforms_config = {"mn5": {"queue": "gp_debug"}}
-    if not platform in platforms_config.keys():
-        print(f"{platform} is not a valid platform id")
-        print(f"Available platorms: {list(platforms_config.keys())}")
-        sys.exit(1)
-
-    with open(nproc_config_fn, "r", encoding="utf8") as nproc_config_f:
-        nproc_config = yaml.safe_load(nproc_config_f)
-
-    root_dir = f"/esarchive/autosubmit/{expid}"
-    target_jobs_fn=f"{root_dir}/conf/jobs_{expid}.conf"
-    nmem = len(nproc_config[list(nproc_config.keys())[0]])
-
-    jobs_str = ""
-    with open(target_jobs_fn, "r", encoding="utf8") as target_jobs_f:
-        for line in target_jobs_f:
-            if "SIM" in line:
-                break
-            jobs_str += line
-
-    num_lb_iterations = 15
-    for it in range(num_lb_iterations):
-        lb_dependencies=""
-        for mem in range(nmem):
-            excluded_members=""
-            for i in range(nmem):
-                if mem != i:
-                    excluded_members += f"{i},"
-            excluded_members = excluded_members[:-1]
-            sim_dependencies = f"INI SIM_{it}_{mem}-1"
-            if it > 0:
-                sim_dependencies += f" LOAD_BALANCE_{it - 1}"
-
-            procs_export, total_nprocs = get_procs_export()
-
-            sim_job = f"""[SIM_{it}_{mem}]
-FILE = sources/runtime/autosubmit/ece-esm.sh
-DEPENDENCIES = {sim_dependencies}
-RUNNING = chunk
-WALLCLOCK = 2:00
-PROCESSORS = {total_nprocs}
-CHECK = on_submission
-CUSTOM_DIRECTIVES = [ {procs_export} ]
-EXCLUDED_MEMBERS = {excluded_members}"""
-
-            # Create the POST job
-            post_job=f"""[POST_LUCIA_{it}_{mem}]
-FILE = {root_dir}/auto_lb_workflow/AS_jobs/mn5-porting/post_lucia.sh
-DEPENDENCIES = SIM_{it}_{mem}
-RUNNING = member
-PLATFORM = LOCAL
-WALLCLOCK = 00:15
-CHECK = true
-EXCLUDED_MEMBERS = {excluded_members}"""
-            lb_dependencies += f" POST_LUCIA_{it}_{mem}"
-
-            jobs_str += f"\n\n{sim_job}\n\n{post_job}"
-
-        lb_job=f"""[LOAD_BALANCE_{it}]
-FILE = {root_dir}/auto_lb_workflow/AS_jobs/mn5/load_balance.py
-DEPENDENCIES = {lb_dependencies}
-RUNNING = once
-SYNCHRONIZE = member
-PROCESSORS = 1
-TYPE = python
-EXECUTABLE = /shared/earth/easybuild/rocky/8.4/x86_64/software/ESMValTool/2.11.0/bin/python
-PLATFORM = LOCAL"""
-
-        jobs_str += f"\n\n{lb_job}"
-
-    with open(target_jobs_fn, "w", encoding="utf8") as target_jobs_f:
-        target_jobs_f.write(jobs_str)
+    set_members_expdef(expid, root, num_members)
+    create_templates(data_path, related_expid)
+    create_jobs(expid, max_lb_iterations, num_members, toy_model_status, toy_model_nprocs, platform, transfer, root, components, nprocs)
+    
+    print(f"Jobs created successfully. Check conf/jobs_{expid}.conf")
