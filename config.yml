@@ -1,0 +1,75 @@
+# 
+# Auto-Lb Workflow Configuration
+# 
+
+# Global parameters
+global:
+  expid: a8gn
+  platform: marenostrum5
+  transfer: mn5_transfer_node
+  modules: ESMValTool
+
+toy-model:
+  status: true
+  nprocs: 3
+
+# List of components
+components:
+  - COMP1
+  - COMP2
+  - COMP3
+
+# Auto-Scalability configuration
+autoscalability:
+  COMP1:
+    - 224
+    - 448
+    - 672
+    - 896
+    - 1120
+    - 1344
+    - 1568
+    - 1792
+    - 2016
+  COMP2:
+    - 224
+    - 448
+    - 672
+    - 896
+    - 1120
+    - 1344
+    - 1568
+    - 1792
+    - 2016
+  COMP3:
+    - 224
+    - 448
+    - 672
+    - 896
+    - 1120
+    - 1344
+    - 1568
+    - 1792
+    - 2016
+
+# Prediction script configuration
+prediction:
+  num_configurations: 5
+  tts_ratio: 0.5
+  ets_ratio: 0.5
+  max_nproc: 8000
+  interpolation: quadratic
+  show_plots: false
+  nproc_step: 56
+
+# Auto Load-Balance configuration
+auto_lb:
+  related_expid: aaaa
+  num_members: 5
+  max_lb_iterations: 40
+  lb_method: min_max
+  max_nproc: 4000
+  show_plots: true
+  tts: 0.5
+  default_step: 56
+  min_step: 14
