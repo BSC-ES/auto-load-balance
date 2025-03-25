@@ -95,8 +95,10 @@ function post_process_lucia_lite_logs() {
     mkdir --parents "${lucia_target_dir}"
     remote_dir=${HPCROOTDIR}/${SDATE}/$(printf 'fc%02d' "${member_n}")/runtime/log/$(printf '%03d' ${chunk})/
     rsync --archive --verbose --compress ${HPCUSER}@${HPCHOST}:"${remote_dir}" "${lucia_target_dir}"
-    
-    toy_model=$(grep -Po '(?<=toy_model: )\w+' "${AUTOLBWORKFLOWDIR}/config.yml")
+
+    # Extract values from auto_lb_workflow/config.yml
+    config_file="${AUTOLBWORKFLOWDIR}/config.yml"
+    toy_model=$(grep -A 7 "toy-model:" $config_file | grep "status" | awk '{print $2}')
     if [ "$toy_model" == "true" ]; then
         inidata_target_dir=$lucia_target_dir/../inidata_${ci}_${member_n}
         mkdir --parents "${inidata_target_dir}"
