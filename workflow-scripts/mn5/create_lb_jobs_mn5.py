@@ -29,6 +29,7 @@ def get_parameters():
     toy_model_dt = config_dt["toy-model"]
     toy_model_status = bool(toy_model_dt["status"])
     toy_model_nprocs = int(toy_model_dt["nprocs"])
+    toy_model_job_id = str(toy_model_dt["job_id"])
 
     # autoscalability
     scalability_dt = config_dt["autoscalability"]
@@ -102,9 +103,17 @@ def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, toy_mod
         "48",
         "1"
     ]
+    platform_mask = [ # If using toy model, platform is forced as LOCAL even if it is defined as a remote HPC
+        platform,
+        'LOCAL'
+    ]
+    remote_setup_file = [ # If using toy model, interactive version of the template is set
+        'templates/remote_setup.sh',
+        'templates/remote_setup_interactive.sh'
+    ]
     jobs["REMOTE_SETUP"] = {
-        "FILE": "templates/remote_setup.sh",
-        "PLATFORM": platform,
+        "FILE": remote_setup_file[1 if toy_model_status == True else 0],
+        "PLATFORM": platform_mask[1 if toy_model_status == True else 0],
         "DEPENDENCIES": "SYNCHRONIZE",
         "WALLCLOCK": "2:00",
         "PROCESSORS": remote_nprocs[1 if toy_model_status == True else 0],
@@ -113,9 +122,13 @@ def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, toy_mod
         }
 
     # Populate INI
+    ini_file = [ # If using toy model, interactive version of the template is set
+        'templates/ini.sh',
+        'templates/ini_interactive.sh',
+    ]
     jobs["INI"] = {
-        "FILE": "templates/ini.sh",
-        "PLATFORM": platform,
+        "FILE": ini_file[1 if toy_model_status == True else 0],
+        "PLATFORM": platform_mask[1 if toy_model_status == True else 0],
         "DEPENDENCIES": "REMOTE_SETUP",
         "RUNNING": "member",
         "WALLCLOCK": "00:30",
@@ -146,13 +159,18 @@ def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, toy_mod
                 str([f"{k}_NPROC={nproc_config_0[k][branch_iter]}" for k in components]).replace('[','').replace(']','').replace(' ','').replace("'",''),
                 str([f"{k}_NPROC={k}_{lb_iter}_{branch_iter}" for k in components]).replace('[','').replace(']','').replace(' ','').replace("'",'')
                 ]
+            
+            sim_file = [ # If using toy model, interactive version of the template is set
+            'templates/sim.sh',
+            'templates/sim_interactive.sh',
+            ]
 
             excluded_members = list(range(num_members))
             excluded_members.pop(branch_iter)
             
             jobs[f"SIM_{lb_iter}_{branch_iter}"] = {
-                "FILE": "templates/sim.sh",
-                "PLATFORM": platform,
+                "FILE": sim_file[1 if toy_model_status == True else 0],
+                "PLATFORM": platform_mask[1 if toy_model_status == True else 0],
                 "DEPENDENCIES": dependencies[0 if lb_iter == 0 else 1],
                 "RUNNING": "chunk",
                 "WALLCLOCK": "02:00",
