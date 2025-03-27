@@ -4,7 +4,7 @@
 
 # Global parameters
 global:
-  expid: a8gn
+  expid: a8vs
   platform: marenostrum5
   transfer: mn5_transfer_node
   modules: ESMValTool
@@ -12,6 +12,7 @@ global:
 toy-model:
   status: true
   nprocs: 3
+  job_id: 17951631
 
 # List of components
 components:
@@ -55,8 +56,8 @@ autoscalability:
 # Prediction script configuration
 prediction:
   num_configurations: 5
-  tts_ratio: 0.5
-  ets_ratio: 0.5
+  tts_ratio: 0.8
+  ets_ratio: 0.2
   max_nproc: 8000
   interpolation: quadratic
   show_plots: false

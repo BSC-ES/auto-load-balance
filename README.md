@@ -73,6 +73,7 @@ global:
 toy-model:
   status: true
   nprocs: 3
+  job_id: 17942580 # If using a toy model, make sure you have generated an interactive job id
 
 # List of components
 components:
@@ -111,6 +112,19 @@ prediction:
   show_plots: false
   nproc_step: 56
 ```
+
+### Interactive Job
+
+If you set `toy-model.status: true` you'll use [Python Toy Model](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model) for development purposes, and you'll want to skip queues. An interactive session must be used. For this, open an SSH session on the HPC platform and create a Slurm interactive job.
+
+For MareNostrum 5, use:
+
+```
+salloc -A bsc32 --time 01:00:00 --ntasks 32 --cpus-per-task 1 --qos gp_interactive --job-name auto-lb
+```
+
+and save your job_id on the toy model section of the config file.
+
 
 ## Create the jobs
 
