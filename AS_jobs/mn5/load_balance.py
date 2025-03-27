@@ -334,7 +334,8 @@ class LB:
     def create_metrics_plot(self) -> None:
         """
         Creates separate subplots with metrics as rows and members as columns showing metric evolution with PCHIP interpolation,
-        with processor counts displayed in the last row
+        with processor counts displayed in the last row.
+        Only after second iteraton.
         :pre The metrics data structure must be setup and the fitness computed 
         :post Generates a plot called graph_metrics_{ci}.png with smoothed subplots for each metric and member
         """
@@ -557,7 +558,8 @@ class LB:
         self.compute_fitness(tts, ets)
         self.save_results()
         lb.create_lb_plot()
-        lb.create_metrics_plot()
+        if self.ci > 0:
+            lb.create_metrics_plot()
 
         return balanced
 
