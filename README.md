@@ -44,7 +44,7 @@ Go to the experiment rootdir and clone the **auto_lb_workflow** repo with submod
 
 ```sh
 cd /esarchive/autosubmit/EXPID
-git clone -b porting_python --recurse-submodules https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
+git clone --recurse-submodules https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
 ```
 
 Inside this repo you will find:
@@ -113,19 +113,6 @@ prediction:
   nproc_step: 56
 ```
 
-### Interactive Job
-
-If you set `toy-model.status: true` you'll use [Python Toy Model](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model) for development purposes, and you'll want to skip queues. An interactive session must be used. For this, open an SSH session on the HPC platform and create a Slurm interactive job.
-
-For MareNostrum 5, use:
-
-```
-salloc -A bsc32 --time 01:00:00 --ntasks 32 --cpus-per-task 1 --qos gp_interactive --job-name auto-lb
-```
-
-and save your job_id on the toy model section of the config file.
-
-
 ## Create the jobs
 
 Run the script to create the jobs and dependencies for the auto-scalability workflow in MareNostrum 5.
@@ -163,6 +150,18 @@ The resulting job.conf should only contain the LOCAL_SETUP, SYNCHRONIZE, REMOTE_
 At this point, you should see something like this in the Autosubmit GUI (the status of all jobs being WAITING):
 
 https://earth.bsc.es/autosubmittest/experiment/a8oo/graph
+
+## Interactive Job
+
+If you set `toy-model.status: true` you'll use [Python Toy Model](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model) for development purposes, and you'll want to skip queues. An interactive session must be used. For this, open an SSH session on the HPC platform and create a Slurm interactive job.
+
+For MareNostrum 5, use:
+
+```
+salloc -A bsc32 --time 01:00:00 --ntasks 32 --cpus-per-task 1 --qos gp_interactive --job-name auto-lb
+```
+
+and save your job_id on the toy model section of the config file.
 
 ## Run and monitor the experiment
 
@@ -206,7 +205,7 @@ Go to the experiment rootdir and clone the **auto_lb_workflow** repo with submod
 
 ```sh
 cd /esarchive/autosubmit/EXPID
-git clone -b porting_python --recurse-submodules https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
+git clone --recurse-submodules https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
 ```
 
 Inside this repo you will find:
