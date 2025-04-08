@@ -125,20 +125,23 @@ function post_process_lucia_lite_logs() {
             ignore_end_ts=1
             num_ts_print=16
             # Check if there are any matching files
-            shopt -s nullglob
-            component_files=("$inidata_target_dir"/COMP*_toy_model.yaml)
-            shopt -u nullglob
+            # shopt -s nullglob
+            # component_files=("$inidata_target_dir"/COMP*_toy_model.yaml)
+            # shopt -u nullglob
+            number_of_components=$(sed -n '/^components:/,/^[^[:space:]-]/p' ${config_file} | grep -E '^[[:space:]]*-' | wc -l)
             # Loop through each matching file and print its name
-            if [ ${#component_files[@]} -gt 0 ]; then
-                for component_file in "${component_files[@]}"; do
-                    component_nproc=$(grep -Po '(?<=model_nproc: ).*' "${component_file}")
-                    component_name=$(grep -Po '(?<=model_name: ).*' "${component_file}")
-                    timeline_file=${lucia_target_dir}/timeline_${component_name}.nc
-                    echo "Injecting $component_nproc procs from $component_file into Toy Model $component_name on $timeline_file"
-                    ncap2 -O -s "defdim(\"toy_nprocs\", $component_nproc)" "$timeline_file" "$timeline_file"
-                    ncap2 -O -s 'dummy_var[$toy_nprocs]=0' "$timeline_file" "$timeline_file"
-                done
-            fi
+            # if [ ${#component_files[@]} -gt 0 ]; then
+                # for component_file in "${component_files[@]}"; do
+            for n in $(seq 1 "${number_of_components}"); do
+                component_file=${inidata_target_dir}/COMP"${n}"_toy_model.yaml
+                component_nproc=$(grep -Po '(?<=model_nproc: ).*' "${component_file}")
+                component_name=$(grep -Po '(?<=model_name: ).*' "${component_file}")
+                timeline_file=${lucia_target_dir}/timeline_${component_name}.nc
+                echo "Injecting $component_nproc procs from $component_file into Toy Model $component_name on $timeline_file"
+                ncap2 -O -s "defdim(\"toy_nprocs\", $component_nproc)" "$timeline_file" "$timeline_file"
+                ncap2 -O -s 'dummy_var[$toy_nprocs]=0' "$timeline_file" "$timeline_file"
+            done
+            # fi
         fi
         args=" --data_path ${data_path} ${method} ${ignore_init_ts} ${ignore_end_ts} ${num_ts_print} --components_to_ignore ${components_to_ignore} --toy_model ${toy_model}"
         echo "Starting lucia_lite analysis"
