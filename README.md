@@ -74,6 +74,9 @@ toy-model:
   status: true
   nprocs: 3
   job_id: 17942580 # If using a toy model, make sure you have generated an interactive job id
+  noise: 0.1
+  irregular_ts_freq: 5
+  parallel_fraction: 0.9999
 
 # List of components
 components:
@@ -113,6 +116,16 @@ prediction:
   nproc_step: 56
 ```
 
+## Add real simulation conditions
+
+To simulate the Toy Model with less-deterministic conditions similar to that of a real coupled model, change the value of `noise`, `irregular_ts_freq`, and `parallel_fraction`.
+
+| Parameter           | Description                                                                                              | Range                 | Default value that deactivates condition | Recommended value |
+|---------------------|----------------------------------------------------------------------------------------------------------|-----------------------|------------------------------------------|-------------------|
+| `noise`             | Simulates variability by adding a ± random noise limit to the SYPD obtained from the scalability curve.    | `[0.0, 1.0]`          | `0.0`                                    | `0.1`             |
+| `irregular_ts_freq` | Simulates synchronizations by adding the frequency at which a timestep will take x5 longer than usual.   | `[0, run_length_sec]` | `0`                                      | `5`               |
+| `parallel_fraction` | Simulates Amdahl's Law by defining a parallel fraction to scale slower as number of processors increase. | `[0.0, 1.0]`          | `1.0`                                    | `0.9999`          |
+
 ## Create the jobs
 
 Run the script to create the jobs and dependencies for the auto-scalability workflow in MareNostrum 5.
@@ -142,7 +155,7 @@ chmod +x auto_lb_workflow/workflow-scripts/mn5/create_scalability_jobs_mn5.py
 ## Clone the sources
 
 ```sh
-autosubmit create <EXPID>
+autosubmit create <EXPID> -np
 ```
 
 The resulting job.conf should only contain the LOCAL_SETUP, SYNCHRONIZE, REMOTE_SETUP, SIM, POST_LUCIA, SCALABILITY and PREDICTION_SCRIPT jobs.
@@ -234,6 +247,10 @@ global:
 toy-model:
   status: true
   nprocs: 3
+  job_id: 17942580 # If using a toy model, make sure you have generated an interactive job id
+  noise: 0.1
+  irregular_ts_freq: 5
+  parallel_fraction: 0.9999
 
 # List of components
 components:
