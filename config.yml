@@ -12,10 +12,7 @@ global:
 toy-model:
   status: true
   nprocs: 2
-  job_id: 19711920
-  noise: 0.1
-  irregular_ts_freq: 5
-  parallel_fraction: 0.9999
+  job_id: 19845776
 
 # List of components
 components:

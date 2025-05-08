@@ -74,9 +74,6 @@ toy-model:
   status: true
   nprocs: 3
   job_id: 17942580 # If using a toy model, make sure you have generated an interactive job id
-  noise: 0.1
-  irregular_ts_freq: 5
-  parallel_fraction: 0.9999
 
 # List of components
 components:
@@ -116,7 +113,17 @@ prediction:
   nproc_step: 56
 ```
 
-## Add real simulation conditions
+## If using the Toy Model, decide the number of components
+
+The Toy Model currently supports two configurations: two and three components.
+
+[Configure with 2 components](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model#configuration-for-2-components)
+
+[Configure with 3 components](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model#configuration-for-3-components)
+
+Set `config.yml` accordingly.
+
+## If using the Toy Model, parameterize the individual components with real simulation conditions
 
 To simulate the Toy Model with less-deterministic conditions similar to that of a real coupled model, change the value of `noise`, `irregular_ts_freq`, and `parallel_fraction`.
 
@@ -125,6 +132,8 @@ To simulate the Toy Model with less-deterministic conditions similar to that of 
 | `noise`             | Simulates variability by adding a ± random noise limit to the SYPD obtained from the scalability curve.    | `[0.0, 1.0]`          | `0.0`                                    | `0.1`             |
 | `irregular_ts_freq` | Simulates synchronizations by adding the frequency at which a timestep will take x5 longer than usual.   | `[0, run_length_sec]` | `0`                                      | `5`               |
 | `parallel_fraction` | Simulates Amdahl's Law by defining a parallel fraction to scale slower as number of processors increase. | `[0.0, 1.0]`          | `1.0`                                    | `0.9999`          |
+
+Set these values for each component on `proj/toy-model/sources/ece3-toy-model/COMP*_toy_model.yaml`.
 
 ## Create the jobs
 
