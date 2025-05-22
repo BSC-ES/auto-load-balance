@@ -211,6 +211,80 @@ When the experiment is finished, you will find the results in `auto_lb_workflow/
 
 # Auto-Load Balance
 
+## Load Balance Overview
+
+This document provides an overview of the `load_balance.py` script, a Python tool designed to optimize processor allocation across multiple components. The script implements a load balancing algorithm to maximize coupled simulation performance metrics: (SYPD - Simulated Years Per Day) while minimizing coupling costs (cpl_cost) and energy consumption (CHSY - Compute Hours per Simulated Year).
+
+## Optimization Algorithm
+
+- The script employs a **sypd_flattener load balancing (sypd_flattener_lb)** algorithm to redistribute processors dynamically:
+  - **Objective**: Balance component simulation speeds by aligning SYPD values toward a target mean, reducing component waiting times and coupling costs.
+  - **Methodology**: 
+    - Sorts components by SYPD in descending order (faster components lose processors, slower ones gain).
+    - Calculates the deviation (`sypd - target_sypd`) of each component’s coupling cost from the target (`target_sypd = sum(sypds) / len(sypds)`).
+    - Adjusts processor counts using a step size computed dynamicaly as a fraction of total processors (`step_fraction`) or based on the previous iteration's change, scaled by SYPD deviation.
+    - Ensures total processor count is preserved by adjusting the component with the largest absolute change.
+
+## Stopping Condition
+
+- **SYPD Variance Threshold**: The algorithm stops when the variance of SYPD across components for any member falls below a threshold (`sypd_variance_threshold * mean_sypd`). Changed from requiring all members to converge (previous version) to stopping if at least one member converges, reflecting a more flexible optimization strategy.
+- **Minimum Step**: If no new configuration is found and the dynamic step size falls below `min_step`, the algorithm reverts to the current configuration.
+
+## Key Metrics
+
+From Lucia:
+
+- **SYPD**: Measures simulation speed, optimized to be uniform across components.
+- **CHSY**: Represents energy efficiency.
+- **Cpl_cost**: Coupling cost, reduced by balancing processor allocation.
+
+## Data Structures
+
+- **Metrics**: A 2D matrix storing SYPD, CHSY, cpl_cost, nproc, fitness, and variance for each iteration and member.
+- **Configuration Files**: `nproc_config_*.yml` logs processor counts; `variance_results_*.yml` tracks SYPD variance.
+
+## Changes from the Previous Version
+
+The current version introduces several scientific and practical enhancements over the initial version you shared:
+
+- **Objective Function**:
+  - **Previous**: Fitness, weighted combination of normalized SYPD and CHSY `(tts * sypd_f + ets * chsy_f)`, where `tts + ets = 1`. Did not allow to compare two different experiments.
+  - **Current**: Variance, a more universal measurement that makes two experiments comparable. Does not rely on TTS or ETS anymore as this part was delegated to the Prediction Script.
+
+- **Stopping Condition Adjustment**:
+  - **Previous**: Stopped only when `min_step` was reached and no new configurations could be generated.
+  - **Current**: Stops when at least one member converges, allowing earlier termination and resource savings. This shift improves efficiency in heterogeneous workloads where not all members need to optimize simultaneously.
+
+- **Variance Tracking**:
+  - **Previous**: No explicit variance computation or storage.
+  - **Current**: Adds `variance` to the `coupled` dictionary in `metrics`, computed as SYPD variance per member, and saved in `variance_results_*.yml`. This enables monitoring convergence progress and refining the stopping condition.
+
+- **Visualization Enhancements**:
+  - **Previous**: Basic `create_lb_plot` showed configurations and fitness.
+  - **Current**: 
+    - `create_lb_plot` now includes variance display.
+    - `create_metrics_plot` adds a row for variance alongside SYPD, CHSY, cpl_cost, and variance, using PCHIP interpolation for smoother trends. This provides a richer analysis of optimization dynamics.
+
+- **Algorithm Robustness**:
+  - **Previous**: Relied on a fixed `min_step` (14) and lacked detailed history matching feedback.
+  - **Current**: Maintains `min_step` flexibility but integrates variance-based stopping, enhancing adaptability to varying workloads.
+
+## Changelog
+
+- **May 22, 2025**:
+  - Added `sypd_variance_threshold` parameter. 
+  - Variance saved in `variance_results_*.yml`.
+  - Modified stopping condition in `lb` to halt if one member’s SYPD variance is below the threshold.
+  - Updated `create_lb_plot` to display variance per configuration.
+  - Enhanced `create_metrics_plot` with an additional row for variance visualization.
+  - Removed commented-out `set_job_as_completed` calls in `min_max_lb` for cleaner code.
+  - Removed `default_step` as it is now given as `step_fraction`, a fraction that adapts to the problem size.
+
+- **Initial Version (Prior to May 22, 2025)**:
+  - Implemented basic min-max load balancing with SYPD-based processor redistribution where only two components intervened.
+  - Used all-members convergence for stopping, with `min_step` set to 14.
+  - Included initial plotting and metric-saving functionality without variance tracking.
+
 ## Copy the experiment
 
 For now, let's take the scalability experiment as a reference. SSH connect to the Hub (`bsceshub02.bsc.es`) and load Autosubmit.
