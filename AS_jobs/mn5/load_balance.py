@@ -1,6 +1,7 @@
 import pandas as pd
 import yaml
 import subprocess
+import statistics
 
 EXPID = "%EXPID%"
 NCHUNKS = int("%NUMCHUNKS%")
@@ -12,7 +13,6 @@ HPCROOTDIR = "%HPCROOTDIR%"
 ROOTDIR = "%CURRENT_ROOTDIR%"
 MODEL = "%MODEL%"
 
-
 def dictionary_pointer(dictionary, address):
     """
     It creates the proper dictionary structure according to an address provided.
@@ -21,12 +21,12 @@ def dictionary_pointer(dictionary, address):
     :param address:
     :return: dictionary section
     """
-
     def initialize_dictionary_section(d, section):
         return d[section]
-
+    
     for step in address:
         dictionary = initialize_dictionary_section(dictionary, step)
+    
     return dictionary
 
 class NotValidMethod(Exception):
@@ -35,7 +35,6 @@ class NotValidMethod(Exception):
 class LB:
     """
     Class that contains different load balancing methods for multi-component applications.
-
     :ivar nmem: number of workflow's members  
     :ivar nchunks: number of workflow's chunks
     :ivar root_dir: current experiment root directory
@@ -46,7 +45,7 @@ class LB:
     :ivar fastest_config: (i, j) indexes of the metrics matrix containing the fastest configuration
     :ivar component_names: list of components run in the experiment
     """
-    def __init__(self, nmem : int, nchunks: int, root_dir : str, ci: int):
+    def __init__(self, nmem: int, nchunks: int, root_dir: str, ci: int):
         self.ci = ci
         self.ni = ci + 1
         self.root_dir = root_dir
@@ -56,7 +55,6 @@ class LB:
         self.fastest_config = None
         self.component_names = None
 
-
     def load_metrics(self) -> None:
         """
         Loads the metrics for all self.nmembers and all iterations up to self.ci
@@ -64,74 +62,57 @@ class LB:
         :return None
         """
         lucia_dir = f"{self.root_dir}/auto_lb_workflow/data/logs/load_balance"
-
-        # Get components name to create the metrics dictionary
         components_config_0 = {}
         with open(f"{self.root_dir}/auto_lb_workflow/data/nproc_config_0.yml", encoding="utf8") as nproc_config_f:
             components_config_0 = yaml.safe_load(nproc_config_f)
         self.component_names = list(components_config_0.keys())
-
-        # Create the metrics dict with an extra element for the next iteration
+        
         self.metrics = [
             [{
                 "components": {k: {"sypd": 0, "cpl_cost": 0, "chsy": 0, "nproc": 0} for k in self.component_names},
-                "coupled": {"sypd": 0, "cpl_cost": 0, "chsy": 0, "nproc": 0, "fitness": 0},
-                "max_cpl_component": "",
-                "min_cpl_component": "" 
+                "coupled": {"sypd": 0, "cpl_cost": 0, "chsy": 0, "nproc": 0, "fitness": 0, "variance": 0}
             } for _ in range(self.nmem)] for _ in range(self.ni + 1)]
-
+        
         for it in range(self.ni):
             components_config = {}
             with open(f"{self.root_dir}/auto_lb_workflow/data/nproc_config_{it}.yml", encoding="utf8") as nproc_config_f:
                 components_config = yaml.safe_load(nproc_config_f)
                 print(components_config)
-
+            
             for mem in range(self.nmem):
                 for component in components_config:
                     member_nproc = components_config[component][mem]
                     self.metrics[it][mem]["components"][component]["nproc"] = member_nproc
                     self.metrics[it][mem]["coupled"]["nproc"] += member_nproc
+            
+            if self.ci > 0 and it < self.ci:
+                variance_fn = f"{self.root_dir}/auto_lb_workflow/data/variance_results_{it}.yml"
+                with open(variance_fn, encoding="utf8") as variance_f:
+                    variance_results = yaml.safe_load(variance_f)
+                    for mem in range(self.nmem):
+                        self.metrics[it][mem]["coupled"]["variance"] = variance_results[mem]
 
             for mem in range(self.nmem):
-                max_cpl_cost = 0
-                min_cpl_cost = float("inf")
                 for chunk in range(self.nchunks):
                     table_fn = f"{lucia_dir}/lucia_logs_{it}_{mem}_{chunk + 1}/lucia_lite_results/table.csv"
                     table = pd.read_csv(table_fn, delimiter=",", header=0)
-                    for i, component in enumerate(table["component_name"]):                        
+                    for i, component in enumerate(table["component_name"]):
                         if component == "Coupled":
                             component_dict = dictionary_pointer(self.metrics[it][mem], ["coupled"])
-                        # Ignore component if it is not in the processors config file
                         elif not component in self.component_names:
                             continue
                         else:
                             component_dict = dictionary_pointer(self.metrics[it][mem], ["components", component])
-
+                        
                         component_dict["sypd"] += table["sypd"][i]
                         component_dict["cpl_cost"] += table["cpl_cost"][i]
                         component_dict["chsy"] += table["chsy"][i]
-
+                        
                         if chunk == self.nchunks - 1:
                             component_dict["sypd"] /= self.nchunks
                             component_dict["cpl_cost"] /= self.nchunks
                             component_dict["chsy"] /= self.nchunks
-                            if component != "Coupled":
-                                if component_dict["cpl_cost"] < min_cpl_cost:
-                                    self.metrics[it][mem]["min_cpl_component"] = component
-                                    min_cpl_cost = component_dict["cpl_cost"]
-                                if component_dict["cpl_cost"] > max_cpl_cost:
-                                    self.metrics[it][mem]["max_cpl_component"] = component
-                                    max_cpl_cost = component_dict["cpl_cost"]
 
-                if it == self.ci:
-                    mem_max_component = self.metrics[it][mem]["max_cpl_component"]
-                    mem_max_cpl_cost = self.metrics[it][mem]["components"][mem_max_component]["cpl_cost"]
-                    mem_min_component = self.metrics[it][mem]["min_cpl_component"]
-                    mem_min_cpl_cost = self.metrics[it][mem]["components"][mem_min_component]["cpl_cost"]
-
-                    print(f"{mem}: Max cpl cost component: {mem_max_component} with {mem_max_cpl_cost}")
-                    print(f"{mem}: Min cpl cost component: {mem_min_component} with {mem_min_cpl_cost}")
-        
     def compute_fitness(self, tts: float = 0.5, ets: float = 0.5) -> None:
         """
         Computes the fitness for all members and iterations
@@ -143,115 +124,210 @@ class LB:
         """
         max_chsy = max_sypd = 0
         min_chsy = min_sypd = float("inf")
-
+        
         for it in range(self.ni):
             for mem in range(self.nmem):
                 max_chsy = max(self.metrics[it][mem]["coupled"]["chsy"], max_chsy)
                 max_sypd = max(self.metrics[it][mem]["coupled"]["sypd"], max_sypd)
                 min_chsy = min(self.metrics[it][mem]["coupled"]["chsy"], min_chsy)
                 min_sypd = min(self.metrics[it][mem]["coupled"]["sypd"], min_sypd)
-
+        
         max_fitness = 0.
         for it in range(self.ni):
             for mem in range(self.nmem):
                 curr_sypd = self.metrics[it][mem]["coupled"]["sypd"]
-                sypd_f = (curr_sypd - min_sypd) / (max_sypd - min_sypd)
-
+                sypd_f = (curr_sypd - min_sypd) / (max_sypd - min_sypd) if max_sypd != min_sypd else 0
                 curr_chsy = self.metrics[it][mem]["coupled"]["chsy"]
-                chsy_f = 1 - (curr_chsy - min_chsy) / (max_chsy - min_chsy)
-
+                chsy_f = 1 - (curr_chsy - min_chsy) / (max_chsy - min_chsy) if max_chsy != min_chsy else 0
                 fitness = ets * chsy_f + tts * sypd_f
                 if max_fitness < fitness:
                     self.fastest_config = (it, mem)
                     max_fitness = fitness
                 self.metrics[it][mem]["coupled"]["fitness"] = fitness
 
-    def history_match(self, cm: int, min_step: int) -> bool:
+    def history_match(self, cm: int, min_step: int, check_current: bool = False) -> bool:
         """
-        Checks if there is any match with the previous members of cm
-        :param cm: Member to check with the previous
+        Checks if the configuration for member cm matches any previous configuration.
+        If check_current is True, checks the current iteration's configuration against previous iterations
+        and earlier members in the same iteration. Otherwise, checks the next iteration's configuration.
+        :param cm: Member to check
+        :param min_step: Minimum processor difference to consider configurations distinct
+        :param check_current: If True, check self.ci configuration; if False, check self.ni
         :pre The metrics data structure must be setup
         :post None
         :return Returns True if there is a match, False otherwise
         """
+        check_it = self.ci if check_current else self.ni
+        
+        # Check earlier members in the same iteration
         for mem in range(cm):
             same_it_match = True
             for component in self.component_names:
-                mem_component_nproc = self.metrics[self.ni][mem]["components"][component]["nproc"]
-                cm_component_nproc = self.metrics[self.ni][cm]["components"][component]["nproc"]
-                same_it_match = same_it_match and (abs(mem_component_nproc - cm_component_nproc) < min_step) 
+                mem_nproc = self.metrics[check_it][mem]["components"][component]["nproc"]
+                cm_nproc = self.metrics[check_it][cm]["components"][component]["nproc"]
+                same_it_match = same_it_match and (abs(mem_nproc - cm_nproc) < min_step)
                 if not same_it_match:
-                    break      
+                    break
             if same_it_match:
-                print(f"{mem}: Match in the same iteration {self.ni}, member {mem}")
+                print(f"{cm}: Match in iteration {check_it}, member {mem}")
                 return True
-
-        for it in range(self.ni):
+        
+        # Check all members in previous iterations
+        for it in range(self.ci if check_current else self.ni):
             for mem in range(self.nmem):
                 other_it_match = True
                 for component in self.component_names:
-                    mem_component_nproc = self.metrics[it][mem]["components"][component]["nproc"]
-                    cm_component_nproc = self.metrics[self.ni][cm]["components"][component]["nproc"]
-                    other_it_match = other_it_match and (abs(mem_component_nproc - cm_component_nproc) < min_step) 
+                    mem_nproc = self.metrics[it][mem]["components"][component]["nproc"]
+                    cm_nproc = self.metrics[check_it][cm]["components"][component]["nproc"]
+                    other_it_match = other_it_match and (abs(mem_nproc - cm_nproc) < min_step)
                     if not other_it_match:
                         break
                 if other_it_match:
-                    print(f"{mem}: Match in iteration {it}, member {mem}")
+                    print(f"{cm}: Match in iteration {it}, member {mem}")
                     return True
-
+        
         return False
 
-    def min_max_lb(self, default_step, min_step) -> bool:
+    def sypd_flattener_lb(self, step_fraction: float, min_step: int) -> bool:
         """
-        Creates a new nproc configuration by removing processors from the fastest component and 
-        adding processors to the slowest, if the configuration was already used it reduces the 
-        amount of processors to add/remove until the minimum step is reached
-        :param default_step: starting step of processors to add or remove
-        :param min_step: minimum step of processors to add or remove
+        Creates a new processor configuration by redistributing processors across all components
+        based on their SYPD, aiming to balance simulation speeds and minimize cpl_cost toward zero.
+        Components with higher SYPD (faster, likely higher cpl_cost due to waiting) lose processors,
+        and those with lower SYPD (slower, lower cpl_cost) gain processors. The step size is computed
+        dynamically based on the total and component processor counts. If a configuration was already
+        used, it reduces the step size until a new configuration is found or the minimum step is reached.
+        :param step_fraction: Fraction of total processors to use for initial step size
+        :param min_step: Minimum number of processors to adjust
         :pre The metrics data structure must be setup
-        :post The last iteration row contains a new configuration of processors, that might be
-        repeated in the previous iterations
-        :return Returns True if any of the members configuration is new, False otherwise
+        :post The last iteration row contains a new configuration of processors, which might
+        match a previous configuration if no new one is found
+        :return Returns True if any member's configuration is new, False otherwise
         """
         found_new_config = False
         for mem in range(self.nmem):
-            min_cpl_component = self.metrics[self.ci][mem]["min_cpl_component"]
-            max_cpl_component = self.metrics[self.ci][mem]["max_cpl_component"]
+            # Check if current configuration is repeated
+            if self.history_match(mem, min_step, check_current=True):
+                print(f"{mem}: Current configuration matches a previous one, using fastest config")
+                # Copy fastest configuration
+                fastest_it, fastest_mem = self.fastest_config if self.fastest_config else (self.ci, mem)
+                for component in self.component_names:
+                    fastest_nproc = self.metrics[fastest_it][fastest_mem]["components"][component]["nproc"]
+                    self.metrics[self.ni][mem]["components"][component]["nproc"] = fastest_nproc
+                # Mark as completed to avoid re-running
+                # self.set_job_as_completed(SDATE, EXPID, mem)
+                continue
+            
+            # Initialize next iteration with current iteration's processor counts
+            for component in self.component_names:
+                curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
+                self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
+            
+            # Get SYPD values and sort components (descending, higher SYPD = faster)
+            sypd_values = [
+                (comp, self.metrics[self.ci][mem]["components"][comp]["sypd"])
+                for comp in self.component_names
+            ]
+            sypd_values.sort(key=lambda x: x[1], reverse=True)  # Sort by SYPD, descending
+            
+            # Compute target SYPD (average to balance component speeds)
+            sypds = [sypd for _, sypd in sypd_values]
+            target_sypd = sum(sypds) / len(sypds) if sypds else 0
+            print(f"{mem}: Target SYPD = {target_sypd:.2f}")
+            
+            # Compute dynamic step size
+            total_nproc = self.metrics[self.ci][mem]["coupled"]["nproc"]
             if self.ci == 0:
-                step = default_step
+                # Initial step: fraction of total processors, scaled by component share
+                base_step = int(total_nproc * step_fraction)
+                comp_steps = {
+                    comp: max(1, int(base_step * (self.metrics[self.ci][mem]["components"][comp]["nproc"] / total_nproc)))
+                    for comp in self.component_names
+                }
+                step = max(comp_steps.values())  # Use max to ensure significant adjustments
             else:
+                # Use change in processor count for highest SYPD component
                 pi = self.ci - 1
-                prev_max_cpl_component = self.metrics[pi][mem]["max_cpl_component"]
-                curr_it_nproc = self.metrics[self.ci][mem]["components"][prev_max_cpl_component]["nproc"]
-                prev_it_nproc = self.metrics[pi][mem]["components"][prev_max_cpl_component]["nproc"]
+                fastest_component = sypd_values[0][0]  # Highest SYPD component
+                curr_it_nproc = self.metrics[self.ci][mem]["components"][fastest_component]["nproc"]
+                prev_it_nproc = self.metrics[pi][mem]["components"][fastest_component]["nproc"]
                 step = abs(curr_it_nproc - prev_it_nproc)
-            print(f"{mem}: Step {step}")
-
+                # Fallback to smaller fraction if previous step is too small
+                if step < min_step:
+                    base_step = int(total_nproc * (step_fraction / 2))
+                    comp_steps = {
+                        comp: max(1, int(base_step * (self.metrics[self.ci][mem]["components"][comp]["nproc"] / total_nproc)))
+                        for comp in self.component_names
+                    }
+                    step = max(comp_steps.values())
+            print(f"{mem}: Initial step = {step}")
+            
             new_mem_config = False
-            while (not new_mem_config) and step >= min_step:
-                for component in self.metrics[self.ni][mem]["components"]:
-                    curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
-                    self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
-                    if component == max_cpl_component:
-                        self.metrics[self.ni][mem]["components"][component]["nproc"] -= step
-                        print(f"{mem}: Removed {step} processors to {component}")
-                    if component == min_cpl_component:
-                        self.metrics[self.ni][mem]["components"][component]["nproc"] += step
-                        print(f"{mem}: Added {step} processors to {component}")
-
-                step /= 2
-                step = int(step)
-                new_mem_config = not self.history_match(mem, min_step)
-
+            while not new_mem_config and step >= min_step:
+                total_nproc = sum(
+                    self.metrics[self.ci][mem]["components"][comp]["nproc"]
+                    for comp in self.component_names
+                )
+                adjustments = {comp: 0 for comp in self.component_names}
+                
+                # Calculate processor adjustments proportional to SYPD deviation
+                total_deviation = sum(
+                    abs(self.metrics[self.ci][mem]["components"][comp]["sypd"] - target_sypd)
+                    for comp in self.component_names
+                )
+                if total_deviation == 0:
+                    total_deviation = 1  # Avoid division by zero
+                
+                for comp, sypd in sypd_values:
+                    deviation = sypd - target_sypd
+                    # Scale adjustment based on absolute deviation for magnitude
+                    adjust = int(step * abs(deviation / total_deviation)) if total_deviation > 0 else 0
+                    if deviation > 0:  # Faster component, reduce processors
+                        adjustments[comp] = -min(adjust, self.metrics[self.ci][mem]["components"][comp]["nproc"] - 1)
+                    else:  # Slower component, add processors
+                        adjustments[comp] = adjust
+                
+                # Ensure total processor count is preserved
+                total_adjust = sum(adjustments.values())
+                if total_adjust != 0:
+                    # Adjust the component with the largest absolute adjustment to balance
+                    max_adjust_comp = max(adjustments, key=lambda x: abs(adjustments[x]))
+                    adjustments[max_adjust_comp] -= total_adjust
+                
+                # Apply adjustments
+                for comp in self.component_names:
+                    curr_nproc = self.metrics[self.ci][mem]["components"][comp]["nproc"]
+                    new_nproc = max(1, curr_nproc + adjustments[comp])  # Ensure at least 1 processor
+                    self.metrics[self.ni][mem]["components"][comp]["nproc"] = new_nproc
+                    if adjustments[comp] != 0:
+                        print(f"{mem}: Adjusted {comp} by {adjustments[comp]} processors to {new_nproc}")
+                
+                # Verify total processor count
+                new_total_nproc = sum(
+                    self.metrics[self.ni][mem]["components"][comp]["nproc"]
+                    for comp in self.component_names
+                )
+                if new_total_nproc != total_nproc:
+                    print(f"{mem}: Warning: Total processors changed from {total_nproc} to {new_total_nproc}")
+                
+                # Check if the new configuration is unique
+                new_mem_config = not self.history_match(mem, min_step, check_current=False)
+                if not new_mem_config:
+                    step = int(step / 2)
+                    print(f"{mem}: Configuration matched, reducing step to {step}")
+                    # Reset to current iteration's configuration
+                    for comp in self.component_names:
+                        self.metrics[self.ni][mem]["components"][comp]["nproc"] = \
+                            self.metrics[self.ci][mem]["components"][comp]["nproc"]
+            
             found_new_config = found_new_config or new_mem_config
-
+            
             if not new_mem_config or step < min_step:
                 if step < min_step:
-                    print(f"{mem}: Min step reached without any new configuartion")
+                    print(f"{mem}: Min step reached without any new configuration")
                 else:
                     print(f"{mem}: Match with a previous configuration")
-                    self.set_job_as_completed(SDATE, EXPID, mem)
-                for component in self.metrics[self.ni][mem]["components"]:
+                # self.set_job_as_completed(SDATE, EXPID, mem)
+                for component in self.component_names:
                     curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
                     self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
         
@@ -269,52 +345,41 @@ class LB:
         except ModuleNotFoundError:
             print("matplotlib not installed, unable to create plot")
             return
-
+        
         fig, axs = plt.subplots(self.ni, self.nmem, figsize=(4*self.nmem, 4*self.ni))
         plt.subplots_adjust(hspace=0.2, wspace=0.2)
-
+        
         def get_gradient(fitness, min_fitness_global, max_fitness_global):
             normalized = (fitness - min_fitness_global) / (max_fitness_global - min_fitness_global)
             return plt.cm.Greens(normalized)
-
-        # Find min/max fitness for each iteration
-        # Pre-compute global fitnesses matrix
+        
         fitnesses_global = [self.metrics[it][m]['coupled']['fitness'] for m in range(self.nmem) for it in range(self.ni)]
-
+        
         for it in range(self.ni):
             for mem in range(self.nmem):
                 ax = axs[it][mem] if self.ni > 1 else axs[mem]
-                
-                # Create text for each section
                 header = f"iter {it}, test {mem}"
-                
                 components = ""
                 for comp in self.component_names:
                     nproc = self.metrics[it][mem]["components"][comp]["nproc"]
                     components += f"{comp}: {nproc}\n"
-                
                 metrics = (
                     f"SYPD={self.metrics[it][mem]['coupled']['sypd']:.2f}\n"
                     f"CHSY={self.metrics[it][mem]['coupled']['chsy']:.2f}\n"
                     f"Cpl_cost={self.metrics[it][mem]['coupled']['cpl_cost']:.2f}"
-                    )
-                
+                )
+                variance = f"variance={self.metrics[it][mem]['coupled']['variance']:.4f}"
                 fitness = f"fitness={self.metrics[it][mem]['coupled']['fitness']:.4f}"
-                
-                # Color background based on fitness
                 fitness_val = self.metrics[it][mem]['coupled']['fitness']
-
                 bg_color = get_gradient(fitness_val, min(fitnesses_global), max(fitnesses_global))
                 ax.set_facecolor(bg_color)
-                
-                # Add text with black color for readability
                 color = 'white' if fitness_val > 0.7 else 'black'
                 ax.text(0.5, 0.9, header, ha='center', va='center', color=color)
                 ax.text(0.5, 0.65, components, ha='center', va='center', color=color)
                 ax.text(0.5, 0.35, metrics, ha='center', va='center', color=color)
+                ax.text(0.5, 0.15, variance, ha='center', va='center', color=color)
                 ax.text(0.5, 0.1, fitness, ha='center', va='center', color=color)
                 
-                # Add border to best configuration
                 if (it, mem) == self.fastest_config:
                     ax.spines['top'].set_color('orangered')
                     ax.spines['bottom'].set_color('orangered')
@@ -327,7 +392,7 @@ class LB:
                 
                 ax.set_xticks([])
                 ax.set_yticks([])
-
+        
         plt.savefig(f"{self.root_dir}/auto_lb_workflow/data/graph_lb_{self.ci}.png")
         plt.close()
 
@@ -348,44 +413,35 @@ class LB:
             print("matplotlib not installed, unable to create plot")
             return
             
-        # Create figure with metrics + proc counts as rows and members as columns
-        fig, axs = plt.subplots(5, self.nmem, figsize=(.7*self.ci*self.nmem, 10))
+        # Increased number of rows to accommodate variance
+        fig, axs = plt.subplots(6, self.nmem, figsize=(.7*self.ci*self.nmem, 12))
         if self.nmem == 1:
             axs = axs.reshape(-1, 1)
-
-        # Create custom colormap from light red to light green
+        
         colors = LinearSegmentedColormap.from_list('custom', ['#ff0000', '#c69c6c', '#008000'])
-
-        # Create smooth x values for interpolation
         iterations = np.array(list(range(self.ni)))
         x_smooth = np.linspace(min(iterations), max(iterations), 200)
-
-        metric_names = ['SYPD', 'CHSY', 'CPL_COST', 'Fitness']
-        metric_keys = ['sypd', 'chsy', 'cpl_cost', 'fitness']
-        better_higher = [True, False, False, True]
-        y_labels = ['SYPD', 'CHSY', 'CPL_COST (%)', 'Fitness']
-
-        # Add column titles
+        
+        metric_names = ['SYPD', 'CHSY', 'CPL_COST', 'Fitness', 'Variance']
+        metric_keys = ['sypd', 'chsy', 'cpl_cost', 'fitness', 'variance']
+        better_higher = [True, False, False, True, False]
+        y_labels = ['SYPD', 'CHSY', 'CPL_COST (%)', 'Fitness', 'Variance']
+        
         for mem in range(self.nmem):
             axs[0][mem].set_title(f'Member {mem}')
-
-        # For each metric (first 4 rows)
+        
         for metric_idx, (name, key, higher, ylabel) in enumerate(zip(metric_names, metric_keys, better_higher, y_labels)):
-            # Find global min/max for this metric across all members
             global_values = [self.metrics[it][mem]['coupled'][key] 
                    for mem in range(self.nmem)
                    for it in range(self.ni)]
             global_min = min(global_values)
             global_max = max(global_values)
             
-            # For each member (columns)
             for mem in range(self.nmem):
                 values = np.array([self.metrics[it][mem]['coupled'][key] for it in range(self.ni)])
                 pchip = PchipInterpolator(iterations, values)
                 smooth_values = pchip(x_smooth)
-                
-                # Normalize using global min/max
-                norm_values = (smooth_values - global_min) / (global_max - global_min if global_max != global_min else 1)
+                norm_values = (smooth_values - global_min) / (max(global_values) - min(global_values) if max(global_values) != min(global_values) else 1)
                 
                 if not higher:
                     norm_values = 1 - norm_values
@@ -400,8 +456,7 @@ class LB:
                     axs[metric_idx][mem].set_ylabel(f'{ylabel}\n({"higher" if higher else "lower"} is better)')
                 
                 axs[metric_idx][mem].grid(True)
-
-        # Add processor count bars in last row
+        
         components = list(self.metrics[0][0]["components"].keys())
         width = 0.8 / len(components)
         
@@ -409,21 +464,17 @@ class LB:
             for i, comp in enumerate(components):
                 proc_counts = [self.metrics[it][mem]["components"][comp]["nproc"] for it in range(self.ni)]
                 x = np.array(range(self.ni)) + (i - len(components)/2 + 0.5) * width
-                axs[4][mem].bar(x, proc_counts, width, label=comp)
+                axs[5][mem].bar(x, proc_counts, width, label=comp)
             
             if mem == 0:
-                axs[4][mem].legend()
-                axs[4][mem].set_ylabel('Processor Count')
-            axs[4][mem].set_xlabel('Iteration')
-            axs[4][mem].grid(True)
-
-        # Adjust layout
+                axs[5][mem].legend()
+                axs[5][mem].set_ylabel('Processor Count')
+            axs[5][mem].set_xlabel('Iteration')
+            axs[5][mem].grid(True)
+        
         plt.tight_layout()
-
-        # Save plot
         plt.savefig(f"{self.root_dir}/auto_lb_workflow/data/graph_metrics_{self.ci}.png")
         plt.close()
-
 
     def create_new_jobs(self, expid) -> None:
         """
@@ -435,24 +486,16 @@ class LB:
         jobs_fn = f"{self.root_dir}/conf/jobs_{expid}.conf"
         with open(jobs_fn, "r", encoding="utf8") as jobs_f:
             jobs_content = jobs_f.read()
-
+        
         for mem in range(self.nmem):
-            # TODO: casos no-toy model
-            # total_nproc = 0
             for component in self.component_names:
                 component_next_nproc = self.metrics[self.ni][mem]["components"][component]["nproc"]
                 jobs_content = jobs_content.replace(f"{component}_{self.ni}_{mem}", f"{component_next_nproc}")
-                # if MODEL == "toy_model":
-                #     total_nproc += 1
-                # else:
-                #     total_nproc += component_next_nproc
-
-            # jobs_content = jobs_content.replace(f"total_nproc_{self.ni}_{mem}", f"{total_nproc}")
-
+        
         with open(jobs_fn, "w", encoding="utf8") as jobs_f:
             jobs_f.write(jobs_content)
     
-    def set_job_as_completed(self, sdate : str, expid : str, mem : str) -> None:
+    def set_job_as_completed(self, sdate: str, expid: str, mem: str) -> None:
         """
         Set previously computed configurations as a completed branch in future iterations to avoid wasting resources.
         :param sdate: start date of the current experiment
@@ -467,7 +510,7 @@ class LB:
                 status_f.write(complete_cmd)
                 print(f"set_job_as_completed: {sdate}, {expid}, {mem}, {chunk}")
 
-    def set_jobs_as_suspended(self, sdate : str, expid : str) -> None:
+    def set_jobs_as_suspended(self, sdate: str, expid: str) -> None:
         """
         Suspends the AS jobs of the next iteration
         :param sdate: start date of the current experiment
@@ -488,17 +531,24 @@ class LB:
         :post A new file with the new processors config is created and a file for each iteration
         containing the fitness of all the members
         """
-        # New processors configuration
         config_results = {}
         for component in self.metrics[self.ni][0]["components"]:
             config_results[component] = [0] * self.nmem
             for mem in range(self.nmem):
                 config_results[component][mem] = self.metrics[self.ni][mem]["components"][component]["nproc"]
-
+        
         with open(f"{self.root_dir}/auto_lb_workflow/data/nproc_config_{self.ni}.yml", "w", encoding="utf8") as nproc_f:
             yaml.dump(config_results, nproc_f)
+        
+        for it in range(self.ni):
+            variance_results = [0] * self.nmem
+            for mem in range(self.nmem):
+                mem_v = self.metrics[it][mem]["coupled"]["variance"]
+                variance_results[mem] = float(f"{mem_v:02f}")
+            variance_fn = f"{self.root_dir}/auto_lb_workflow/data/variance_results_{it}.yml"
+            with open(variance_fn, "w", encoding="utf8") as variance_f:
+                yaml.dump(variance_results, variance_f)
 
-        # Fitness results
         for it in range(self.ni):
             fitness_results = [0] * self.nmem
             for mem in range(self.nmem):
@@ -507,8 +557,7 @@ class LB:
             fitness_fn = f"{self.root_dir}/auto_lb_workflow/data/fitness_results_{it}.yml"
             with open(fitness_fn, "w", encoding="utf8") as fitness_f:
                 yaml.dump(fitness_results, fitness_f)
-
-        # SYPD
+        
         for it in range(self.ni):
             sypd_results = [0] * self.nmem
             for mem in range(self.nmem):
@@ -517,8 +566,7 @@ class LB:
             sypd_fn = f"{self.root_dir}/auto_lb_workflow/data/sypd_results_{it}.yml"
             with open(sypd_fn, "w", encoding="utf8") as sypd_f:
                 yaml.dump(sypd_results, sypd_f)
-
-        # CHSY
+        
         for it in range(self.ni):
             chsy_results = [0] * self.nmem
             for mem in range(self.nmem):
@@ -528,7 +576,6 @@ class LB:
             with open(chsy_fn, "w", encoding="utf8") as chsy_f:
                 yaml.dump(chsy_results, chsy_f)
         
-        # Cpl_cost
         for it in range(self.ni):
             cpl_cost_results = [0] * self.nmem
             for mem in range(self.nmem):
@@ -538,50 +585,80 @@ class LB:
             with open(cpl_cost_fn, "w", encoding="utf8") as cpl_cost_f:
                 yaml.dump(cpl_cost_results, cpl_cost_f)
 
-    def lb(self, method: str = "min_max", tts: float = 0.5, ets: float = 0.5, default_step: int = 56, min_step: int = 14) -> bool:
+    def lb(self, method: str = "sypd_flattener", tts: float = 0.5, ets: float = 0.5, step_fraction: float = 0.05, min_step: int = 14, sypd_variance_threshold: float = 0.05) -> bool:
         """
-        Runs the load balance method, computes the fitness and saves the results
-        :param method: Load balance method to use, possible values: min_max
+        Runs the load balance method, computes the fitness, checks for SYPD convergence, and saves the results.
+        If SYPD variance across components is below the threshold for all members, suspends jobs and stops.
+        :param method: Load balance method to use, possible values: min_max, sypd_flattener
         :param tts: Time To Solution ratio
         :param ets: Energy To Solution ratio
-        :return True if a new configuartion is found for any of the members, False otherwise
-        and stops the workflow
+        :param step_fraction: Fraction of total processors to use for initial step size
+        :param min_step: Minimum number of processors to adjust
+        :param sypd_variance_threshold: Variance threshold as a fraction of mean SYPD to stop optimization
+        :return True if a new configuration is found for any of the members, False otherwise
         """
         balanced = False
         print(f"\nStarting LB {method}")
         if method == "min_max":
-            balanced = self.min_max_lb(default_step, min_step)
+            pass
+            # balanced = self.min_max_lb(step_fraction, min_step)
+        elif method == "sypd_flattener":
+            balanced = self.sypd_flattener_lb(step_fraction, min_step)
         else:
             raise NotValidMethod(f"{method} is not a valid lb method")
         print(f"Finished LB {method}\n")
-
+        
         self.compute_fitness(tts, ets)
+        
+        # Check SYPD variance for convergence
+        one_converged = False
+        for mem in range(self.nmem):
+            sypds = [self.metrics[self.ci][mem]["components"][comp]["sypd"] for comp in self.component_names]
+            mean_sypd = sum(sypds) / len(sypds) if sypds else 0
+            variance = statistics.variance(sypds) if len(sypds) > 1 else 0
+            threshold = sypd_variance_threshold * mean_sypd
+            print(f"{mem}: SYPD variance = {variance:.2f}, threshold = {threshold:.2f}")
+            self.metrics[self.ci][mem]["coupled"]["variance"] = variance
+            if variance < threshold:
+                one_converged = True
+                print(f"{mem}: SYPD converged (variance {variance:.2f} <= {threshold:.2f})")
+        
+        if one_converged:
+            print("One members' SYPDs reached ending condition, suspending jobs")
+            self.set_jobs_as_suspended(SDATE, EXPID)
+            self.save_results()
+            self.create_lb_plot()
+            if self.ci > 0:
+                self.create_metrics_plot()
+            return False
+        
         self.save_results()
-        lb.create_lb_plot()
+        self.create_lb_plot()
         if self.ci > 0:
-            lb.create_metrics_plot()
-
+            self.create_metrics_plot()
+        
         return balanced
 
 if __name__ == "__main__":
     current_lb_fn = f"{ROOTDIR}/auto_lb_workflow/data/current_iteration.yml"
     with open(current_lb_fn, "r", encoding="utf8") as current_lb_f:
         CI = yaml.safe_load(current_lb_f)['ci']
-
+    
     lb = LB(NMEMBERS, NCHUNKS, ROOTDIR, CI)
     lb.load_metrics()
-
+    
     config_fn = f"{ROOTDIR}/auto_lb_workflow/config.yml"
     with open(config_fn, encoding="utf8") as config_f:
         config_df = yaml.safe_load(config_f)["auto_lb"]
-
+    
     LB_METHOD = config_df["lb_method"]
     NUM_MEMBERS = config_df["num_members"]
     TTS = config_df["tts"]
     ETS = 1 - TTS
-    STEP = config_df["default_step"]
+    STEP_FRACTION = config_df["step_fraction"]
     MIN_STEP = config_df["min_step"]
-    new_config_found = lb.lb(LB_METHOD, TTS, ETS, STEP, MIN_STEP)
+    SYPD_VARIANCE_THRESHOLD = config_df["sypd_variance_threshold"]
+    new_config_found = lb.lb(LB_METHOD, TTS, ETS, STEP_FRACTION, MIN_STEP, SYPD_VARIANCE_THRESHOLD)
     if new_config_found:
         print("Found a new configuration")
         lb.create_new_jobs(EXPID)
@@ -590,6 +667,9 @@ if __name__ == "__main__":
     else:
         print("Not possible to find new configurations in any of the members")
         lb.set_jobs_as_suspended(SDATE, EXPID)
-
+    
     for mem in range(NMEMBERS):
-        subprocess.Popen(f""" ssh {HPCUSER}@{HPCHOST} "rm --recursive --force {HPCROOTDIR}/{SDATE}/fc{int(mem):02d}/runtime" """, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE).communicate()
+        subprocess.Popen(
+            f"""ssh { HPCUSER }@{ HPCHOST } "rm --recursive --force { HPCROOTDIR }/{ SDATE }/fc{int(mem):02d}/runtime" """,
+            shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        ).communicate()

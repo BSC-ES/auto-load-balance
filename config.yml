@@ -4,20 +4,21 @@
 
 # Global parameters
 global:
-  expid: a91a
+  expid: a9bb
   platform: marenostrum5
   transfer: mn5_transfer_node
   modules: ESMValTool
 
 toy-model:
   status: true
-  nprocs: 2
-  job_id: 19845776
+  nprocs: 3
+  job_id: 21252578
 
 # List of components
 components:
   - COMP1
   - COMP2
+  - COMP3
 
 # Auto-Scalability configuration
 autoscalability:
@@ -32,6 +33,16 @@ autoscalability:
     - 1792
     - 2016
   COMP2:
+    - 224
+    - 448
+    - 672
+    - 896
+    - 1120
+    - 1344
+    - 1568
+    - 1792
+    - 2016
+  COMP3:
     - 224
     - 448
     - 672
@@ -57,9 +68,11 @@ auto_lb:
   related_expid: a90u
   num_members: 5
   max_lb_iterations: 40
-  lb_method: min_max
+  lb_method: sypd_flattener
   max_nproc: 4000
   show_plots: true
   tts: 0.5
-  default_step: 112
-  min_step: 14
+  # default_step: 112
+  min_step: 2
+  step_fraction: 0.2
+  sypd_variance_threshold: 0.01
