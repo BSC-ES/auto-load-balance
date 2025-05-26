@@ -198,9 +198,7 @@ def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, toy_mod
     # Populate LOAD_BALANCE
     for lb_iter in range(max_lb_iterations):
         jobs[f"LOAD_BALANCE_{lb_iter}"] = {
-            "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/load_balance.py",
-            "TYPE": "python",
-            "EXECUTABLE": "/shared/earth/easybuild/rocky/8.4/x86_64/software/ESMValTool/2.11.0/bin/python",
+            "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/load_balance_launch.sh",
             "DEPENDENCIES": f"""{[k for k in jobs if f"POST_LUCIA_{lb_iter}_" in k]}""".replace('[','').replace(']','').replace("'",'').replace(",",''),
             "RUNNING": "once",
             "SYNCHRONIZE": "member", 

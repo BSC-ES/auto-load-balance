@@ -2,16 +2,19 @@ import pandas as pd
 import yaml
 import subprocess
 import statistics
+import argparse
+import numpy as np
+from itertools import product
 
-EXPID = "%EXPID%"
-NCHUNKS = int("%NUMCHUNKS%")
-NMEMBERS = int("%NUMMEMBERS%")
-SDATE = "%DATELIST%"
-HPCUSER = "%HPCUSER%"
-HPCHOST = "%HPCHOST%"
-HPCROOTDIR = "%HPCROOTDIR%"
-ROOTDIR = "%CURRENT_ROOTDIR%"
-MODEL = "%MODEL%"
+# EXPID = "a9bb"
+# NCHUNKS = int("2")
+# NMEMBERS = int("5")
+# SDATE = "20000101"
+# HPCUSER = "bsc335617"
+# HPCHOST = "glogin1.bsc.es"
+# HPCROOTDIR = "/gpfs/scratch/bsc32/bsc335617/a9bb"
+# ROOTDIR = "/esarchive/autosubmit/a9bb"
+# MODEL = "ecearth"
 
 def dictionary_pointer(dictionary, address):
     """
@@ -188,151 +191,6 @@ class LB:
         
         return False
 
-    def sypd_flattener_lb(self, step_fraction: float, min_step: int) -> bool:
-        """
-        Creates a new processor configuration by redistributing processors across all components
-        based on their SYPD, aiming to balance simulation speeds and minimize cpl_cost toward zero.
-        Components with higher SYPD (faster, likely higher cpl_cost due to waiting) lose processors,
-        and those with lower SYPD (slower, lower cpl_cost) gain processors. The step size is computed
-        dynamically based on the total and component processor counts. If a configuration was already
-        used, it reduces the step size until a new configuration is found or the minimum step is reached.
-        :param step_fraction: Fraction of total processors to use for initial step size
-        :param min_step: Minimum number of processors to adjust
-        :pre The metrics data structure must be setup
-        :post The last iteration row contains a new configuration of processors, which might
-        match a previous configuration if no new one is found
-        :return Returns True if any member's configuration is new, False otherwise
-        """
-        found_new_config = False
-        for mem in range(self.nmem):
-            # Check if current configuration is repeated
-            if self.history_match(mem, min_step, check_current=True):
-                print(f"{mem}: Current configuration matches a previous one, using fastest config")
-                # Copy fastest configuration
-                fastest_it, fastest_mem = self.fastest_config if self.fastest_config else (self.ci, mem)
-                for component in self.component_names:
-                    fastest_nproc = self.metrics[fastest_it][fastest_mem]["components"][component]["nproc"]
-                    self.metrics[self.ni][mem]["components"][component]["nproc"] = fastest_nproc
-                # Mark as completed to avoid re-running
-                # self.set_job_as_completed(SDATE, EXPID, mem)
-                continue
-            
-            # Initialize next iteration with current iteration's processor counts
-            for component in self.component_names:
-                curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
-                self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
-            
-            # Get SYPD values and sort components (descending, higher SYPD = faster)
-            sypd_values = [
-                (comp, self.metrics[self.ci][mem]["components"][comp]["sypd"])
-                for comp in self.component_names
-            ]
-            sypd_values.sort(key=lambda x: x[1], reverse=True)  # Sort by SYPD, descending
-            
-            # Compute target SYPD (average to balance component speeds)
-            sypds = [sypd for _, sypd in sypd_values]
-            target_sypd = sum(sypds) / len(sypds) if sypds else 0
-            print(f"{mem}: Target SYPD = {target_sypd:.2f}")
-            
-            # Compute dynamic step size
-            total_nproc = self.metrics[self.ci][mem]["coupled"]["nproc"]
-            if self.ci == 0:
-                # Initial step: fraction of total processors, scaled by component share
-                base_step = int(total_nproc * step_fraction)
-                comp_steps = {
-                    comp: max(1, int(base_step * (self.metrics[self.ci][mem]["components"][comp]["nproc"] / total_nproc)))
-                    for comp in self.component_names
-                }
-                step = max(comp_steps.values())  # Use max to ensure significant adjustments
-            else:
-                # Use change in processor count for highest SYPD component
-                pi = self.ci - 1
-                fastest_component = sypd_values[0][0]  # Highest SYPD component
-                curr_it_nproc = self.metrics[self.ci][mem]["components"][fastest_component]["nproc"]
-                prev_it_nproc = self.metrics[pi][mem]["components"][fastest_component]["nproc"]
-                step = abs(curr_it_nproc - prev_it_nproc)
-                # Fallback to smaller fraction if previous step is too small
-                if step < min_step:
-                    base_step = int(total_nproc * (step_fraction / 2))
-                    comp_steps = {
-                        comp: max(1, int(base_step * (self.metrics[self.ci][mem]["components"][comp]["nproc"] / total_nproc)))
-                        for comp in self.component_names
-                    }
-                    step = max(comp_steps.values())
-            print(f"{mem}: Initial step = {step}")
-            
-            new_mem_config = False
-            while not new_mem_config and step >= min_step:
-                total_nproc = sum(
-                    self.metrics[self.ci][mem]["components"][comp]["nproc"]
-                    for comp in self.component_names
-                )
-                adjustments = {comp: 0 for comp in self.component_names}
-                
-                # Calculate processor adjustments proportional to SYPD deviation
-                total_deviation = sum(
-                    abs(self.metrics[self.ci][mem]["components"][comp]["sypd"] - target_sypd)
-                    for comp in self.component_names
-                )
-                if total_deviation == 0:
-                    total_deviation = 1  # Avoid division by zero
-                
-                for comp, sypd in sypd_values:
-                    deviation = sypd - target_sypd
-                    # Scale adjustment based on absolute deviation for magnitude
-                    adjust = int(step * abs(deviation / total_deviation)) if total_deviation > 0 else 0
-                    if deviation > 0:  # Faster component, reduce processors
-                        adjustments[comp] = -min(adjust, self.metrics[self.ci][mem]["components"][comp]["nproc"] - 1)
-                    else:  # Slower component, add processors
-                        adjustments[comp] = adjust
-                
-                # Ensure total processor count is preserved
-                total_adjust = sum(adjustments.values())
-                if total_adjust != 0:
-                    # Adjust the component with the largest absolute adjustment to balance
-                    max_adjust_comp = max(adjustments, key=lambda x: abs(adjustments[x]))
-                    adjustments[max_adjust_comp] -= total_adjust
-                
-                # Apply adjustments
-                for comp in self.component_names:
-                    curr_nproc = self.metrics[self.ci][mem]["components"][comp]["nproc"]
-                    new_nproc = max(1, curr_nproc + adjustments[comp])  # Ensure at least 1 processor
-                    self.metrics[self.ni][mem]["components"][comp]["nproc"] = new_nproc
-                    if adjustments[comp] != 0:
-                        print(f"{mem}: Adjusted {comp} by {adjustments[comp]} processors to {new_nproc}")
-                
-                # Verify total processor count
-                new_total_nproc = sum(
-                    self.metrics[self.ni][mem]["components"][comp]["nproc"]
-                    for comp in self.component_names
-                )
-                if new_total_nproc != total_nproc:
-                    print(f"{mem}: Warning: Total processors changed from {total_nproc} to {new_total_nproc}")
-                
-                # Check if the new configuration is unique
-                new_mem_config = not self.history_match(mem, min_step, check_current=False)
-                if not new_mem_config:
-                    step = int(step / 2)
-                    print(f"{mem}: Configuration matched, reducing step to {step}")
-                    # Reset to current iteration's configuration
-                    for comp in self.component_names:
-                        self.metrics[self.ni][mem]["components"][comp]["nproc"] = \
-                            self.metrics[self.ci][mem]["components"][comp]["nproc"]
-            
-            found_new_config = found_new_config or new_mem_config
-            
-            if not new_mem_config or step < min_step:
-                if step < min_step:
-                    print(f"{mem}: Min step reached without any new configuration")
-                else:
-                    print(f"{mem}: Match with a previous configuration")
-                # self.set_job_as_completed(SDATE, EXPID, mem)
-                for component in self.component_names:
-                    curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
-                    self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
-        
-        return found_new_config
-
     def create_lb_plot(self) -> None:
         """
         Creates a plot of all tested configurations highlighting the best among them
@@ -413,8 +271,8 @@ class LB:
             print("matplotlib not installed, unable to create plot")
             return
             
-        # Increased number of rows to accommodate variance
-        fig, axs = plt.subplots(6, self.nmem, figsize=(.7*self.ci*self.nmem, 12))
+        # Increased figure width to accommodate axes decorations
+        fig, axs = plt.subplots(6, self.nmem, figsize=(1.0*self.ci*self.nmem, 12))
         if self.nmem == 1:
             axs = axs.reshape(-1, 1)
         
@@ -585,11 +443,292 @@ class LB:
             with open(cpl_cost_fn, "w", encoding="utf8") as cpl_cost_f:
                 yaml.dump(cpl_cost_results, cpl_cost_f)
 
-    def lb(self, method: str = "sypd_flattener", tts: float = 0.5, ets: float = 0.5, step_fraction: float = 0.05, min_step: int = 14, sypd_variance_threshold: float = 0.05) -> bool:
+    def sypd_flattener_lb(self, step_fraction: float, min_step: int) -> bool:
+        """
+        Creates a new processor configuration by redistributing processors across all components
+        based on their SYPD, aiming to balance simulation speeds and minimize cpl_cost toward zero.
+        Components with higher SYPD (faster, likely higher cpl_cost due to waiting) lose processors,
+        and those with lower SYPD (slower, lower cpl_cost) gain processors. The step size is computed
+        dynamically based on the total and component processor counts. If a configuration was already
+        used, it reduces the step size until a new configuration is found or the minimum step is reached.
+        :param step_fraction: Fraction of total processors to use for initial step size
+        :param min_step: Minimum number of processors to adjust
+        :pre The metrics data structure must be setup
+        :post The last iteration row contains a new configuration of processors, which might
+        match a previous configuration if no new one is found
+        :return Returns True if any member's configuration is new, False otherwise
+        """
+        found_new_config = False
+        for mem in range(self.nmem):
+            # Check if current configuration is repeated
+            if self.history_match(mem, min_step, check_current=True):
+                print(f"{mem}: Current configuration matches a previous one, using fastest config")
+                # Copy fastest configuration
+                fastest_it, fastest_mem = self.fastest_config if self.fastest_config else (self.ci, mem)
+                for component in self.component_names:
+                    fastest_nproc = self.metrics[fastest_it][fastest_mem]["components"][component]["nproc"]
+                    self.metrics[self.ni][mem]["components"][component]["nproc"] = fastest_nproc
+                # Mark as completed to avoid re-running
+                # self.set_job_as_completed(SDATE, EXPID, mem)
+                continue
+            
+            # Initialize next iteration with current iteration's processor counts
+            for component in self.component_names:
+                curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
+                self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
+            
+            # Get SYPD values and sort components (descending, higher SYPD = faster)
+            sypd_values = [
+                (comp, self.metrics[self.ci][mem]["components"][comp]["sypd"])
+                for comp in self.component_names
+            ]
+            sypd_values.sort(key=lambda x: x[1], reverse=True)  # Sort by SYPD, descending
+            
+            # Compute target SYPD (average to balance component speeds)
+            sypds = [sypd for _, sypd in sypd_values]
+            target_sypd = sum(sypds) / len(sypds) if sypds else 0
+            print(f"{mem}: Target SYPD = {target_sypd:.2f}")
+            
+            # Compute dynamic step size
+            total_nproc = self.metrics[self.ci][mem]["coupled"]["nproc"]
+            if self.ci == 0:
+                # Initial step: fraction of total processors, scaled by component share
+                base_step = int(total_nproc * step_fraction)
+                comp_steps = {
+                    comp: max(1, int(base_step * (self.metrics[self.ci][mem]["components"][comp]["nproc"] / total_nproc)))
+                    for comp in self.component_names
+                }
+                step = max(comp_steps.values())  # Use max to ensure significant adjustments
+            else:
+                # Use change in processor count for highest SYPD component
+                pi = self.ci - 1
+                fastest_component = sypd_values[0][0]  # Highest SYPD component
+                curr_it_nproc = self.metrics[self.ci][mem]["components"][fastest_component]["nproc"]
+                prev_it_nproc = self.metrics[pi][mem]["components"][fastest_component]["nproc"]
+                step = abs(curr_it_nproc - prev_it_nproc)
+                # Fallback to smaller fraction if previous step is too small
+                if step < min_step:
+                    base_step = int(total_nproc * (step_fraction / 2))
+                    comp_steps = {
+                        comp: max(1, int(base_step * (self.metrics[self.ci][mem]["components"][comp]["nproc"] / total_nproc)))
+                        for comp in self.component_names
+                    }
+                    step = max(comp_steps.values())
+            print(f"{mem}: Initial step = {step}")
+            
+            new_mem_config = False
+            while not new_mem_config and step >= min_step:
+                total_nproc = sum(
+                    self.metrics[self.ci][mem]["components"][comp]["nproc"]
+                    for comp in self.component_names
+                )
+                adjustments = {comp: 0 for comp in self.component_names}
+                
+                # Calculate processor adjustments proportional to SYPD deviation
+                total_deviation = sum(
+                    abs(self.metrics[self.ci][mem]["components"][comp]["sypd"] - target_sypd)
+                    for comp in self.component_names
+                )
+                if total_deviation == 0:
+                    total_deviation = 1  # Avoid division by zero
+                
+                for comp, sypd in sypd_values:
+                    deviation = sypd - target_sypd
+                    # Scale adjustment based on absolute deviation for magnitude
+                    adjust = int(step * abs(deviation / total_deviation)) if total_deviation > 0 else 0
+                    if deviation > 0:  # Faster component, reduce processors
+                        adjustments[comp] = -min(adjust, self.metrics[self.ci][mem]["components"][comp]["nproc"] - 1)
+                    else:  # Slower component, add processors
+                        adjustments[comp] = adjust
+                
+                # Ensure total processor count is preserved
+                total_adjust = sum(adjustments.values())
+                if total_adjust != 0:
+                    # Adjust the component with the largest absolute adjustment to balance
+                    max_adjust_comp = max(adjustments, key=lambda x: abs(adjustments[x]))
+                    adjustments[max_adjust_comp] -= total_adjust
+                
+                # Apply adjustments
+                for comp in self.component_names:
+                    curr_nproc = self.metrics[self.ci][mem]["components"][comp]["nproc"]
+                    new_nproc = max(1, curr_nproc + adjustments[comp])  # Ensure at least 1 processor
+                    self.metrics[self.ni][mem]["components"][comp]["nproc"] = new_nproc
+                    if adjustments[comp] != 0:
+                        print(f"{mem}: Adjusted {comp} by {adjustments[comp]} processors to {new_nproc}")
+                
+                # Verify total processor count
+                new_total_nproc = sum(
+                    self.metrics[self.ni][mem]["components"][comp]["nproc"]
+                    for comp in self.component_names
+                )
+                if new_total_nproc != total_nproc:
+                    print(f"{mem}: Warning: Total processors changed from {total_nproc} to {new_total_nproc}")
+                
+                # Check if the new configuration is unique
+                new_mem_config = not self.history_match(mem, min_step, check_current=False)
+                if not new_mem_config:
+                    step = int(step / 2)
+                    print(f"{mem}: Configuration matched, reducing step to {step}")
+                    # Reset to current iteration's configuration
+                    for comp in self.component_names:
+                        self.metrics[self.ni][mem]["components"][comp]["nproc"] = \
+                            self.metrics[self.ci][mem]["components"][comp]["nproc"]
+            
+            found_new_config = found_new_config or new_mem_config
+            
+            if not new_mem_config or step < min_step:
+                if step < min_step:
+                    print(f"{mem}: Min step reached without any new configuration")
+                else:
+                    print(f"{mem}: Match with a previous configuration")
+                # self.set_job_as_completed(SDATE, EXPID, mem)
+                for component in self.component_names:
+                    curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
+                    self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
+        
+        return found_new_config
+
+    def cpl_cost_balancer_lb(self, step_fraction: float, min_step: int) -> bool:
+        """
+        Creates a new processor configuration by redistributing processors across components
+        based on their individual cpl_cost values, aiming to minimize the coupled cpl_cost.
+        Components with higher cpl_cost (faster, waiting on others) gain processors, and those
+        with lower cpl_cost lose processors. The step size is computed dynamically based on
+        total processors. If a configuration was already used, it reduces the step size until
+        a new configuration is found or the minimum step is reached.
+        :param step_fraction: Fraction of total processors to use for initial step size
+        :param min_step: Minimum number of processors to adjust
+        :pre The metrics data structure must be setup
+        :post The last iteration row contains a new configuration of processors
+        :return Returns True if any member's configuration is new, False otherwise
+        """
+        found_new_config = False
+
+        for mem in range(self.nmem):
+            # Check if current configuration is repeated
+            if self.history_match(mem, min_step, check_current=True):
+                print(f"{mem}: Current configuration matches a previous one, using lowest cpl_cost config")
+                min_cpl_cost = float("inf")
+                best_it, best_mem = self.ci, mem
+                for it in range(self.ni):
+                    for m in range(self.nmem):
+                        cpl_cost = self.metrics[it][m]["coupled"]["cpl_cost"]
+                        if cpl_cost < min_cpl_cost:
+                            min_cpl_cost = cpl_cost
+                            best_it, best_mem = it, m
+                for component in self.component_names:
+                    best_nproc = self.metrics[best_it][best_mem]["components"][component]["nproc"]
+                    self.metrics[self.ni][mem]["components"][component]["nproc"] = best_nproc
+                continue
+
+            # Initialize next iteration with current iteration's processor counts
+            for component in self.component_names:
+                curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
+                self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
+
+            total_nproc = self.metrics[self.ci][mem]["coupled"]["nproc"]
+            step = max(int(total_nproc * step_fraction), min_step)
+
+            # Get cpl_cost values and sort components (descending, higher cpl_cost = faster)
+            cpl_cost_values = [
+                (comp, self.metrics[self.ci][mem]["components"][comp]["cpl_cost"])
+                for comp in self.component_names
+            ]
+            cpl_cost_values.sort(key=lambda x: x[1], reverse=False)  # Sort ascending, lower cpl_cost first
+            total_cpl_cost = sum(cpl_cost for _, cpl_cost in cpl_cost_values) if cpl_cost_values else 1.0
+
+            new_mem_config = False
+            while not new_mem_config and step >= min_step:
+                adjustments = {comp: 0 for comp in self.component_names}
+                
+                # Calculate target nproc inversely proportional to cpl_cost
+                target_nprocs = {}
+                avg_cpl_cost = total_cpl_cost / len(self.component_names) if total_cpl_cost > 0 else 1.0
+                for comp, cpl_cost in cpl_cost_values:
+                    inverse_proportion = (avg_cpl_cost / cpl_cost) if cpl_cost > 0 else 1.0
+                    target_nprocs[comp] = int(total_nproc * inverse_proportion / sum(avg_cpl_cost / c for _, c in cpl_cost_values if c > 0))
+                                
+                # Ensure at least 1 processor and adjust to match total_nproc
+                total_target = sum(target_nprocs.values())
+                if total_target != total_nproc:
+                    diff = total_nproc - total_target
+                    max_cpl_comp = cpl_cost_values[0][0]  # Adjust highest cpl_cost component
+                    target_nprocs[max_cpl_comp] = max(1, target_nprocs[max_cpl_comp] + diff)
+
+                # Compute adjustments within step constraints
+                for comp in self.component_names:
+                    curr_nproc = self.metrics[self.ci][mem]["components"][comp]["nproc"]
+                    target = target_nprocs[comp]
+                    delta = target - curr_nproc
+                    # Limit adjustment to ±step and ensure at least 1 processor
+                    adjustments[comp] = max(-curr_nproc + 1, min(delta, step))
+                    if delta < 0:
+                        adjustments[comp] = max(-step, adjustments[comp])
+
+                # Ensure total processor count is preserved
+                total_adjust = sum(adjustments.values())
+                if total_adjust != 0:
+                    max_cpl_comp = cpl_cost_values[0][0]
+                    adjustments[max_cpl_comp] -= total_adjust
+                    if adjustments[max_cpl_comp] + self.metrics[self.ci][mem]["components"][max_cpl_comp]["nproc"] < 1:
+                        adjustments[max_cpl_comp] = 1 - self.metrics[self.ci][mem]["components"][max_cpl_comp]["nproc"]
+
+                # Apply adjustments
+                for comp in self.component_names:
+                    curr_nproc = self.metrics[self.ci][mem]["components"][comp]["nproc"]
+                    new_nproc = max(1, curr_nproc + adjustments[comp])
+                    self.metrics[self.ni][mem]["components"][comp]["nproc"] = new_nproc
+                    if adjustments[comp] != 0:
+                        print(f"{mem}: Adjusted {comp} by {adjustments[comp]} processors to {new_nproc}")
+
+                # Verify total processor count
+                new_total_nproc = sum(
+                    self.metrics[self.ni][mem]["components"][comp]["nproc"]
+                    for comp in self.component_names
+                )
+                if new_total_nproc != total_nproc:
+                    print(f"{mem}: Warning: Total processors changed from {total_nproc} to {new_total_nproc}")
+                    # Adjust to fix total
+                    diff = total_nproc - new_total_nproc
+                    max_cpl_comp = cpl_cost_values[0][0]
+                    self.metrics[self.ni][mem]["components"][max_cpl_comp]["nproc"] = max(
+                        1, self.metrics[self.ni][mem]["components"][max_cpl_comp]["nproc"] + diff
+                    )
+
+                # Check if the new configuration is unique
+                new_mem_config = not self.history_match(mem, min_step, check_current=False)
+                if not new_mem_config:
+                    step = max(int(step / 2), min_step)
+                    print(f"{mem}: Configuration matched, reducing step to {step}")
+                    # Reset to current iteration's configuration
+                    for comp in self.component_names:
+                        self.metrics[self.ni][mem]["components"][comp]["nproc"] = \
+                            self.metrics[self.ci][mem]["components"][comp]["nproc"]
+            
+            found_new_config = found_new_config or new_mem_config
+            
+            if not new_mem_config:
+                print(f"{mem}: No new configuration found, using lowest cpl_cost config")
+                min_cpl_cost = float("inf")
+                best_it, best_mem = self.ci, mem
+                for it in range(self.ni):
+                    for m in range(self.nmem):
+                        cpl_cost = self.metrics[it][m]["coupled"]["cpl_cost"]
+                        if cpl_cost < min_cpl_cost:
+                            min_cpl_cost = cpl_cost
+                            best_it, best_mem = it, m
+                for component in self.component_names:
+                    best_nproc = self.metrics[best_it][best_mem]["components"][component]["nproc"]
+                    self.metrics[self.ni][mem]["components"][component]["nproc"] = best_nproc
+                found_new_config = found_new_config or not self.history_match(mem, min_step, check_current=False)
+
+        return found_new_config
+
+    def lb(self, sdate: str, expid: str, method: str = "sypd_flattener", tts: float = 0.5, ets: float = 0.5, step_fraction: float = 0.05, min_step: int = 14, sypd_variance_threshold: float = 0.05) -> bool:
         """
         Runs the load balance method, computes the fitness, checks for SYPD convergence, and saves the results.
         If SYPD variance across components is below the threshold for all members, suspends jobs and stops.
-        :param method: Load balance method to use, possible values: min_max, sypd_flattener
+        :param method: Load balance method to use, possible values: min_max, sypd_flattener, cpl_cost_balancer
         :param tts: Time To Solution ratio
         :param ets: Energy To Solution ratio
         :param step_fraction: Fraction of total processors to use for initial step size
@@ -604,6 +743,8 @@ class LB:
             # balanced = self.min_max_lb(step_fraction, min_step)
         elif method == "sypd_flattener":
             balanced = self.sypd_flattener_lb(step_fraction, min_step)
+        elif method == "cpl_cost_balancer":
+            balanced = self.cpl_cost_balancer_lb(step_fraction, min_step)
         else:
             raise NotValidMethod(f"{method} is not a valid lb method")
         print(f"Finished LB {method}\n")
@@ -625,7 +766,7 @@ class LB:
         
         if one_converged:
             print("One members' SYPDs reached ending condition, suspending jobs")
-            self.set_jobs_as_suspended(SDATE, EXPID)
+            self.set_jobs_as_suspended(sdate, expid)
             self.save_results()
             self.create_lb_plot()
             if self.ci > 0:
@@ -639,37 +780,113 @@ class LB:
         
         return balanced
 
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description = "Auto Load-Balance: A tool developed at BSC to balance coupled EC-Earth experiments"
+        )
+    parser.add_argument(
+        '--expid',
+        type=str,
+        default='',
+        help='Autosubmit EXPID'
+        )
+    parser.add_argument(
+        '--nchunks',
+        type=str,
+        default='',
+        help='Autosubmit NCHUNKS'
+        )
+    parser.add_argument(
+        '--nmembers',
+        type=str,
+        default='',
+        help='Autosubmit NMEMBERS'
+        )
+    parser.add_argument(
+        '--sdate',
+        type=str,
+        default='',
+        help='Autosubmit SDATE'
+        )
+    parser.add_argument(
+        '--hpcuser',
+        type=str,
+        default='',
+        help='Autosubmit HPCUSER'
+        )
+    parser.add_argument(
+        '--hpchost',
+        type=str,
+        default='',
+        help='Autosubmit HPCHOST'
+        )
+    parser.add_argument(
+        '--hpcrootdir',
+        type=str,
+        default='',
+        help='Autosubmit HPCROOTDIR'
+        )
+    parser.add_argument(
+        '--rootdir',
+        type=str,
+        default='',
+        help='Autosubmit ROOTDIR'
+        )
+    parser.add_argument(
+        '--model',
+        type=str,
+        default='',
+        help='Autosubmit MODEL'
+        )
+
+    # Parse the arguments
+    args = parser.parse_args()
+
+    return args
+
+
 if __name__ == "__main__":
-    current_lb_fn = f"{ROOTDIR}/auto_lb_workflow/data/current_iteration.yml"
+    # Get arguments
+    args = parse_args()
+
+    current_lb_fn = f"{args.rootdir}/auto_lb_workflow/data/current_iteration.yml"
     with open(current_lb_fn, "r", encoding="utf8") as current_lb_f:
-        CI = yaml.safe_load(current_lb_f)['ci']
+        ci = yaml.safe_load(current_lb_f)['ci']
     
-    lb = LB(NMEMBERS, NCHUNKS, ROOTDIR, CI)
+    lb = LB(
+        nmem=int(args.nmembers),
+        nchunks=int(args.nchunks),
+        root_dir=args.rootdir,
+        ci=ci
+        )
     lb.load_metrics()
     
-    config_fn = f"{ROOTDIR}/auto_lb_workflow/config.yml"
+    config_fn = f"{args.rootdir}/auto_lb_workflow/config.yml"
     with open(config_fn, encoding="utf8") as config_f:
         config_df = yaml.safe_load(config_f)["auto_lb"]
     
-    LB_METHOD = config_df["lb_method"]
-    NUM_MEMBERS = config_df["num_members"]
-    TTS = config_df["tts"]
-    ETS = 1 - TTS
-    STEP_FRACTION = config_df["step_fraction"]
-    MIN_STEP = config_df["min_step"]
-    SYPD_VARIANCE_THRESHOLD = config_df["sypd_variance_threshold"]
-    new_config_found = lb.lb(LB_METHOD, TTS, ETS, STEP_FRACTION, MIN_STEP, SYPD_VARIANCE_THRESHOLD)
+    new_config_found = lb.lb(
+        sdate=args.sdate,
+        expid=args.expid,
+        method=config_df["lb_method"], 
+        tts=config_df["tts"], 
+        ets=1-config_df["tts"], 
+        step_fraction=config_df["step_fraction"], 
+        min_step=config_df["min_step"],
+        sypd_variance_threshold=config_df["sypd_variance_threshold"] 
+        )
+    
     if new_config_found:
         print("Found a new configuration")
-        lb.create_new_jobs(EXPID)
+        lb.create_new_jobs(args.expid)
         with open(current_lb_fn, "w", encoding="utf8") as current_lb_f:
-            yaml.dump({"ci": CI + 1}, current_lb_f)
+            yaml.dump({"ci": ci + 1}, current_lb_f)
     else:
         print("Not possible to find new configurations in any of the members")
-        lb.set_jobs_as_suspended(SDATE, EXPID)
+        lb.set_jobs_as_suspended(args.sdate, args.expid)
     
-    for mem in range(NMEMBERS):
+    for mem in range(int(args.nmembers)):
         subprocess.Popen(
-            f"""ssh { HPCUSER }@{ HPCHOST } "rm --recursive --force { HPCROOTDIR }/{ SDATE }/fc{int(mem):02d}/runtime" """,
+            f"""ssh { args.hpcuser }@{ args.hpchost } "rm --recursive --force { args.hpcrootdir }/{ args.sdate }/fc{int(mem):02d}/runtime" """,
             shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         ).communicate()

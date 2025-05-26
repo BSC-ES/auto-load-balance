@@ -180,7 +180,7 @@ If you set `toy-model.status: true` you'll use [Python Toy Model](https://earth.
 For MareNostrum 5, use:
 
 ```
-salloc -A bsc32 --time 02:00:00 --ntasks 32 --cpus-per-task 1 --qos gp_debug --job-name auto-lb
+salloc -A bsc32 --time 02:00:00 --ntasks 32 --cpus-per-task 1 --nodes=1 --qos gp_debug --job-name auto-lb
 ```
 
 and save your job_id on `toy-model.job_id` of the config file.

@@ -7,12 +7,12 @@ global:
   expid: a9bb
   platform: marenostrum5
   transfer: mn5_transfer_node
-  modules: ESMValTool
+  modules: ESMValTool NCO
 
 toy-model:
   status: true
   nprocs: 3
-  job_id: 21252578
+  job_id: 21499580
 
 # List of components
 components:
@@ -68,11 +68,11 @@ auto_lb:
   related_expid: a90u
   num_members: 5
   max_lb_iterations: 40
-  lb_method: sypd_flattener
+  lb_method: cpl_cost_balancer
   max_nproc: 4000
   show_plots: true
   tts: 0.5
   # default_step: 112
-  min_step: 2
-  step_fraction: 0.2
+  min_step: 14
+  step_fraction: 0.05
   sypd_variance_threshold: 0.01

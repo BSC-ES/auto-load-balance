@@ -65,7 +65,7 @@ cd ${AUTOLBWORKFLOWDIR}/data/prediction-script
 echo "Starting prediction script"
 
 echo $(which python)
-python ${AUTOLBWORKFLOWDIR}/prediction-script/main.py ${AUTOLBWORKFLOWDIR}/data/prediction-script/config.yaml > ${AUTOLBWORKFLOWDIR}/data/prediction-script/prediction.out
+python ${AUTOLBWORKFLOWDIR}/prediction-script/main.py ${AUTOLBWORKFLOWDIR}/data/prediction-script/config.yaml > ${AUTOLBWORKFLOWDIR}/data/prediction-script/prediction.out 2>&1
 # cd ${ROOTDIR}
 
 # Remove config.yaml
