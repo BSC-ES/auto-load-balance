@@ -65,23 +65,28 @@ class LB:
         :return None
         """
         lucia_dir = f"{self.root_dir}/auto_lb_workflow/data/logs/load_balance"
+
+        # Get components name to create the metrics dictionary
         components_config_0 = {}
         with open(f"{self.root_dir}/auto_lb_workflow/data/nproc_config_0.yml", encoding="utf8") as nproc_config_f:
             components_config_0 = yaml.safe_load(nproc_config_f)
         self.component_names = list(components_config_0.keys())
-        
+
+        # Create the metrics dict with an extra element for the next iteration
         self.metrics = [
             [{
                 "components": {k: {"sypd": 0, "cpl_cost": 0, "chsy": 0, "nproc": 0} for k in self.component_names},
-                "coupled": {"sypd": 0, "cpl_cost": 0, "chsy": 0, "nproc": 0, "fitness": 0, "variance": 0}
+                "coupled": {"sypd": 0, "cpl_cost": 0, "chsy": 0, "nproc": 0, "fitness": 0},
+                "max_cpl_component": "",
+                "min_cpl_component": "" 
             } for _ in range(self.nmem)] for _ in range(self.ni + 1)]
-        
+
         for it in range(self.ni):
             components_config = {}
             with open(f"{self.root_dir}/auto_lb_workflow/data/nproc_config_{it}.yml", encoding="utf8") as nproc_config_f:
                 components_config = yaml.safe_load(nproc_config_f)
                 print(components_config)
-            
+
             for mem in range(self.nmem):
                 for component in components_config:
                     member_nproc = components_config[component][mem]
@@ -96,25 +101,45 @@ class LB:
                         self.metrics[it][mem]["coupled"]["variance"] = variance_results[mem]
 
             for mem in range(self.nmem):
+                max_cpl_cost = 0
+                min_cpl_cost = float("inf")
                 for chunk in range(self.nchunks):
                     table_fn = f"{lucia_dir}/lucia_logs_{it}_{mem}_{chunk + 1}/lucia_lite_results/table.csv"
                     table = pd.read_csv(table_fn, delimiter=",", header=0)
                     for i, component in enumerate(table["component_name"]):
                         if component == "Coupled":
                             component_dict = dictionary_pointer(self.metrics[it][mem], ["coupled"])
+                        # Ignore component if it is not in the processors config file
                         elif not component in self.component_names:
                             continue
                         else:
                             component_dict = dictionary_pointer(self.metrics[it][mem], ["components", component])
-                        
+
                         component_dict["sypd"] += table["sypd"][i]
                         component_dict["cpl_cost"] += table["cpl_cost"][i]
                         component_dict["chsy"] += table["chsy"][i]
-                        
+
                         if chunk == self.nchunks - 1:
                             component_dict["sypd"] /= self.nchunks
                             component_dict["cpl_cost"] /= self.nchunks
                             component_dict["chsy"] /= self.nchunks
+                            if component != "Coupled":
+                                if component_dict["cpl_cost"] < min_cpl_cost:
+                                    self.metrics[it][mem]["min_cpl_component"] = component
+                                    min_cpl_cost = component_dict["cpl_cost"]
+                                if component_dict["cpl_cost"] > max_cpl_cost:
+                                    self.metrics[it][mem]["max_cpl_component"] = component
+                                    max_cpl_cost = component_dict["cpl_cost"]
+
+                if it == self.ci:
+                    mem_max_component = self.metrics[it][mem]["max_cpl_component"]
+                    mem_max_cpl_cost = self.metrics[it][mem]["components"][mem_max_component]["cpl_cost"]
+                    mem_min_component = self.metrics[it][mem]["min_cpl_component"]
+                    mem_min_cpl_cost = self.metrics[it][mem]["components"][mem_min_component]["cpl_cost"]
+
+                    print(f"{mem}: Max cpl cost component: {mem_max_component} with {mem_max_cpl_cost}")
+                    print(f"{mem}: Min cpl cost component: {mem_min_component} with {mem_min_cpl_cost}")
+
 
     def compute_fitness(self, tts: float = 0.5, ets: float = 0.5) -> None:
         """
@@ -226,7 +251,7 @@ class LB:
                     f"CHSY={self.metrics[it][mem]['coupled']['chsy']:.2f}\n"
                     f"Cpl_cost={self.metrics[it][mem]['coupled']['cpl_cost']:.2f}"
                 )
-                variance = f"variance={self.metrics[it][mem]['coupled']['variance']:.4f}"
+                variance = f"SYPD variance={self.metrics[it][mem]['coupled']['variance']:.4f}"
                 fitness = f"fitness={self.metrics[it][mem]['coupled']['fitness']:.4f}"
                 fitness_val = self.metrics[it][mem]['coupled']['fitness']
                 bg_color = get_gradient(fitness_val, min(fitnesses_global), max(fitnesses_global))
@@ -442,6 +467,64 @@ class LB:
             cpl_cost_fn = f"{self.root_dir}/auto_lb_workflow/data/cpl_cost_results_{it}.yml"
             with open(cpl_cost_fn, "w", encoding="utf8") as cpl_cost_f:
                 yaml.dump(cpl_cost_results, cpl_cost_f)
+
+    def min_max_lb(self, default_step, min_step) -> bool:
+        """
+        Creates a new nproc configuration by removing processors from the fastest component and 
+        adding processors to the slowest, if the configuration was already used it reduces the 
+        amount of processors to add/remove until the minimum step is reached
+        :param default_step: starting step of processors to add or remove
+        :param min_step: minimum step of processors to add or remove
+        :pre The metrics data structure must be setup
+        :post The last iteration row contains a new configuration of processors, that might be
+        repeated in the previous iterations
+        :return Returns True if any of the members configuration is new, False otherwise
+        """
+        print(self.metrics)
+        found_new_config = False
+        for mem in range(self.nmem):
+            min_cpl_component = self.metrics[self.ci][mem]["min_cpl_component"]
+            max_cpl_component = self.metrics[self.ci][mem]["max_cpl_component"]
+            if self.ci == 0:
+                step = default_step
+            else:
+                pi = self.ci - 1
+                prev_max_cpl_component = self.metrics[pi][mem]["max_cpl_component"]
+                curr_it_nproc = self.metrics[self.ci][mem]["components"][prev_max_cpl_component]["nproc"]
+                prev_it_nproc = self.metrics[pi][mem]["components"][prev_max_cpl_component]["nproc"]
+                step = abs(curr_it_nproc - prev_it_nproc)
+            print(f"{mem}: Step {step}")
+
+            new_mem_config = False
+            while (not new_mem_config) and step >= min_step:
+                for component in self.metrics[self.ni][mem]["components"]:
+                    curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
+                    self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
+                    if component == max_cpl_component:
+                        self.metrics[self.ni][mem]["components"][component]["nproc"] -= step
+                        print(f"{mem}: Removed {step} processors to {component}")
+                    if component == min_cpl_component:
+                        self.metrics[self.ni][mem]["components"][component]["nproc"] += step
+                        print(f"{mem}: Added {step} processors to {component}")
+
+                step /= 2
+                step = int(step)
+                new_mem_config = not self.history_match(mem, min_step)
+
+            found_new_config = found_new_config or new_mem_config
+
+            if not new_mem_config or step < min_step:
+                if step < min_step:
+                    print(f"{mem}: Min step reached without any new configuartion")
+                else:
+                    print(f"{mem}: Match with a previous configuration")
+                    # self.set_job_as_completed(SDATE, EXPID, mem)
+                for component in self.metrics[self.ni][mem]["components"]:
+                    curr_it_nproc = self.metrics[self.ci][mem]["components"][component]["nproc"]
+                    self.metrics[self.ni][mem]["components"][component]["nproc"] = curr_it_nproc
+        
+        return found_new_config
+
 
     def sypd_flattener_lb(self, step_fraction: float, min_step: int) -> bool:
         """
@@ -724,7 +807,539 @@ class LB:
 
         return found_new_config
 
-    def lb(self, sdate: str, expid: str, method: str = "sypd_flattener", tts: float = 0.5, ets: float = 0.5, step_fraction: float = 0.05, min_step: int = 14, sypd_variance_threshold: float = 0.05) -> bool:
+    def regressor_lb(self) -> bool:
+        import numpy as np
+        import pandas as pd
+        from sklearn.ensemble import RandomForestRegressor
+        from sklearn.preprocessing import StandardScaler
+        from xgboost import XGBRegressor
+        import glob
+
+        DATASET = f"{self.root_dir}/auto_lb_workflow/data/simulation_data.csv"
+        TARGET_VARIABLES = ["cpl_cost", "chsy", "sypd"]
+        WEIGHTS = {
+            "cpl_cost": 1.0,
+            "chsy": 1.0,
+            "sypd": -1.0    # Negative for sypd (maximize)
+            } 
+        MAX_NPROC = 18 * 112
+        MIN_NPROC = 17 * 112
+        # PREDICTOR = "rf"
+        PREDICTOR = "xgboost"
+        OPTIMIZATION_METHOD = "random_search"
+
+        # Create the dataset
+        def extract_data_from_logs():
+            # Find all table.csv files
+            log_pattern = f"{self.root_dir}/auto_lb_workflow/data/logs/load_balance/lucia_logs_*_*_*/lucia_lite_results/table.csv"
+            csv_files = glob.glob(log_pattern)
+            
+            all_data = []
+    
+            for file_path in csv_files:
+                try:
+                    # Read the CSV file
+                    df = pd.read_csv(file_path)
+                    
+                    # Get rows for components (exclude 'Coupled')
+                    comp_df = df[df['component_name'].str.startswith('COMP')]
+                    coupled_df = df[df['component_name'] == 'Coupled']
+                    
+                    if comp_df.empty or coupled_df.empty:
+                        continue
+                        
+                    # Extract nprocs for all COMP rows
+                    row_data = {}
+                    for _, row in comp_df.iterrows():
+                        comp_name = row['component_name'].lower()
+                        row_data[f"nproc_{comp_name}"] = row['nproc']
+                    
+                    # Add target variables from Coupled row
+                    for target in TARGET_VARIABLES:
+                        row_data[target] = coupled_df[target].iloc[0]
+                    
+                    all_data.append(row_data)
+                    
+                except Exception as e:
+                    print(f"Error processing {file_path}: {e}")
+                    continue
+            
+            # Create final dataframe
+            result_df = pd.DataFrame(all_data)
+            result_df.to_csv(DATASET, index=False)
+            
+        extract_data_from_logs()
+
+        # Load the dataset and Handle Duplicates by Averaging to reduce model confusion
+        data = pd.read_csv(DATASET)
+        data = data.groupby(["nproc_comp1", "nproc_comp2", "nproc_comp3"]).mean().reset_index()
+
+        # Verify columns
+        expected_columns = ["nproc_comp1", "nproc_comp2", "nproc_comp3", "cpl_cost", "chsy", "sypd"]
+        if not all(col in data.columns for col in expected_columns):
+            raise ValueError(f"Dataset missing required columns. Found: {data.columns}, Expected: {expected_columns}")
+
+        X = data[["nproc_comp1", "nproc_comp2", "nproc_comp3"]].values
+        y = {target: data[target].values for target in TARGET_VARIABLES}
+
+        # Apply standardization to the targets to normalize their scales
+        y_scalers = {}  # Store scalers for each target
+        y_scaled = {}   # Store scaled response variables
+        for target in TARGET_VARIABLES:
+            scaler = StandardScaler()
+            y_scaled[target] = scaler.fit_transform(y[target].reshape(-1, 1)).ravel()  # Standardize and flatten
+            y_scalers[target] = scaler  # Save scaler for inverse transformation
+
+        # Scale/standardize features
+        scaler = StandardScaler()
+        if X.shape[1] != 3:
+            raise ValueError(f"Expected X to have 3 features, got {X.shape[1]}")
+        X_scaled = scaler.fit_transform(X)
+
+        # Predictor Factory
+        predictors = {}
+        match PREDICTOR:
+            case "rf":
+                for target in TARGET_VARIABLES:
+                    predictor = RandomForestRegressor(
+                    n_estimators=1000,
+                    max_depth=15,
+                    # verbose=1,
+                    # min_samples_leaf=1,
+                    # random_state=42
+                    )
+                predictor.fit(X_scaled, y_scaled[target])  # MODIFIED: Use scaled y
+                predictors[target] = predictor
+            
+            case "xgboost":
+                for target in TARGET_VARIABLES:
+                    predictor = XGBRegressor(
+                        # n_estimators=50,           # Fewer trees to prevent overfitting
+                        # max_depth=15,              # Shallow trees for small dataset
+                        # learning_rate=0.1,        # Moderate learning rate
+                        # subsample=0.8,            # Use 80% of data per tree
+                        # colsample_bytree=0.8,     # Use 80% of features per tree
+                        # # random_state=42,          # For reproducibility
+                        # objective='reg:squarederror'  # For regression
+
+                        n_estimators=10,           # Fewer trees to prevent overfitting
+                        max_depth=4,              # Shallow trees for small dataset
+                        learning_rate=0.25,        # Moderate learning rate
+                        subsample=0.8,            # Use 80% of data per tree
+                        colsample_bytree=0.8,     # Use 80% of features per tree
+                        objective='reg:squarederror'  # For regression
+
+                        # n_estimators=1,
+                        # max_depth=2,
+                        # learning_rate=4,
+                        # subsample=0.1,
+                        # colsample_bytree=0.1,
+                        # objective='reg:squarederror'
+                        )
+                    predictor.fit(X_scaled, y_scaled[target])
+                    predictors[target] = predictor
+            
+            case _:
+                raise ValueError(f"Unsupported predictor type: {PREDICTOR}")
+
+        # Optimization Factory
+        match OPTIMIZATION_METHOD:
+            case "random_search":
+                n_samples = 20000
+                X_sample = np.zeros((n_samples, 3), dtype=int)
+                ranges = [
+                    (int(min(X[:,0])*.5), int(max(X[:,0])*2)),  # nproc_comp1
+                    (int(min(X[:,1])*.5), int(max(X[:,1])*2)),   # nproc_comp2
+                    (int(min(X[:,2])*.5), int(max(X[:,2])*2))    # nproc_comp3
+                ]
+                for i in range(n_samples):
+                    valid = False
+                    while not valid:
+                        nproc = [np.random.randint(low, high + 1) for low, high in ranges]
+                        if (sum(nproc) >= MIN_NPROC) and (sum(nproc) <= MAX_NPROC):
+                            X_sample[i] = nproc
+                            valid = True
+                # print("X_sample shape:", X_sample.shape)
+                X_sample_scaled = scaler.transform(X_sample)
+                # Predict all targets and compute weighted sum
+                y_samples = {target: predictors[target].predict(X_sample_scaled) for target in TARGET_VARIABLES}  # Scaled predictions
+                objective = sum(WEIGHTS[target] * y_samples[target] for target in TARGET_VARIABLES)  # Use scaled predictions
+                # Get top 5 configurations
+                best_indices = np.argsort(objective)[:5]
+                optimal_nproc = X_sample[best_indices]
+                optimal_pred = {target: y_samples[target][best_indices] for target in TARGET_VARIABLES}  # Scaled predictions
+                nproc_sum = np.sum(optimal_nproc, axis=1)
+
+            case _:
+                raise ValueError(f"Unsupported optimization method: {OPTIMIZATION_METHOD}")
+        
+        # Store optimal in metrics
+        for mem in range(5):
+            for i, (nproc, component) in enumerate(zip(optimal_nproc[mem], self.component_names)):
+                # print(int(nproc), component)
+                self.metrics[self.ni][mem]["components"][component]["nproc"] = int(nproc)
+
+        # Print results
+        print(f"\n{PREDICTOR} with {OPTIMIZATION_METHOD}")
+        print("\nTop 5 Optimal nproc Configurations:")
+        for i, (nproc, total) in enumerate(zip(optimal_nproc, nproc_sum), 1):
+            preds = {target: float(y_scalers[target].inverse_transform(optimal_pred[target][i-1].reshape(-1, 1))[0, 0]) for target in TARGET_VARIABLES}
+            preds_scaled = {target: float(optimal_pred[target][i-1]) for target in TARGET_VARIABLES} # Print without inverse transform
+            print(f"Config {i}: nproc=[{nproc[0]}, {nproc[1]}, {nproc[2]}], sum={total} (≤ {MAX_NPROC}), "
+                f"cpl_cost={preds['cpl_cost']:.3f}, chsy={preds['chsy']:.3f}, sypd={preds['sypd']:.3f}, f*_scaled={sum(preds_scaled[target] * WEIGHTS[target] for target in TARGET_VARIABLES):.6f}, f*={sum(preds[target] * WEIGHTS[target] for target in TARGET_VARIABLES):.3f}")
+        
+        return True
+    
+    def function_fit(self):
+        """
+        Use non-linear least squares to fit a function, f, to per-component data and interpolate.
+        """
+        import pandas as pd
+        import numpy as np
+        from scipy.optimize import curve_fit
+        import matplotlib.pyplot as plt
+        from sklearn.preprocessing import StandardScaler
+        import glob
+
+        DATASET = f"{self.root_dir}/auto_lb_workflow/data/simulation_data.csv"
+        PLOTS = f"{self.root_dir}/auto_lb_workflow/data/function_fit_{self.ci}.png"
+        TARGET_VARIABLES = ["sypd", "chsy", "cpl_cost"]
+        MAX_NPROC = 18 * 112
+        MIN_NPROC = 1 * 112
+
+        # Create the dataset
+        def extract_data_from_logs():
+            # Find all table.csv files
+            log_pattern = f"{self.root_dir}/auto_lb_workflow/data/logs/load_balance/lucia_logs_*_*_*/lucia_lite_results/table.csv"
+            csv_files = glob.glob(log_pattern)
+            
+            all_data = []
+    
+            for file_path in csv_files:
+                try:
+                    # Read the CSV file
+                    df = pd.read_csv(file_path)
+                    
+                    # Get rows for components (exclude 'Coupled')
+                    comp_df = df[df['component_name'].str.startswith('COMP')]
+                    coupled_df = df[df['component_name'] == 'Coupled']
+                    
+                    if comp_df.empty or coupled_df.empty:
+                        continue
+                        
+                    # Extract data for all COMP rows
+                    row_data = {}
+                    for _, row in comp_df.iterrows():
+                        comp_name = row['component_name'].lower()
+                        row_data[f"nproc_{comp_name}"] = row['nproc']
+                        row_data[f"sypd_{comp_name}"] = row['sypd']
+                        row_data[f"chsy_{comp_name}"] = row['chsy']
+                        row_data[f"cpl_cost_{comp_name}"] = row['cpl_cost']
+                    
+                    # Add target variables from Coupled row
+                    for target in TARGET_VARIABLES:
+                        row_data[target] = coupled_df[target].iloc[0]
+                    
+                    all_data.append(row_data)
+                    
+                except Exception as e:
+                    print(f"Error processing {file_path}: {e}")
+                    continue
+            
+            # Create final dataframe
+            result_df = pd.DataFrame(all_data)
+            result_df.to_csv(DATASET, index=False)
+            
+        extract_data_from_logs()
+
+        # Step 1: Create individual tables for each component
+        df = pd.read_csv(DATASET)
+
+        comp1 = df[['nproc_comp1', 'sypd_comp1', 'chsy_comp1', 'cpl_cost_comp1']].rename(
+            columns={'nproc_comp1': 'nproc', 'sypd_comp1': 'sypd', 'chsy_comp1': 'chsy', 'cpl_cost_comp1': 'cpl_cost'})
+        comp2 = df[['nproc_comp2', 'sypd_comp2', 'chsy_comp2', 'cpl_cost_comp2']].rename(
+            columns={'nproc_comp2': 'nproc', 'sypd_comp2': 'sypd', 'chsy_comp2': 'chsy', 'cpl_cost_comp2': 'cpl_cost'})
+        comp3 = df[['nproc_comp3', 'sypd_comp3', 'chsy_comp3', 'cpl_cost_comp3']].rename(
+            columns={'nproc_comp3': 'nproc', 'sypd_comp3': 'sypd', 'chsy_comp3': 'chsy', 'cpl_cost_comp3': 'cpl_cost'})
+
+        # Step 2: Define fitting functions
+        log_fit = lambda x, a, b, c: a * np.log(b * x + 1)
+        quadratic_fit = lambda x, a, b, c: a * x**2 + b * x + c
+        linear_fit = lambda x, a, b: a * x + b
+        amdahls_law = lambda n, ymax, p: ymax / ((1 - p) + (p / n))
+        power_law = lambda n, a, b: a * (n ** b)
+        exponential = lambda n, a, b: a * np.exp(b * n)
+
+        # Step 3: Outlier detection using IQR with tolerance scaling on raw data
+        def detect_outliers(comp_df, comp_name, fit_params):
+            nproc = comp_df['nproc'].values
+            sypd = comp_df['sypd'].values
+            chsy = comp_df['chsy'].values
+            
+            # Predict expected values using fits
+            sypd_expected = amdahls_law(nproc, *fit_params[comp_name]['sypd'])
+            chsy_expected = exponential(nproc, *fit_params[comp_name]['chsy'])
+            
+            # Compute residuals
+            sypd_residuals = sypd - sypd_expected
+            chsy_residuals = chsy - chsy_expected
+            
+            # Calculate IQR for residuals
+            sypd_q1, sypd_q3 = np.percentile(sypd_residuals, [25, 75]) # [25, 75] interquartile range
+            chsy_q1, chsy_q3 = np.percentile(chsy_residuals, [25, 75])
+            sypd_iqr = sypd_q3 - sypd_q1
+            chsy_iqr = chsy_q3 - chsy_q1
+            
+            # Dynamic IQR multiplier (more tolerant for larger nproc)
+            tolerance = 1.0 + 0.001 * nproc
+            
+            # Outlier thresholds (SYPD: low values, CHSY: high values)
+            sypd_lower = sypd_expected + (sypd_q1 - tolerance * sypd_iqr)
+            chsy_upper = chsy_expected + (chsy_q3 + tolerance * chsy_iqr)
+            
+            # Identify outliers
+            sypd_outliers = sypd < sypd_lower
+            chsy_outliers = chsy > chsy_upper
+            outliers = sypd_outliers | chsy_outliers
+            
+            return outliers, sypd_lower, chsy_upper
+
+        # Step 4: Initial fit on raw data to detect outliers
+        fit_params = {}
+        raw_comps = [comp1, comp2, comp3]
+        comp_names = ['comp1', 'comp2', 'comp3']
+        for comp_df, comp_name in zip(raw_comps, comp_names):
+            nproc = comp_df['nproc'].values
+            sypd = comp_df['sypd'].values
+            chsy = comp_df['chsy'].values
+            
+            popt_sypd, _ = curve_fit(amdahls_law, nproc, sypd, p0=[1e-6, 0.9])
+            popt_chsy, _ = curve_fit(exponential, nproc, chsy, p0=[1, 0.001])
+            
+            fit_params[comp_name] = {
+                'sypd': popt_sypd,
+                'chsy': popt_chsy,
+            }
+
+        # Step 5: Remove outliers from raw data and aggregate
+        def aggregate_component_data(comp_df):
+            return comp_df.groupby('nproc').mean().reset_index()
+
+        comp_dfs_cleaned = []
+        for comp_df, comp_name in zip(raw_comps, comp_names):
+            # Detect outliers on raw data
+            outliers, _, _ = detect_outliers(comp_df, comp_name, fit_params)
+            # Remove outliers
+            comp_df_cleaned = comp_df[~outliers].copy()
+            # Aggregate after outlier removal
+            comp_df_agg = aggregate_component_data(comp_df_cleaned)
+            comp_dfs_cleaned.append(comp_df_agg)
+
+        # Step 6: Refit on cleaned, aggregated data
+        for comp_df, comp_name in zip(comp_dfs_cleaned, comp_names):
+            nproc = comp_df['nproc'].values
+            sypd = comp_df['sypd'].values
+            chsy = comp_df['chsy'].values
+            
+            popt_sypd, _ = curve_fit(amdahls_law, nproc, sypd, p0=[1e-6, 0.9])
+            popt_chsy, _ = curve_fit(exponential, nproc, chsy, p0=[1, 0.001])
+            
+            fit_params[comp_name] = {
+                'sypd': popt_sypd,
+                'chsy': popt_chsy,
+            }
+
+        # Step 7: Interpolation function
+        def interpolate_metrics(comp_df, comp_name, target_nproc):
+            sypd = amdahls_law(target_nproc, *fit_params[comp_name]['sypd'])
+            chsy = exponential(target_nproc, *fit_params[comp_name]['chsy'])
+            
+            return {'sypd': float(sypd), 'chsy': float(chsy)}
+
+        # Step 8: Plotting function with extended margins and outlier limits
+        def plot_fits_combined(comp_dfs, comp_names, top_configs):
+            plt.figure(figsize=(15, 8))
+            
+            top_config_colors = ['purple', 'orange', 'cyan', 'magenta', 'lime']
+            
+            for i, (comp_df, comp_name) in enumerate(zip(comp_dfs, comp_names)):
+                # Use original raw data to get all points including outliers
+                orig_comp_df = raw_comps[i]
+                nproc = orig_comp_df['nproc'].values
+                sypd = orig_comp_df['sypd'].values
+                chsy = orig_comp_df['chsy'].values
+                
+                # Compute outliers on the original data
+                outliers, sypd_lower, chsy_upper = detect_outliers(orig_comp_df, comp_name, fit_params)
+                
+                popt_sypd = fit_params[comp_name]['sypd']
+                popt_chsy = fit_params[comp_name]['chsy']
+                
+                nproc_min, nproc_max = min(nproc), max(nproc)
+                margin = (nproc_max - nproc_min) * 0.5
+                nproc_range = np.linspace(max(100, nproc_min - margin), nproc_max + margin, 100)
+                
+                sypd_fit = amdahls_law(nproc_range, *popt_sypd)
+                chsy_fit = exponential(nproc_range, *popt_chsy)
+                
+                # Compute outlier thresholds for the plotting range
+                sypd_expected_range = amdahls_law(nproc_range, *popt_sypd)
+                chsy_expected_range = exponential(nproc_range, *popt_chsy)
+                sypd_residuals = orig_comp_df['sypd'].values - amdahls_law(orig_comp_df['nproc'].values, *popt_sypd)
+                chsy_residuals = orig_comp_df['chsy'].values - exponential(orig_comp_df['nproc'].values, *popt_chsy)
+                sypd_q1, sypd_q3 = np.percentile(sypd_residuals, [25, 75])
+                chsy_q1, chsy_q3 = np.percentile(chsy_residuals, [25, 75])
+                sypd_iqr = sypd_q3 - sypd_q1
+                chsy_iqr = chsy_q3 - chsy_q1
+                tolerance_range = 1.0 + 0.001 * nproc_range
+                sypd_lower_range = sypd_expected_range + (sypd_q1 - tolerance_range * sypd_iqr)
+                chsy_upper_range = chsy_expected_range + (chsy_q3 + tolerance_range * chsy_iqr)
+                
+                # Plot SYPD (top row)
+                plt.subplot(2, 3, i + 1)
+                plt.scatter(nproc[~outliers], sypd[~outliers], color='black', label='Simulation (Valid)')
+                if np.any(outliers):
+                    plt.scatter(nproc[outliers], sypd[outliers], color='indianred', label='Simulation (Outliers)')
+                plt.plot(nproc_range, sypd_fit, '#333333', label="Amdahl's Law Fit")
+                plt.plot(nproc_range, sypd_lower_range, 'indianred', linestyle='dashed', label='Outlier Limit')
+                
+                # Plot top configs with colored X's but single legend entry for comp1
+                for config_idx, (score, config) in enumerate(top_configs):
+                    nproc_config = config[i]
+                    sypd_config = interpolate_metrics(comp_df, comp_name, nproc_config)['sypd']
+                    # For comp1 (i == 0), use a single "Top Configs" label with purple X in legend
+                    if i == 0:
+                        label = 'Top Configs' if config_idx == 0 else None
+                        # Plot a purple X for the legend entry on the first iteration
+                        if config_idx == 0:
+                            plt.scatter([], [], color='purple', marker='x', label=label)
+                        # Plot the actual colored X without a label
+                        plt.scatter([nproc_config], [sypd_config], color=top_config_colors[config_idx], marker='x')
+                    else:
+                        # For comp2 and comp3, no legend entries for top configs
+                        plt.scatter([nproc_config], [sypd_config], color=top_config_colors[config_idx], marker='x')
+                
+                plt.xlabel('nproc')
+                plt.ylabel('SYPD')
+                plt.title(f'{comp_name} SYPD')
+                plt.legend()
+                plt.grid()
+                
+                # Plot CHSY (bottom row)
+                plt.subplot(2, 3, i + 4)
+                plt.scatter(nproc[~outliers], chsy[~outliers], color='black', label='Simulation (Valid)')
+                if np.any(outliers):
+                    plt.scatter(nproc[outliers], chsy[outliers], color='indianred', label='Simulation (Outliers)')
+                plt.plot(nproc_range, chsy_fit, '#333333', label='Exponential Fit')
+                plt.plot(nproc_range, chsy_upper_range, 'indianred', linestyle='dashed', label='Outlier Limit')
+                
+                # Plot top configs with colored X's but single legend entry for comp1
+                for config_idx, (score, config) in enumerate(top_configs):
+                    nproc_config = config[i]
+                    chsy_config = interpolate_metrics(comp_df, comp_name, nproc_config)['chsy']
+                    # For comp1 (i == 0), use a single "Top Configs" label with purple X in legend
+                    if i == 0:
+                        label = 'Top Configs' if config_idx == 0 else None
+                        # Plot a purple X for the legend entry on the first iteration
+                        if config_idx == 0:
+                            plt.scatter([], [], color='purple', marker='x', label=label)
+                        # Plot the actual colored X without a label
+                        plt.scatter([nproc_config], [chsy_config], color=top_config_colors[config_idx], marker='x')
+                    else:
+                        # For comp2 and comp3, no legend entries for top configs
+                        plt.scatter([nproc_config], [chsy_config], color=top_config_colors[config_idx], marker='x')
+                
+                plt.xlabel('nproc')
+                plt.ylabel('CHSY')
+                plt.title(f'{comp_name} CHSY')
+                plt.legend()
+                plt.grid()
+            
+            plt.tight_layout()
+            plt.savefig(PLOTS)
+            plt.close()
+
+        # Step 9: Multi-objective optimization with random search
+        scalers = {}
+        for comp_df, comp_name in zip(comp_dfs_cleaned, ['comp1', 'comp2', 'comp3']):
+            scalers[comp_name] = {
+                'sypd': StandardScaler().fit(comp_df[['sypd']]),
+                'chsy': StandardScaler().fit(comp_df[['chsy']])
+            }
+
+        def objective_function(nprocs):
+            nproc1, nproc2, nproc3 = nprocs
+            if min(nproc1, nproc2, nproc3) < 100:
+                return -np.inf
+            metrics1 = interpolate_metrics(comp_dfs_cleaned[0], 'comp1', nproc1)
+            metrics2 = interpolate_metrics(comp_dfs_cleaned[1], 'comp2', nproc2)
+            metrics3 = interpolate_metrics(comp_dfs_cleaned[2], 'comp3', nproc3)
+            
+            sypd = min(metrics1['sypd'], metrics2['sypd'], metrics3['sypd'])
+            chsy = metrics1['chsy'] + metrics2['chsy'] + metrics3['chsy']
+            
+            sypd_scaled = scalers['comp1']['sypd'].transform(pd.DataFrame([[sypd]], columns=['sypd']))[0, 0]
+            chsy_scaled = scalers['comp1']['chsy'].transform(pd.DataFrame([[chsy]], columns=['chsy']))[0, 0]
+            sypd_mean, sypd_std = df['sypd'].mean(), df['sypd'].std()
+            chsy_mean, chsy_std = df['chsy'].mean(), df['chsy'].std()
+            sypd_norm = (sypd_scaled * sypd_std + sypd_mean - sypd_mean) / sypd_std
+            chsy_norm = (chsy_scaled * chsy_std + chsy_mean - chsy_mean) / chsy_std
+            
+            return sypd_norm - chsy_norm
+
+        def random_search(n_samples=500, n_configs=5):
+            total_nproc = MAX_NPROC
+            min_nproc = MIN_NPROC
+            configs = []
+
+            for _ in range(n_samples):
+                nproc1 = np.random.randint(min_nproc, total_nproc - 2 * min_nproc + 1)
+                nproc2 = np.random.randint(min_nproc, total_nproc - nproc1 - min_nproc + 1)
+                nproc3 = total_nproc - nproc1 - nproc2
+                if nproc3 >= min_nproc:
+                    score = objective_function([nproc1, nproc2, nproc3])
+                    configs.append((score, [nproc1, nproc2, nproc3]))
+
+            configs.sort(reverse=True)
+            return configs[:n_configs]
+
+        top_configs = random_search(n_configs=5)
+
+        # Step 10: Generate and save combined plot
+        plot_fits_combined(
+            comp_dfs_cleaned,
+            ['comp1', 'comp2', 'comp3'],
+            top_configs
+        )
+
+        # Store optimal in metrics
+        for mem in range(5):
+            score, config = top_configs[mem]
+            for i, (nproc, component) in enumerate(zip(config, self.component_names)):
+                self.metrics[self.ni][mem]["components"][component]["nproc"] = int(nproc)
+
+        sypd_mean, sypd_std = df['sypd'].mean(), df['sypd'].std()
+        chsy_mean, chsy_std = df['chsy'].mean(), df['chsy'].std()
+
+        # Output results
+        print("\nTop 5 Optimal Configurations (Total nproc = 2016, Equal Weighting, Random Search, Outliers Removed Before Aggregation):")
+        for i, (score, config) in enumerate(top_configs, 1):
+            nproc1, nproc2, nproc3 = config
+            metrics1 = interpolate_metrics(comp_dfs_cleaned[0], 'comp1', nproc1)
+            metrics2 = interpolate_metrics(comp_dfs_cleaned[1], 'comp2', nproc2)
+            metrics3 = interpolate_metrics(comp_dfs_cleaned[2], 'comp3', nproc3)
+            global_sypd = min(metrics1['sypd'], metrics2['sypd'], metrics3['sypd'])
+            global_chsy = metrics1['chsy'] + metrics2['chsy'] + metrics3['chsy']
+            
+            unnormalized_objective = (global_sypd - sypd_mean) - (global_chsy - chsy_mean)
+            
+            print(f"\nConfiguration {i} (nproc=[{nproc1}, {nproc2}, {nproc3}]):")
+            print(f"  Component 1: sypd={metrics1['sypd']:.3f}, chsy={metrics1['chsy']:.3f}")
+            print(f"  Component 2: sypd={metrics2['sypd']:.3f}, chsy={metrics2['chsy']:.3f}")
+            print(f"  Component 3: sypd={metrics3['sypd']:.3f}, chsy={metrics3['chsy']:.3f}")
+            print(f"  Global: sypd={global_sypd:.3f}, chsy={global_chsy:.3f}, Score={score:.3f}, f*_std={score:.3f}, f*={unnormalized_objective:.3f}")
+
+    def lb(self, sdate: str, expid: str, method: str = "sypd_flattener", tts: float = 0.5, ets: float = 0.5, default_step: int = 112, step_fraction: float = 0.05, min_step: int = 14, sypd_variance_threshold: float = 0.05) -> bool:
         """
         Runs the load balance method, computes the fitness, checks for SYPD convergence, and saves the results.
         If SYPD variance across components is below the threshold for all members, suspends jobs and stops.
@@ -739,12 +1354,15 @@ class LB:
         balanced = False
         print(f"\nStarting LB {method}")
         if method == "min_max":
-            pass
-            # balanced = self.min_max_lb(step_fraction, min_step)
+            balanced = self.min_max_lb(default_step, min_step)
         elif method == "sypd_flattener":
             balanced = self.sypd_flattener_lb(step_fraction, min_step)
         elif method == "cpl_cost_balancer":
             balanced = self.cpl_cost_balancer_lb(step_fraction, min_step)
+        elif method == "regressor":
+            balanced = self.regressor_lb()
+        elif method == "function_fit":
+            balanced = self.function_fit()
         else:
             raise NotValidMethod(f"{method} is not a valid lb method")
         print(f"Finished LB {method}\n")
@@ -761,7 +1379,7 @@ class LB:
             print(f"{mem}: SYPD variance = {variance:.2f}, threshold = {threshold:.2f}")
             self.metrics[self.ci][mem]["coupled"]["variance"] = variance
             if variance < threshold:
-                one_converged = True
+                # one_converged = True
                 print(f"{mem}: SYPD converged (variance {variance:.2f} <= {threshold:.2f})")
         
         if one_converged:
@@ -775,8 +1393,8 @@ class LB:
         
         self.save_results()
         self.create_lb_plot()
-        if self.ci > 0:
-            self.create_metrics_plot()
+        # if self.ci > 0:
+        #     self.create_metrics_plot()
         
         return balanced
 
@@ -871,12 +1489,14 @@ if __name__ == "__main__":
         method=config_df["lb_method"], 
         tts=config_df["tts"], 
         ets=1-config_df["tts"], 
+        default_step=config_df["default_step"],
         step_fraction=config_df["step_fraction"], 
         min_step=config_df["min_step"],
         sypd_variance_threshold=config_df["sypd_variance_threshold"] 
         )
     
-    if new_config_found:
+    # if new_config_found:
+    if ci < 7:
         print("Found a new configuration")
         lb.create_new_jobs(args.expid)
         with open(current_lb_fn, "w", encoding="utf8") as current_lb_f:
