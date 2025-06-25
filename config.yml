@@ -11,14 +11,14 @@ global:
 
 toy-model:
   status: true
-  nprocs: 3
-  job_id: 21993684
+  job_id: 23102351
 
 # List of components
 components:
   - COMP1
   - COMP2
   - COMP3
+  - COMP4
 
 # Auto-Scalability configuration
 autoscalability:
@@ -43,6 +43,16 @@ autoscalability:
     - 1792
     - 2016
   COMP3:
+    - 224
+    - 448
+    - 672
+    - 896
+    - 1120
+    - 1344
+    - 1568
+    - 1792
+    - 2016
+  COMP4:
     - 224
     - 448
     - 672

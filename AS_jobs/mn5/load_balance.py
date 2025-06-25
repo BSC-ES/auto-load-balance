@@ -246,6 +246,7 @@ class LB:
                 for comp in self.component_names:
                     nproc = self.metrics[it][mem]["components"][comp]["nproc"]
                     components += f"{comp}: {nproc}\n"
+                total_nproc = f"Total nproc={self.metrics[it][mem]['coupled']['nproc']}"
                 metrics = (
                     f"SYPD={self.metrics[it][mem]['coupled']['sypd']:.2f}\n"
                     f"CHSY={self.metrics[it][mem]['coupled']['chsy']:.2f}\n"
@@ -259,6 +260,7 @@ class LB:
                 color = 'white' if fitness_val > 0.7 else 'black'
                 ax.text(0.5, 0.9, header, ha='center', va='center', color=color)
                 ax.text(0.5, 0.65, components, ha='center', va='center', color=color)
+                ax.text(0.5, 0.50, total_nproc, ha='center', va='center', color=color)
                 ax.text(0.5, 0.35, metrics, ha='center', va='center', color=color)
                 ax.text(0.5, 0.15, variance, ha='center', va='center', color=color)
                 ax.text(0.5, 0.1, fitness, ha='center', va='center', color=color)
@@ -1003,6 +1005,7 @@ class LB:
 
         DATASET = f"{self.root_dir}/auto_lb_workflow/data/simulation_data.csv"
         PLOTS = f"{self.root_dir}/auto_lb_workflow/data/function_fit_{self.ci}.png"
+        PLOTS_PARETO = f"{self.root_dir}/auto_lb_workflow/data/pareto_front_{self.ci}.png"
         TARGET_VARIABLES = ["sypd", "chsy", "cpl_cost"]
         MAX_NPROC = 18 * 112
         MIN_NPROC = 1 * 112
@@ -1055,12 +1058,21 @@ class LB:
         # Step 1: Create individual tables for each component
         df = pd.read_csv(DATASET)
 
-        comp1 = df[['nproc_comp1', 'sypd_comp1', 'chsy_comp1', 'cpl_cost_comp1']].rename(
-            columns={'nproc_comp1': 'nproc', 'sypd_comp1': 'sypd', 'chsy_comp1': 'chsy', 'cpl_cost_comp1': 'cpl_cost'})
-        comp2 = df[['nproc_comp2', 'sypd_comp2', 'chsy_comp2', 'cpl_cost_comp2']].rename(
-            columns={'nproc_comp2': 'nproc', 'sypd_comp2': 'sypd', 'chsy_comp2': 'chsy', 'cpl_cost_comp2': 'cpl_cost'})
-        comp3 = df[['nproc_comp3', 'sypd_comp3', 'chsy_comp3', 'cpl_cost_comp3']].rename(
-            columns={'nproc_comp3': 'nproc', 'sypd_comp3': 'sypd', 'chsy_comp3': 'chsy', 'cpl_cost_comp3': 'cpl_cost'})
+        # Identify component columns dynamically
+        comp_columns = [col for col in df.columns if col.startswith('nproc_comp')]
+        num_components = len(comp_columns)
+        comp_dfs = []
+        comp_names = [f'comp{i+1}' for i in range(num_components)]
+
+        for i in range(num_components):
+            comp_df = df[[f'nproc_comp{i+1}', f'sypd_comp{i+1}', f'chsy_comp{i+1}', f'cpl_cost_comp{i+1}']].rename(
+                columns={
+                    f'nproc_comp{i+1}': 'nproc',
+                    f'sypd_comp{i+1}': 'sypd',
+                    f'chsy_comp{i+1}': 'chsy',
+                    f'cpl_cost_comp{i+1}': 'cpl_cost'
+                })
+            comp_dfs.append(comp_df)
 
         # Step 2: Define fitting functions
         log_fit = lambda x, a, b, c: a * np.log(b * x + 1)
@@ -1106,9 +1118,7 @@ class LB:
 
         # Step 4: Initial fit on raw data to detect outliers
         fit_params = {}
-        raw_comps = [comp1, comp2, comp3]
-        comp_names = ['comp1', 'comp2', 'comp3']
-        for comp_df, comp_name in zip(raw_comps, comp_names):
+        for comp_df, comp_name in zip(comp_dfs, comp_names):
             nproc = comp_df['nproc'].values
             sypd = comp_df['sypd'].values
             chsy = comp_df['chsy'].values
@@ -1126,7 +1136,7 @@ class LB:
             return comp_df.groupby('nproc').mean().reset_index()
 
         comp_dfs_cleaned = []
-        for comp_df, comp_name in zip(raw_comps, comp_names):
+        for comp_df, comp_name in zip(comp_dfs, comp_names):
             # Detect outliers on raw data
             outliers, _, _ = detect_outliers(comp_df, comp_name, fit_params)
             # Remove outliers
@@ -1158,13 +1168,13 @@ class LB:
 
         # Step 8: Plotting function with extended margins and outlier limits
         def plot_fits_combined(comp_dfs, comp_names, top_configs):
-            plt.figure(figsize=(15, 8))
+            plt.figure(figsize=(5 * num_components, 8))
             
             top_config_colors = ['purple', 'orange', 'cyan', 'magenta', 'lime']
             
             for i, (comp_df, comp_name) in enumerate(zip(comp_dfs, comp_names)):
                 # Use original raw data to get all points including outliers
-                orig_comp_df = raw_comps[i]
+                orig_comp_df = comp_dfs[i]
                 nproc = orig_comp_df['nproc'].values
                 sypd = orig_comp_df['sypd'].values
                 chsy = orig_comp_df['chsy'].values
@@ -1196,27 +1206,23 @@ class LB:
                 chsy_upper_range = chsy_expected_range + (chsy_q3 + tolerance_range * chsy_iqr)
                 
                 # Plot SYPD (top row)
-                plt.subplot(2, 3, i + 1)
-                plt.scatter(nproc[~outliers], sypd[~outliers], color='black', label='Simulation (Valid)')
+                plt.subplot(2, num_components, i + 1)
+                plt.scatter(nproc[~outliers], sypd[~outliers], color='black', label='Data (Clean)')
                 if np.any(outliers):
-                    plt.scatter(nproc[outliers], sypd[outliers], color='indianred', label='Simulation (Outliers)')
+                    plt.scatter(nproc[outliers], sypd[outliers], color='indianred', label='Outliers')
                 plt.plot(nproc_range, sypd_fit, '#333333', label="Amdahl's Law Fit")
-                plt.plot(nproc_range, sypd_lower_range, 'indianred', linestyle='dashed', label='Outlier Limit')
+                plt.plot(nproc_range, sypd_lower_range, 'indianred', linestyle='dashed', label='Outlier Limit (SYPD)')
                 
                 # Plot top configs with colored X's but single legend entry for comp1
-                for config_idx, (score, config) in enumerate(top_configs):
-                    nproc_config = config[i]
+                for config_idx, (score, nprocs, _, _) in enumerate(top_configs):
+                    nproc_config = nprocs[i]
                     sypd_config = interpolate_metrics(comp_df, comp_name, nproc_config)['sypd']
-                    # For comp1 (i == 0), use a single "Top Configs" label with purple X in legend
                     if i == 0:
                         label = 'Top Configs' if config_idx == 0 else None
-                        # Plot a purple X for the legend entry on the first iteration
                         if config_idx == 0:
                             plt.scatter([], [], color='purple', marker='x', label=label)
-                        # Plot the actual colored X without a label
                         plt.scatter([nproc_config], [sypd_config], color=top_config_colors[config_idx], marker='x')
                     else:
-                        # For comp2 and comp3, no legend entries for top configs
                         plt.scatter([nproc_config], [sypd_config], color=top_config_colors[config_idx], marker='x')
                 
                 plt.xlabel('nproc')
@@ -1226,27 +1232,23 @@ class LB:
                 plt.grid()
                 
                 # Plot CHSY (bottom row)
-                plt.subplot(2, 3, i + 4)
-                plt.scatter(nproc[~outliers], chsy[~outliers], color='black', label='Simulation (Valid)')
+                plt.subplot(2, num_components, i + 1 + num_components)
+                plt.scatter(nproc[~outliers], chsy[~outliers], color='black', label='Data (Clean)')
                 if np.any(outliers):
-                    plt.scatter(nproc[outliers], chsy[outliers], color='indianred', label='Simulation (Outliers)')
+                    plt.scatter(nproc[outliers], chsy[outliers], color='indianred', label='Outliers')
                 plt.plot(nproc_range, chsy_fit, '#333333', label='Exponential Fit')
-                plt.plot(nproc_range, chsy_upper_range, 'indianred', linestyle='dashed', label='Outlier Limit')
+                plt.plot(nproc_range, chsy_upper_range, 'indianred', linestyle='dashed', label='Outlier Limit (CHSY)')
                 
                 # Plot top configs with colored X's but single legend entry for comp1
-                for config_idx, (score, config) in enumerate(top_configs):
-                    nproc_config = config[i]
+                for config_idx, (score, nprocs, _, _) in enumerate(top_configs):
+                    nproc_config = nprocs[i]
                     chsy_config = interpolate_metrics(comp_df, comp_name, nproc_config)['chsy']
-                    # For comp1 (i == 0), use a single "Top Configs" label with purple X in legend
                     if i == 0:
                         label = 'Top Configs' if config_idx == 0 else None
-                        # Plot a purple X for the legend entry on the first iteration
                         if config_idx == 0:
                             plt.scatter([], [], color='purple', marker='x', label=label)
-                        # Plot the actual colored X without a label
                         plt.scatter([nproc_config], [chsy_config], color=top_config_colors[config_idx], marker='x')
                     else:
-                        # For comp2 and comp3, no legend entries for top configs
                         plt.scatter([nproc_config], [chsy_config], color=top_config_colors[config_idx], marker='x')
                 
                 plt.xlabel('nproc')
@@ -1258,64 +1260,112 @@ class LB:
             plt.tight_layout()
             plt.savefig(PLOTS)
             plt.close()
+        
+        def plot_pareto(configs):
+            pareto_configs = []
+            sypd_values = [config[2] for config in configs]
+            chsy_values = [config[3] for config in configs]
+            
+            # Identify Pareto front
+            for i, (score, config, sypd, chsy) in enumerate(configs):
+                dominated = False
+                for j, (_, _, sypd2, chsy2) in enumerate(configs):
+                    if i != j and sypd2 >= sypd and chsy2 <= chsy:
+                        dominated = True
+                        break
+                if not dominated:
+                    pareto_configs.append((score, config, sypd, chsy))
+            
+            plt.figure(figsize=(8, 6))
+            plt.scatter(sypd_values, chsy_values, c='gray', alpha=0.5, label='All Configs')
+            pareto_sypd = [config[2] for config in pareto_configs]
+            pareto_chsy = [config[3] for config in pareto_configs]
+            plt.scatter(pareto_sypd, pareto_chsy, c='blue', label='Pareto Front')
+            
+            # Plot top 5 configurations
+            for config_idx, (score, nprocs, sypd, chsy) in enumerate(configs[:5]):
+                    plt.scatter([sypd], [chsy], color='purple', marker='x', s=75, label='Top Configs' if config_idx == 0 else None)
+            
+            plt.xlabel('Global SYPD (to maximize)')
+            plt.ylabel('Global CHSY (to minimize)')
+            plt.title(f"Random Search (N={len(configs)}): Pareto Front")
+            plt.legend()
+            plt.grid()
+            plt.savefig(PLOTS_PARETO)
+            plt.close()
 
         # Step 9: Multi-objective optimization with random search
-        scalers = {}
-        for comp_df, comp_name in zip(comp_dfs_cleaned, ['comp1', 'comp2', 'comp3']):
-            scalers[comp_name] = {
-                'sypd': StandardScaler().fit(comp_df[['sypd']]),
-                'chsy': StandardScaler().fit(comp_df[['chsy']])
-            }
+        sypd_df = df[['sypd_comp1', 'sypd_comp2', 'sypd_comp3']].min(axis=1)
+        chsy_df = df[['chsy_comp1', 'chsy_comp2', 'chsy_comp3']].sum(axis=1)
+        scalers = {
+            'sypd': StandardScaler().fit(
+                sypd_df.values.reshape(-1, 1)
+                ),
+            'chsy': StandardScaler().fit(
+                chsy_df.values.reshape(-1, 1)
+                )
+        }
 
         def objective_function(nprocs):
-            nproc1, nproc2, nproc3 = nprocs
-            if min(nproc1, nproc2, nproc3) < 100:
+            """
+            Compute the objective function value for a given configuration of nprocs.
+            Set weights for SYPD and CHSY, and apply scaling.
+            SYPD to be maximized (+), CHSY to be minimized (-).
+            """
+            w = [+1, -1] # Weights for [sypd, chsy]
+            if min(nprocs) < 100:
                 return -np.inf
-            metrics1 = interpolate_metrics(comp_dfs_cleaned[0], 'comp1', nproc1)
-            metrics2 = interpolate_metrics(comp_dfs_cleaned[1], 'comp2', nproc2)
-            metrics3 = interpolate_metrics(comp_dfs_cleaned[2], 'comp3', nproc3)
             
-            sypd = min(metrics1['sypd'], metrics2['sypd'], metrics3['sypd'])
-            chsy = metrics1['chsy'] + metrics2['chsy'] + metrics3['chsy']
+            metrics = [interpolate_metrics(comp_dfs_cleaned[i], comp_names[i], nproc)
+                    for i, nproc in enumerate(nprocs)]
             
-            sypd_scaled = scalers['comp1']['sypd'].transform(pd.DataFrame([[sypd]], columns=['sypd']))[0, 0]
-            chsy_scaled = scalers['comp1']['chsy'].transform(pd.DataFrame([[chsy]], columns=['chsy']))[0, 0]
-            sypd_mean, sypd_std = df['sypd'].mean(), df['sypd'].std()
-            chsy_mean, chsy_std = df['chsy'].mean(), df['chsy'].std()
-            sypd_norm = (sypd_scaled * sypd_std + sypd_mean - sypd_mean) / sypd_std
-            chsy_norm = (chsy_scaled * chsy_std + chsy_mean - chsy_mean) / chsy_std
+            sypd_obj = min(m['sypd'] for m in metrics)
+            chsy_obj = sum(m['chsy'] for m in metrics)
             
-            return sypd_norm - chsy_norm
+            sypd_scaled = scalers['sypd'].transform([[sypd_obj]])[0, 0]
+            chsy_scaled = scalers['chsy'].transform([[chsy_obj]])[0, 0]
 
-        def random_search(n_samples=500, n_configs=5):
-            total_nproc = MAX_NPROC
-            min_nproc = MIN_NPROC
+            return w[0]*sypd_scaled + w[1]*chsy_scaled
+
+        def random_search(n_samples=250):
+            total_nproc = 2016
+            min_nproc = 100
             configs = []
 
+            np.random.seed(42)
             for _ in range(n_samples):
-                nproc1 = np.random.randint(min_nproc, total_nproc - 2 * min_nproc + 1)
-                nproc2 = np.random.randint(min_nproc, total_nproc - nproc1 - min_nproc + 1)
-                nproc3 = total_nproc - nproc1 - nproc2
-                if nproc3 >= min_nproc:
-                    score = objective_function([nproc1, nproc2, nproc3])
-                    configs.append((score, [nproc1, nproc2, nproc3]))
+                nprocs = []
+                remaining_nproc = total_nproc
+                for i in range(num_components - 1):
+                    nproc = np.random.randint(min_nproc, remaining_nproc - (num_components - i - 1) * min_nproc + 1)
+                    nprocs.append(nproc)
+                    remaining_nproc -= nproc
+                nprocs.append(remaining_nproc)
+                if min(nprocs) >= min_nproc:
+                    score = objective_function(nprocs)
+                    sypd = min(interpolate_metrics(comp_dfs_cleaned[i], comp_names[i], nproc)['sypd']
+                            for i, nproc in enumerate(nprocs))
+                    chsy = sum(interpolate_metrics(comp_dfs_cleaned[i], comp_names[i], nproc)['chsy']
+                            for i, nproc in enumerate(nprocs))
+                    configs.append((score, nprocs, sypd, chsy))
 
             configs.sort(reverse=True)
-            return configs[:n_configs]
+            return configs
 
-        top_configs = random_search(n_configs=5)
+        top_configs = random_search()
 
-        # Step 10: Generate and save combined plot
+        # Step 10: Generate and save plots
+        plot_pareto(top_configs)
         plot_fits_combined(
             comp_dfs_cleaned,
-            ['comp1', 'comp2', 'comp3'],
-            top_configs
+            comp_names,
+            top_configs[:5]
         )
 
         # Store optimal in metrics
-        for mem in range(5):
-            score, config = top_configs[mem]
-            for i, (nproc, component) in enumerate(zip(config, self.component_names)):
+        for mem in range(5): # TODO
+            score, nprocs, sypd, chsy = top_configs[mem]
+            for i, (nproc, component) in enumerate(zip(nprocs, self.component_names)):
                 self.metrics[self.ni][mem]["components"][component]["nproc"] = int(nproc)
 
         sypd_mean, sypd_std = df['sypd'].mean(), df['sypd'].std()
@@ -1323,20 +1373,17 @@ class LB:
 
         # Output results
         print("\nTop 5 Optimal Configurations (Total nproc = 2016, Equal Weighting, Random Search, Outliers Removed Before Aggregation):")
-        for i, (score, config) in enumerate(top_configs, 1):
-            nproc1, nproc2, nproc3 = config
-            metrics1 = interpolate_metrics(comp_dfs_cleaned[0], 'comp1', nproc1)
-            metrics2 = interpolate_metrics(comp_dfs_cleaned[1], 'comp2', nproc2)
-            metrics3 = interpolate_metrics(comp_dfs_cleaned[2], 'comp3', nproc3)
-            global_sypd = min(metrics1['sypd'], metrics2['sypd'], metrics3['sypd'])
-            global_chsy = metrics1['chsy'] + metrics2['chsy'] + metrics3['chsy']
+        for i, (score, nprocs, sypd, chsy) in enumerate(top_configs[:5], 1):
+            metrics = [interpolate_metrics(comp_dfs_cleaned[j], comp_names[j], nproc)
+                    for j, nproc in enumerate(nprocs)]
+            global_sypd = min(m['sypd'] for m in metrics)
+            global_chsy = sum(m['chsy'] for m in metrics)
             
             unnormalized_objective = (global_sypd - sypd_mean) - (global_chsy - chsy_mean)
             
-            print(f"\nConfiguration {i} (nproc=[{nproc1}, {nproc2}, {nproc3}]):")
-            print(f"  Component 1: sypd={metrics1['sypd']:.3f}, chsy={metrics1['chsy']:.3f}")
-            print(f"  Component 2: sypd={metrics2['sypd']:.3f}, chsy={metrics2['chsy']:.3f}")
-            print(f"  Component 3: sypd={metrics3['sypd']:.3f}, chsy={metrics3['chsy']:.3f}")
+            print(f"\nConfiguration {i} (nproc={nprocs}):")
+            for j, comp_name in enumerate(comp_names):
+                print(f"  Component {j+1}: sypd={metrics[j]['sypd']:.3f}, chsy={metrics[j]['chsy']:.3f}")
             print(f"  Global: sypd={global_sypd:.3f}, chsy={global_chsy:.3f}, Score={score:.3f}, f*_std={score:.3f}, f*={unnormalized_objective:.3f}")
 
     def lb(self, sdate: str, expid: str, method: str = "sypd_flattener", tts: float = 0.5, ets: float = 0.5, default_step: int = 112, step_fraction: float = 0.05, min_step: int = 14, sypd_variance_threshold: float = 0.05) -> bool:
@@ -1496,7 +1543,7 @@ if __name__ == "__main__":
         )
     
     # if new_config_found:
-    if ci < 7:
+    if ci < 6:
         print("Found a new configuration")
         lb.create_new_jobs(args.expid)
         with open(current_lb_fn, "w", encoding="utf8") as current_lb_f:

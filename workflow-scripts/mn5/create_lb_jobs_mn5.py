@@ -28,13 +28,18 @@ def get_parameters():
 
     toy_model_dt = config_dt["toy-model"]
     toy_model_status = bool(toy_model_dt["status"])
-    toy_model_nprocs = int(toy_model_dt["nprocs"])
     toy_model_job_id = str(toy_model_dt["job_id"])
 
-    # autoscalability
+    components_dt = config_dt["components"]
+    components = list(components_dt) # Components
+
+    # autoscalability -> TODO: keep or remove?
     scalability_dt = config_dt["autoscalability"]
-    components = list(scalability_dt.keys()) # Components
-    nprocs = list(scalability_dt.values()) # Configurations of processes to test
+    scalability_components = list(scalability_dt.keys()) # Components
+    scalability_nprocs = list(scalability_dt.values()) # Configurations of processes to test
+
+    # components = scalability_components
+    nprocs = scalability_nprocs
 
     # auto_lb
     auto_lb_dt = config_dt["auto_lb"]
@@ -49,7 +54,7 @@ def get_parameters():
     else:
         raise SizeError("Components do not have the same number of configutations to test. Check 'config.yml' -> autoscalability.") # Number of configurations of processes to test
 
-    return expid, toy_model_status, toy_model_nprocs, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations
+    return expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations
 
 def set_members_expdef(expid, root, num_members):
     """
@@ -71,7 +76,7 @@ def set_members_expdef(expid, root, num_members):
     with open(expdef_file, 'w') as f:
         f.writelines(new_lines)
 
-def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, toy_model_nprocs, platform, transfer, root, components, nprocs):
+def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, platform, transfer, root, components, nprocs):
     """
     Create a template for the jobs.
     Write jobs configuration to file and create backup of existing config.
@@ -152,7 +157,7 @@ def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, toy_mod
             nprocs_n = [
                 f"{sum(_[branch_iter] for _ in nprocs)}",
                 f"total_nproc_{lb_iter}_{branch_iter}",
-                toy_model_nprocs # only for toy-model
+                len(components) # only for toy-model
                 ]
 
             custom_directives = [
@@ -235,7 +240,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         raise ArgsError("Wrong arguments given to the script.")
 
-    expid, toy_model_status, toy_model_nprocs, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations = get_parameters()
+    expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations = get_parameters()
 
     # Create data folder if it does not exist
     data_path = f"{root}/auto_lb_workflow/data/"
@@ -243,6 +248,6 @@ if __name__ == "__main__":
 
     set_members_expdef(expid, root, num_members)
     create_templates(data_path, related_expid)
-    create_jobs(expid, max_lb_iterations, num_members, toy_model_status, toy_model_nprocs, platform, transfer, root, components, nprocs)
+    create_jobs(expid, max_lb_iterations, num_members, toy_model_status, platform, transfer, root, components, nprocs)
     
     print(f"Jobs created successfully. Check conf/jobs_{expid}.conf")

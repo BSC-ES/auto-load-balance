@@ -115,11 +115,9 @@ prediction:
 
 ## If using the Toy Model, decide the number of components
 
-The Toy Model currently supports two configurations: two and three components.
+Generate the component data and communication template for the number of components that you need.
 
-[Configure with 2 components](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model#configuration-for-2-components)
-
-[Configure with 3 components](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model#configuration-for-3-components)
+[Instructions](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model#usage)
 
 Set `config.yml` accordingly.
 
