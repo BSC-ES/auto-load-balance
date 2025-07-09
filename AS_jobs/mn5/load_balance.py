@@ -991,8 +991,8 @@ class LB:
                 f"cpl_cost={preds['cpl_cost']:.3f}, chsy={preds['chsy']:.3f}, sypd={preds['sypd']:.3f}, f*_scaled={sum(preds_scaled[target] * WEIGHTS[target] for target in TARGET_VARIABLES):.6f}, f*={sum(preds[target] * WEIGHTS[target] for target in TARGET_VARIABLES):.3f}")
         
         return True
-    
-    def function_fit(self):
+
+    def function_fit(self, tts, ets, max_nproc):
         """
         Use non-linear least squares to fit a function, f, to per-component data and interpolate.
         """
@@ -1007,7 +1007,7 @@ class LB:
         PLOTS = f"{self.root_dir}/auto_lb_workflow/data/function_fit_{self.ci}.png"
         PLOTS_PARETO = f"{self.root_dir}/auto_lb_workflow/data/pareto_front_{self.ci}.png"
         TARGET_VARIABLES = ["sypd", "chsy", "cpl_cost"]
-        MAX_NPROC = 18 * 112
+        MAX_NPROC = max_nproc
         MIN_NPROC = 1 * 112
 
         # Create the dataset
@@ -1295,8 +1295,10 @@ class LB:
             plt.close()
 
         # Step 9: Multi-objective optimization with random search
-        sypd_df = df[['sypd_comp1', 'sypd_comp2', 'sypd_comp3']].min(axis=1)
-        chsy_df = df[['chsy_comp1', 'chsy_comp2', 'chsy_comp3']].sum(axis=1)
+        sypd_columns = [col for col in df.columns if col.startswith('sypd_comp')]
+        sypd_df = df[sypd_columns].min(axis=1)
+        chsy_columns = [col for col in df.columns if col.startswith('chsy_comp')]
+        chsy_df = df[chsy_columns].sum(axis=1)
         scalers = {
             'sypd': StandardScaler().fit(
                 sypd_df.values.reshape(-1, 1)
@@ -1312,7 +1314,7 @@ class LB:
             Set weights for SYPD and CHSY, and apply scaling.
             SYPD to be maximized (+), CHSY to be minimized (-).
             """
-            w = [+1, -1] # Weights for [sypd, chsy]
+            w = [+tts, -ets] # Weights for [sypd, chsy]
             if min(nprocs) < 100:
                 return -np.inf
             
@@ -1328,8 +1330,8 @@ class LB:
             return w[0]*sypd_scaled + w[1]*chsy_scaled
 
         def random_search(n_samples=250):
-            total_nproc = 2016
-            min_nproc = 100
+            total_nproc = max_nproc
+            min_nproc = 112
             configs = []
 
             np.random.seed(42)
@@ -1372,7 +1374,7 @@ class LB:
         chsy_mean, chsy_std = df['chsy'].mean(), df['chsy'].std()
 
         # Output results
-        print("\nTop 5 Optimal Configurations (Total nproc = 2016, Equal Weighting, Random Search, Outliers Removed Before Aggregation):")
+        print(f"\nTop 5 Optimal Configurations:")
         for i, (score, nprocs, sypd, chsy) in enumerate(top_configs[:5], 1):
             metrics = [interpolate_metrics(comp_dfs_cleaned[j], comp_names[j], nproc)
                     for j, nproc in enumerate(nprocs)]
@@ -1386,7 +1388,7 @@ class LB:
                 print(f"  Component {j+1}: sypd={metrics[j]['sypd']:.3f}, chsy={metrics[j]['chsy']:.3f}")
             print(f"  Global: sypd={global_sypd:.3f}, chsy={global_chsy:.3f}, Score={score:.3f}, f*_std={score:.3f}, f*={unnormalized_objective:.3f}")
 
-    def lb(self, sdate: str, expid: str, method: str = "sypd_flattener", tts: float = 0.5, ets: float = 0.5, default_step: int = 112, step_fraction: float = 0.05, min_step: int = 14, sypd_variance_threshold: float = 0.05) -> bool:
+    def lb(self, sdate: str, expid: str, method: str = "function_fit", tts: float = 0.5, ets: float = 0.5, default_step: int = 112, step_fraction: float = 0.05, min_step: int = 14, sypd_variance_threshold: float = 0.05, max_nproc: int = 32*112) -> bool:
         """
         Runs the load balance method, computes the fitness, checks for SYPD convergence, and saves the results.
         If SYPD variance across components is below the threshold for all members, suspends jobs and stops.
@@ -1409,7 +1411,7 @@ class LB:
         elif method == "regressor":
             balanced = self.regressor_lb()
         elif method == "function_fit":
-            balanced = self.function_fit()
+            balanced = self.function_fit(tts, ets, max_nproc)
         else:
             raise NotValidMethod(f"{method} is not a valid lb method")
         print(f"Finished LB {method}\n")
@@ -1536,14 +1538,15 @@ if __name__ == "__main__":
         method=config_df["lb_method"], 
         tts=config_df["tts"], 
         ets=1-config_df["tts"], 
-        default_step=config_df["default_step"],
-        step_fraction=config_df["step_fraction"], 
-        min_step=config_df["min_step"],
-        sypd_variance_threshold=config_df["sypd_variance_threshold"] 
+        max_nproc=config_df["auto_lb"]["max_nproc"]
+        # default_step=config_df["default_step"],
+        # step_fraction=config_df["step_fraction"], 
+        # min_step=config_df["min_step"],
+        # sypd_variance_threshold=config_df["sypd_variance_threshold"],
         )
     
     # if new_config_found:
-    if ci < 6:
+    if ci < 4:
         print("Found a new configuration")
         lb.create_new_jobs(args.expid)
         with open(current_lb_fn, "w", encoding="utf8") as current_lb_f:

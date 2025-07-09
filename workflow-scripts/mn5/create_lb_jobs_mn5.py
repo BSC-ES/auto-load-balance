@@ -30,11 +30,11 @@ def get_parameters():
     toy_model_status = bool(toy_model_dt["status"])
     toy_model_job_id = str(toy_model_dt["job_id"])
 
-    components_dt = config_dt["components"]
-    components = list(components_dt) # Components
+    # components_dt = config_dt["components"]
+    # components = list(components_dt) # Components
 
-    # autoscalability -> TODO: keep or remove?
-    scalability_dt = config_dt["autoscalability"]
+    # scalability
+    scalability_dt = config_dt["scalability"]
     scalability_components = list(scalability_dt.keys()) # Components
     scalability_nprocs = list(scalability_dt.values()) # Configurations of processes to test
 
@@ -43,7 +43,7 @@ def get_parameters():
 
     # auto_lb
     auto_lb_dt = config_dt["auto_lb"]
-    related_expid = str(auto_lb_dt["related_expid"])
+    # related_expid = str(auto_lb_dt["related_expid"])
     num_members = int(auto_lb_dt["num_members"])
     max_lb_iterations = int(auto_lb_dt["max_lb_iterations"])
 
@@ -54,7 +54,8 @@ def get_parameters():
     else:
         raise SizeError("Components do not have the same number of configutations to test. Check 'config.yml' -> autoscalability.") # Number of configurations of processes to test
 
-    return expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations
+    # return expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations
+    return expid, toy_model_status, platform, transfer, root, scalability_dt, scalability_components, nprocs, num_members, max_lb_iterations
 
 def set_members_expdef(expid, root, num_members):
     """
@@ -86,16 +87,24 @@ def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, platfor
     jobs.optionxform = str # https://stackoverflow.com/questions/19359556/configparser-reads-capital-keys-and-make-them-lower-case
 
     # Populate LOCAL_SETUP
+    local_setup_template = [
+        "templates/localsetup.tmpl.sh", # ece3
+        "templates/local_setup.sh", # toy model
+    ]
     jobs["LOCAL_SETUP"] = {
-        "FILE": "templates/local_setup.sh",
+        "FILE": local_setup_template[1 if toy_model_status == True else 0],
         "PLATFORM": "LOCAL",
         "CHECK": "true",
         "NOTIFY_ON": "FAILED"
         }
     
     # Populate SYNCHRONIZE
+    synchronize_template = [
+        "templates/synchronize.tmpl.sh", # ece3
+        "templates/synchronize.sh", # toy model
+    ]
     jobs["SYNCHRONIZE"] = {
-        "FILE": "templates/synchronize.sh",
+        "FILE": synchronize_template[1 if toy_model_status == True else 0],
         "PLATFORM": transfer,
         "DEPENDENCIES": "LOCAL_SETUP",
         "CHECK": "true",
@@ -112,33 +121,35 @@ def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, platfor
         platform,
         'LOCAL'
     ]
-    remote_setup_file = [ # If using toy model, interactive version of the template is set
-        'templates/remote_setup.sh',
-        'templates/remote_setup_interactive.sh'
+    remote_setup_template = [ # If using toy model, interactive version of the template is set
+        'sources/runtime/autosubmit/compilation.sh', # ece3
+        'templates/remote_setup_interactive.sh' # toy model
     ]
     jobs["REMOTE_SETUP"] = {
-        "FILE": remote_setup_file[1 if toy_model_status == True else 0],
+        "FILE": remote_setup_template[1 if toy_model_status == True else 0],
         "PLATFORM": platform_mask[1 if toy_model_status == True else 0],
         "DEPENDENCIES": "SYNCHRONIZE",
         "WALLCLOCK": "2:00",
         "PROCESSORS": remote_nprocs[1 if toy_model_status == True else 0],
         "CHECK": "true",
-        "NOTIFY_ON": "FAILED"
+        "NOTIFY_ON": "FAILED",
+        "QUEUE": "gp_debug"
         }
 
     # Populate INI
-    ini_file = [ # If using toy model, interactive version of the template is set
-        'templates/ini.sh',
-        'templates/ini_interactive.sh',
+    ini_template = [ # If using toy model, interactive version of the template is set
+        'templates/ini.tmpl.sh', # ece3
+        'templates/ini_interactive.sh', # toy model
     ]
     jobs["INI"] = {
-        "FILE": ini_file[1 if toy_model_status == True else 0],
+        "FILE": ini_template[1 if toy_model_status == True else 0],
         "PLATFORM": platform_mask[1 if toy_model_status == True else 0],
         "DEPENDENCIES": "REMOTE_SETUP",
         "RUNNING": "member",
         "WALLCLOCK": "00:30",
         "CHECK": "true",
-        "NOTIFY_ON": "FAILED"
+        "NOTIFY_ON": "FAILED",
+        "QUEUE": "gp_debug"
         }
 
     # Populate SIM
@@ -155,7 +166,7 @@ def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, platfor
                 ]
 
             nprocs_n = [
-                f"{sum(_[branch_iter] for _ in nprocs)}",
+                f"{sum(_[branch_iter] for _ in nprocs) + 15}",
                 f"total_nproc_{lb_iter}_{branch_iter}",
                 len(components) # only for toy-model
                 ]
@@ -166,8 +177,8 @@ def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, platfor
                 ]
             
             sim_file = [ # If using toy model, interactive version of the template is set
-            'templates/sim.sh',
-            'templates/sim_interactive.sh',
+            'sources/runtime/autosubmit/ece-esm.sh', # ece3
+            'templates/sim_interactive.sh', # toy model
             ]
 
             excluded_members = list(range(num_members))
@@ -221,33 +232,39 @@ def create_jobs(expid, max_lb_iterations, num_members, toy_model_status, platfor
     with open(f"conf/jobs_{expid}.conf", 'w') as file:
         jobs.write(file)
 
-def create_templates(data_path, related_expid):
+def create_templates(data_path, nproc_config_0):
     """
     Create a template for the unified results.
     """
+    # Populate with initial values from config.yml scalability
+    with open(f"{data_path}/nproc_config_0.yml", 'w') as f:
+        yaml.dump(nproc_config_0, f, default_flow_style=False)
+
     with open(f"{data_path}/current_iteration.yml", 'w') as f:
         yaml.dump({'ci': 0}, f, default_flow_style=False)
 
-    # nproc_config_0 comes from prediction script output
-    with open(f"{root}/../{related_expid}/auto_lb_workflow/data/prediction-script/nproc_config_0.yml", 'r') as f:
-        nproc_config_0 = yaml.safe_load(f)
+    # # nproc_config_0 comes from prediction script output
+    # with open(f"{root}/../{related_expid}/auto_lb_workflow/data/prediction-script/nproc_config_0.yml", 'r') as f:
+    #     nproc_config_0 = yaml.safe_load(f)
 
-    with open(f"{data_path}/nproc_config_0.yml", 'w') as f:
-        yaml.dump(nproc_config_0, f, default_flow_style=False)
+    # with open(f"{data_path}/nproc_config_0.yml", 'w') as f:
+    #     yaml.dump(nproc_config_0, f, default_flow_style=False)
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         raise ArgsError("Wrong arguments given to the script.")
 
-    expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations = get_parameters()
+    # expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations = get_parameters()
+    expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, num_members, max_lb_iterations = get_parameters()
 
     # Create data folder if it does not exist
     data_path = f"{root}/auto_lb_workflow/data/"
     os.makedirs(os.path.dirname(data_path), exist_ok=True)
 
     set_members_expdef(expid, root, num_members)
-    create_templates(data_path, related_expid)
+    create_templates(data_path, scalability_dt)
+    # sys.exit(0) # Exit after creating templates
     create_jobs(expid, max_lb_iterations, num_members, toy_model_status, platform, transfer, root, components, nprocs)
     
     print(f"Jobs created successfully. Check conf/jobs_{expid}.conf")

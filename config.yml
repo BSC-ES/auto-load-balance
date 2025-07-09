@@ -4,85 +4,62 @@
 
 # Global parameters
 global:
-  expid: a9bb
+  expid: a9ls
   platform: marenostrum5
   transfer: mn5_transfer_node
   modules: ESMValTool NCO
 
 toy-model:
-  status: true
+  status: false
   job_id: 23102351
 
 # List of components
-components:
-  - COMP1
-  - COMP2
-  - COMP3
-  - COMP4
+# components:
+#   - ATMIFS
+#   - oceanx
+#   - lpjg
 
-# Auto-Scalability configuration
-autoscalability:
-  COMP1:
+# Define components with initial scalability configuration
+scalability:
+  COMP1_IFS:
     - 224
     - 448
     - 672
     - 896
     - 1120
-    - 1344
-    - 1568
-    - 1792
-    - 2016
-  COMP2:
+  COMP2_NEMO:
     - 224
     - 448
     - 672
     - 896
     - 1120
-    - 1344
-    - 1568
-    - 1792
-    - 2016
-  COMP3:
-    - 224
-    - 448
-    - 672
-    - 896
-    - 1120
-    - 1344
-    - 1568
-    - 1792
-    - 2016
-  COMP4:
-    - 224
-    - 448
-    - 672
-    - 896
-    - 1120
-    - 1344
-    - 1568
-    - 1792
-    - 2016
+  # COMP3_LPJG:
+  #   - 5
+  #   - 10
+  #   - 15
+  #   - 20
+  #   - 25
 
 # Prediction script configuration
-prediction:
-  num_configurations: 5
-  tts_ratio: 0.8
-  ets_ratio: 0.2
-  max_nproc: 8000
-  interpolation: quadratic
-  show_plots: false
-  nproc_step: 56
+# prediction:
+#   num_configurations: 5
+#   tts_ratio: 0.8
+#   ets_ratio: 0.2
+#   max_nproc: 8000
+#   interpolation: quadratic
+#   show_plots: false
+#   nproc_step: 56
 
 # Auto Load-Balance configuration
 auto_lb:
-  related_expid: a90u
+  # related_expid: a90u
   num_members: 5
-  max_lb_iterations: 40
+  max_lb_iterations: 5
   lb_method: function_fit
-  max_nproc: 4000
+  max_nproc: 3360
   show_plots: true
   tts: 0.5
-  default_step: 112
-  min_step: 14
-  step_fraction: 0.05
-  sypd_variance_threshold: 0.01
+  # default_step: 112
+  # min_step: 14
+  # step_fraction: 0.05
+  # sypd_variance_threshold: 0.01
