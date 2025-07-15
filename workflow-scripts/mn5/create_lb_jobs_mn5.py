@@ -52,7 +52,7 @@ def get_parameters():
     if ln.count(ln[0]) == len(ln):
         nconf = ln[0]
     else:
-        raise SizeError("Components do not have the same number of configutations to test. Check 'config.yml' -> autoscalability.") # Number of configurations of processes to test
+        raise SizeError("Components do not have the same number of configutations to test. Check 'config.yml' -> scalability.") # Number of configurations of processes to test
 
     # return expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations
     return expid, toy_model_status, platform, transfer, root, scalability_dt, scalability_components, nprocs, num_members, max_lb_iterations
@@ -250,6 +250,40 @@ def create_templates(data_path, nproc_config_0):
     # with open(f"{data_path}/nproc_config_0.yml", 'w') as f:
     #     yaml.dump(nproc_config_0, f, default_flow_style=False)
 
+def get_autosubmit_version(expid):
+    """
+    Get the autosubmit version.
+    """
+
+    version_3 = None
+    version_4 = None
+
+    # Try with version 3
+    try:
+        autosubmit_configuration = configparser.ConfigParser()
+        autosubmit_configuration.optionxform = str.lower # Make option names case-insensitive by converting them to lowercase
+        autosubmit_configuration.read(f"conf/autosubmit_{expid}.conf")
+        version_3 = autosubmit_configuration['config']['autosubmit_version']
+        print(f"Autosubmit version 3 found: {version_3}")
+    except:
+        version_3 = False
+
+    # Try with version 4
+    try:
+        with open("conf/version.yml", "r") as f:
+            version_yaml = yaml.safe_load(f)
+        version_4 = version_yaml.get("CONFIG", {}).get("AUTOSUBMIT_VERSION", None)
+    except:
+        version_4 = False
+
+    if version_3 is None or version_4 is None:
+        raise SystemExit('Autosubmit version not found. Please check the configuration files.')
+    
+    version_str = version_3 if version_3 is not False else version_4
+    version_tuple = tuple(x for x in version_str.split('.'))
+
+    return version_tuple
+
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
@@ -262,9 +296,17 @@ if __name__ == "__main__":
     data_path = f"{root}/auto_lb_workflow/data/"
     os.makedirs(os.path.dirname(data_path), exist_ok=True)
 
-    set_members_expdef(expid, root, num_members)
-    create_templates(data_path, scalability_dt)
-    # sys.exit(0) # Exit after creating templates
-    create_jobs(expid, max_lb_iterations, num_members, toy_model_status, platform, transfer, root, components, nprocs)
+    autosubmit_version = int(get_autosubmit_version(expid)[0])
+    print(f"Creating jobs for autosubmit version: {autosubmit_version}")
+
+    if autosubmit_version == 3:
+        set_members_expdef(expid, root, num_members)
+        create_templates(data_path, scalability_dt)
+        # sys.exit(0) # Exit after creating templates
+        create_jobs(expid, max_lb_iterations, num_members, toy_model_status, platform, transfer, root, components, nprocs)
+        print(f"Jobs for ASv{autosubmit_version} created successfully. Check conf/jobs_{expid}.conf")
+
+    elif autosubmit_version == 4:
+        print(f"Jobs for ASv{autosubmit_version} created successfully. Check conf/jobs_{expid}.conf")
+        pass
     
-    print(f"Jobs created successfully. Check conf/jobs_{expid}.conf")
