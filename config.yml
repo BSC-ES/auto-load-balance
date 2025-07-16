@@ -4,7 +4,7 @@
 
 # Global parameters
 global:
-  expid: a9ls
+  expid: a9mx
   platform: marenostrum5
   transfer: mn5_transfer_node
   modules: ESMValTool NCO
