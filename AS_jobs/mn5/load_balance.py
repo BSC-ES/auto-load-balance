@@ -5,6 +5,8 @@ import statistics
 import argparse
 import numpy as np
 from itertools import product
+from ruamel.yaml import YAML
+import configparser
 
 # EXPID = "a9bb"
 # NCHUNKS = int("2")
@@ -48,7 +50,7 @@ class LB:
     :ivar fastest_config: (i, j) indexes of the metrics matrix containing the fastest configuration
     :ivar component_names: list of components run in the experiment
     """
-    def __init__(self, nmem: int, nchunks: int, root_dir: str, ci: int):
+    def __init__(self, nmem: int, nchunks: int, root_dir: str, ci: int, autosubmit_version_major: int = 4) -> None:
         self.ci = ci
         self.ni = ci + 1
         self.root_dir = root_dir
@@ -57,6 +59,7 @@ class LB:
         self.metrics = None
         self.fastest_config = None
         self.component_names = None
+        self.autosubmit_version_major = autosubmit_version_major
 
     def load_metrics(self) -> None:
         """
@@ -368,7 +371,10 @@ class LB:
         :pre The lb algorithm has to had been run
         :post Generates a plot called graph.png in the experiment's root dir
         """
-        jobs_fn = f"{self.root_dir}/conf/jobs_{expid}.conf"
+        match self.autosubmit_version_major:
+            case 3: file_extension = "conf"
+            case 4: file_extension = "yml"
+        jobs_fn = f"{self.root_dir}/conf/jobs_{expid}.{file_extension}"
         with open(jobs_fn, "r", encoding="utf8") as jobs_f:
             jobs_content = jobs_f.read()
         
@@ -376,11 +382,36 @@ class LB:
             for component in self.component_names:
                 component_next_nproc = self.metrics[self.ni][mem]["components"][component]["nproc"]
                 jobs_content = jobs_content.replace(f"{component}_{self.ni}_{mem}", f"{component_next_nproc}")
+                total_nproc = sum(self.metrics[self.ni][mem]["components"][k]["nproc"] for k in self.component_names) + 15
+                jobs_content = jobs_content.replace(f"total_nproc_{self.ni}_{mem}", f"{total_nproc}")
         
         with open(jobs_fn, "w", encoding="utf8") as jobs_f:
             jobs_f.write(jobs_content)
     
-    def set_job_as_completed(self, sdate: str, expid: str, mem: str) -> None:
+    # def create_new_jobs_v4(self, expid) -> None:
+    #     """
+    #     Modifies the AS jobs configuration to add the new processors configuration
+    #     :param expid: AS experiment id
+    #     :pre The lb algorithm has to had been run
+    #     :post Generates a plot called graph.png in the experiment's root dir
+    #     """
+    #     yaml_formatting = YAML() # Use ruamel.yaml for better YAML handling
+    #     yaml_formatting.preserve_quotes = True
+    #     yaml_formatting.indent(mapping=2, sequence=4, offset=2)
+
+    #     jobs_fn = f"{self.root_dir}/conf/jobs_{expid}.yml"
+    #     with open(jobs_fn, 'r') as f:
+    #         jobs_content = yaml_formatting.load(f)
+        
+    #     for mem in range(self.nmem):
+    #         for component in self.component_names:
+    #             component_next_nproc = self.metrics[self.ni][mem]["components"][component]["nproc"]
+    #             jobs_content = jobs_content.replace(f"{component}_{self.ni}_{mem}", f"{component_next_nproc}")
+        
+    #     with open(jobs_fn, 'w') as f:
+    #         yaml_formatting.dump(jobs_content, f)
+    
+    def set_job_as_completed(self, sdate: str, expid: str, mem: str) -> None: # TODO: v3/v4
         """
         Set previously computed configurations as a completed branch in future iterations to avoid wasting resources.
         :param sdate: start date of the current experiment
@@ -405,7 +436,10 @@ class LB:
         job_list_fn = f"{self.root_dir}/pkl/updated_list_{expid}.txt"
         with open(job_list_fn, "w", encoding="utf8") as status_f:
             for mem in range(self.nmem):
-                suspend_cmd = f"{expid}_{sdate}_fc{mem:02}_1_SIM_{self.ni}_{mem} SUSPENDED\n"
+                if self.autosubmit_version_major == 3:
+                    suspend_cmd = f"{expid}_{sdate}_fc{mem:02}_1_SIM_{self.ni}_{mem} SUSPENDED\n"
+                elif self.autosubmit_version_major == 4:
+                    suspend_cmd = f"{expid}_{sdate}_fc00_1_SIM_{self.ni}_{mem} SUSPENDED\n"
                 status_f.write(suspend_cmd)
 
     def save_results(self) -> None:
@@ -1511,10 +1545,49 @@ def parse_args():
 
     return args
 
+def get_autosubmit_version(expid):
+    """
+    Get the autosubmit version.
+    """
+
+    version_3 = None
+    version_4 = None
+
+    # Try with version 3
+    try:
+        autosubmit_configuration = configparser.ConfigParser()
+        autosubmit_configuration.optionxform = str.lower # Make option names case-insensitive by converting them to lowercase
+        autosubmit_configuration.read(f"conf/autosubmit_{expid}.conf")
+        version_3 = autosubmit_configuration['config']['autosubmit_version']
+        print(f"Autosubmit version 3 found: {version_3}")
+    except:
+        version_3 = False
+
+    # Try with version 4
+    try:
+        with open("conf/version.yml", "r") as f:
+            version_yaml = yaml.safe_load(f)
+        version_4 = version_yaml.get("CONFIG", {}).get("AUTOSUBMIT_VERSION", None)
+    except:
+        version_4 = False
+
+    if version_3 is None or version_4 is None:
+        raise SystemExit('Autosubmit version not found. Please check the configuration files.')
+    
+    version_str = version_3 if version_3 is not False else version_4
+    version_tuple = tuple(x for x in version_str.split('.'))
+
+    return version_tuple
+
 
 if __name__ == "__main__":
     # Get arguments
     args = parse_args()
+
+    autosubmit_version = get_autosubmit_version(args.expid)
+    print(f"Creating jobs for autosubmit version: {autosubmit_version}")
+
+    autosubmit_version_major = int(autosubmit_version[0])
 
     current_lb_fn = f"{args.rootdir}/auto_lb_workflow/data/current_iteration.yml"
     with open(current_lb_fn, "r", encoding="utf8") as current_lb_f:
@@ -1524,7 +1597,8 @@ if __name__ == "__main__":
         nmem=int(args.nmembers),
         nchunks=int(args.nchunks),
         root_dir=args.rootdir,
-        ci=ci
+        ci=ci,
+        autosubmit_version_major=autosubmit_version_major,
         )
     lb.load_metrics()
     

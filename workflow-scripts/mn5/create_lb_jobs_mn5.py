@@ -44,7 +44,7 @@ def get_parameters():
     # auto_lb
     auto_lb_dt = config_dt["auto_lb"]
     # related_expid = str(auto_lb_dt["related_expid"])
-    num_members = int(auto_lb_dt["num_members"])
+    num_samples = int(auto_lb_dt["num_samples"])
     max_lb_iterations = int(auto_lb_dt["max_lb_iterations"])
 
     # Check correctness of config.yml
@@ -54,18 +54,19 @@ def get_parameters():
     else:
         raise SizeError("Components do not have the same number of configutations to test. Check 'config.yml' -> scalability.") # Number of configurations of processes to test
 
-    # return expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations
-    return expid, toy_model_status, platform, transfer, root, scalability_dt, scalability_components, nprocs, num_members, max_lb_iterations
+    # return expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_samples, max_lb_iterations
+    return expid, toy_model_status, platform, transfer, root, scalability_dt, scalability_components, nprocs, num_samples, max_lb_iterations
 
-def set_members_expdef_v3(expid, root, num_members):
+def set_members_expdef_v3(expid, root, num_samples):
     """
     Set the members for the experiment definition.
+    In AS3, there must be as many members as branches (parallel samples) defined in the config.yml.
     """
     expdef_file = f"{root}/conf/expdef_{expid}.conf"
     with open(expdef_file, 'r') as f:
         lines = f.readlines()
 
-    members = ' '.join([f'fc{str(i).zfill(2)}' for i in range(num_members)])
+    members = ' '.join([f'fc{str(i).zfill(2)}' for i in range(num_samples)])
     new_lines = []
 
     for line in lines:
@@ -77,9 +78,10 @@ def set_members_expdef_v3(expid, root, num_members):
     with open(expdef_file, 'w') as f:
         f.writelines(new_lines)
 
-def set_members_expdef_v4(expid, root, num_members):
+def set_members_expdef_v4(expid, root, max_lb_iterations):
     """
     Set the members for the experiment definition.
+    In AS4, there must be as many members as max LB iterations defined in the config.yml.
     """
     yaml_formatting = YAML() # Use ruamel.yaml for better YAML handling
     yaml_formatting.preserve_quotes = True
@@ -89,13 +91,12 @@ def set_members_expdef_v4(expid, root, num_members):
     with open(expdef_file, 'r') as f:
         expdef_data = yaml_formatting.load(f)
 
-    members = ' '.join([f'fc{str(i).zfill(2)}' for i in range(num_members)])
-    expdef_data['EXPERIMENT']['MEMBERS'] = members
+    expdef_data['EXPERIMENT']['MEMBERS'] = 'fc00'
 
     with open(expdef_file, 'w') as f:
         yaml_formatting.dump(expdef_data, f)
 
-def create_jobs_v3(expid, max_lb_iterations, num_members, toy_model_status, platform, transfer, root, components, nprocs):
+def create_jobs_v3(expid, max_lb_iterations, num_samples, toy_model_status, platform, transfer, root, components, nprocs):
     """
     Create a template for the jobs.
     Write jobs configuration to file and create backup of existing config.
@@ -175,7 +176,7 @@ def create_jobs_v3(expid, max_lb_iterations, num_members, toy_model_status, plat
         nproc_config_0 = yaml.safe_load(f)
 
     for lb_iter in range(max_lb_iterations):
-        for branch_iter in range(num_members):
+        for branch_iter in range(num_samples):
             
             # Set the number of procs for the first iteration and a placeholder for the rest
             dependencies = [
@@ -199,7 +200,7 @@ def create_jobs_v3(expid, max_lb_iterations, num_members, toy_model_status, plat
             'templates/sim_interactive.sh', # toy model
             ]
 
-            excluded_members = list(range(num_members))
+            excluded_members = list(range(num_samples))
             excluded_members.pop(branch_iter)
             
             jobs[f"SIM_{lb_iter}_{branch_iter}"] = {
@@ -216,8 +217,8 @@ def create_jobs_v3(expid, max_lb_iterations, num_members, toy_model_status, plat
 
     # Populate POST_LUCIA
     for lb_iter in range(max_lb_iterations):
-        for branch_iter in range(num_members):
-            excluded_members = list(range(num_members))
+        for branch_iter in range(num_samples):
+            excluded_members = list(range(num_samples))
             excluded_members.pop(branch_iter)
             jobs[f"POST_LUCIA_{lb_iter}_{branch_iter}"] = {
                 "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/post_lucia.sh",
@@ -250,7 +251,7 @@ def create_jobs_v3(expid, max_lb_iterations, num_members, toy_model_status, plat
     with open(f"conf/jobs_{expid}.conf", 'w') as file:
         jobs.write(file)
 
-def create_jobs_v4(expid, max_lb_iterations, num_members, toy_model_status, platform, transfer, root, components, nprocs):
+def create_jobs_v4(expid, max_lb_iterations, num_samples, toy_model_status, platform, transfer, root, components, nprocs):
     """
     Create a template for the jobs.
     Write jobs configuration to a YAML file and create backup of existing config.
@@ -278,7 +279,7 @@ def create_jobs_v4(expid, max_lb_iterations, num_members, toy_model_status, plat
     }
 
     # Populate REMOTE_SETUP
-    remote_nprocs = ["48", "1"]
+    remote_nprocs = [48, 1]
     platform_mask = [platform, 'LOCAL']
     remote_setup_template = [
         'templates/remote_setup.tmpl.sh configs/ece4_files/compilation_default.yml',  # ece4
@@ -300,51 +301,51 @@ def create_jobs_v4(expid, max_lb_iterations, num_members, toy_model_status, plat
         nproc_config_0 = yaml.load(f)
 
     for lb_iter in range(max_lb_iterations):
-        for branch_iter in range(num_members):
+        for branch_iter in range(num_samples):
+        
+            # Set the number of procs for the first iteration and a placeholder for the rest
             dependencies = [
-                f"INI SIM_0_{branch_iter}-1",
-                f"INI SIM_{lb_iter}_{branch_iter}-1 LOAD_BALANCE_{lb_iter-1}"
-            ]
+                f"REMOTE_SETUP SIM_0_{branch_iter}-1", # lb_iter = 0
+                f"SIM_{lb_iter}_{branch_iter}-1 LOAD_BALANCE_{lb_iter-1}" # lb_iter > 0
+                ]
             nprocs_n = [
-                f"{sum(_[branch_iter] for _ in nprocs) + 15}",
-                f"total_nproc_{lb_iter}_{branch_iter}",
-                len(components)  # only for toy-model
-            ]
+                sum(_[branch_iter] for _ in nprocs) + 15, # lb_iter = 0
+                f"total_nproc_{lb_iter}_{branch_iter}", # lb_iter > 0
+                len(components) # only for toy-model
+                ]
             custom_directives = [
                 str([f"{k}_NPROC={nproc_config_0[k][branch_iter]}" for k in components]).replace('[','').replace(']','').replace(' ','').replace("'",''),
                 str([f"{k}_NPROC={k}_{lb_iter}_{branch_iter}" for k in components]).replace('[','').replace(']','').replace(' ','').replace("'",'')
-            ]
+                ]
+            platform_mask = [
+                platform,
+                'LOCAL'
+                ]
             sim_file = [
-                'sources/runtime/autosubmit/ece-esm.sh',  # ece3
+                'templates/sim.tmpl.sh platforms/%DEFAULT.HPCARCH%/exp_configs.yml configs/ece4_files/base_config.yml configs/ece4_files/nml_config.yml',  # ece4
                 'templates/sim_interactive.sh',           # toy model
-            ]
-            excluded_members = list(range(num_members))
-            excluded_members.pop(branch_iter)
-            
+                ]
+
             jobs["JOBS"][f"SIM_{lb_iter}_{branch_iter}"] = {
+                "PROCESSORS": nprocs_n[2 if toy_model_status else 0 if lb_iter == 0 else 1],
+                "DEPENDENCIES": dependencies[0 if lb_iter == 0 else 1],
+                "CUSTOM_DIRECTIVES": f"""[ "#SBATCH --export=ALL,{custom_directives[0 if lb_iter == 0 else 1]}" ]""",
                 "FILE": sim_file[1 if toy_model_status else 0],
                 "PLATFORM": platform_mask[1 if toy_model_status else 0],
-                "DEPENDENCIES": dependencies[0 if lb_iter == 0 else 1],
                 "RUNNING": "chunk",
                 "WALLCLOCK": "02:00",
-                "PROCESSORS": nprocs_n[2 if toy_model_status else 0 if lb_iter == 0 else 1],
                 "CHECK": "on_submission",
-                "CUSTOM_DIRECTIVES": [f"#SBATCH --export=ALL,{custom_directives[0 if lb_iter == 0 else 1]}"],
-                "EXCLUDED_MEMBERS": ','.join(map(str, excluded_members))
-            }
+                }
 
     # Populate POST_LUCIA
     for lb_iter in range(max_lb_iterations):
-        for branch_iter in range(num_members):
-            excluded_members = list(range(num_members))
-            excluded_members.pop(branch_iter)
+        for branch_iter in range(num_samples):
             jobs["JOBS"][f"POST_LUCIA_{lb_iter}_{branch_iter}"] = {
-                "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/post_lucia.sh",
                 "DEPENDENCIES": f"SIM_{lb_iter}_{branch_iter}",
+                "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/post_lucia.sh",
                 "RUNNING": "member",
                 "WALLCLOCK": "00:15",
                 "CHECK": True,
-                "EXCLUDED_MEMBERS": ','.join(map(str, excluded_members)),
                 "PLATFORM": "LOCAL"
             }
 
@@ -352,18 +353,19 @@ def create_jobs_v4(expid, max_lb_iterations, num_members, toy_model_status, plat
     for lb_iter in range(max_lb_iterations):
         jobs["JOBS"][f"LOAD_BALANCE_{lb_iter}"] = {
             "FILE": f"{root}/auto_lb_workflow/AS_jobs/mn5/load_balance_launch.sh",
-            "DEPENDENCIES": ' '.join([k for k in jobs if f"POST_LUCIA_{lb_iter}_" in k]),
+            # "DEPENDENCIES": f"""{[k for k in jobs if f"POST_LUCIA_{lb_iter}_" in k]}""".replace('[','').replace(']','').replace("'",'').replace(",",''),
+            "DEPENDENCIES": f"""{[f"POST_LUCIA_{lb_iter}_{branch_iter}" for branch_iter in range(num_samples)]}""".replace('[','').replace(']','').replace("'",'').replace(",",''),
             "RUNNING": "once",
             "SYNCHRONIZE": "member",
             "PLATFORM": "LOCAL"
         }
         
     # Make a backup of the previous conf/jobs*.yml
-    try:
-        os.rename(f"conf/jobs_{expid}.yml", f"conf/jobs_{expid}.yml.bak")
-        print(f"Backup created for jobs_{expid}.yml.bak")
-    except:
-        pass
+    # try:
+    #     os.rename(f"conf/jobs_{expid}.yml", f"conf/jobs_{expid}.yml.bak")
+    #     print(f"Backup created for jobs_{expid}.yml.bak")
+    # except:
+    #     pass
 
     # Write the jobs to conf/jobs*.yml
     with open(f"conf/jobs_{expid}.yml", 'w') as file:
@@ -429,8 +431,8 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         raise ArgsError("Wrong arguments given to the script.")
 
-    # expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_members, max_lb_iterations = get_parameters()
-    expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, num_members, max_lb_iterations = get_parameters()
+    # expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_samples, max_lb_iterations = get_parameters()
+    expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, num_samples, max_lb_iterations = get_parameters()
 
     # Create data folder if it does not exist
     data_path = f"{root}/auto_lb_workflow/data/"
@@ -444,15 +446,13 @@ if __name__ == "__main__":
     match autosubmit_version_major:
         case 3:
             create_templates(data_path, scalability_dt)
-            set_members_expdef_v3(expid, root, num_members)
-            create_jobs_v3(expid, max_lb_iterations, num_members, toy_model_status, platform, transfer, root, components, nprocs)
+            set_members_expdef_v3(expid, root, num_samples)
+            create_jobs_v3(expid, max_lb_iterations, num_samples, toy_model_status, platform, transfer, root, components, nprocs)
             print(f"Jobs for ASv{autosubmit_version} created successfully. Check conf/jobs_{expid}.conf")
 
         case 4:
             create_templates(data_path, scalability_dt)
-            set_members_expdef_v4(expid, root, num_members)
-            create_jobs_v4(expid, max_lb_iterations, num_members, toy_model_status, platform, transfer, root, components, nprocs)
+            set_members_expdef_v4(expid, root, max_lb_iterations)
+            create_jobs_v4(expid, max_lb_iterations, num_samples, toy_model_status, platform, transfer, root, components, nprocs)
             print(f"Jobs for ASv{autosubmit_version} created successfully. Check conf/jobs_{expid}.conf")
             pass
-
-# sys.exit(0) # Exit after creating templates
