@@ -10,7 +10,7 @@ import configparser
 
 # EXPID = "a9bb"
 # NCHUNKS = int("2")
-# NMEMBERS = int("5")
+# NSAMPLES = int("5")
 # SDATE = "20000101"
 # HPCUSER = "bsc335617"
 # HPCHOST = "glogin1.bsc.es"
@@ -40,21 +40,21 @@ class NotValidMethod(Exception):
 class LB:
     """
     Class that contains different load balancing methods for multi-component applications.
-    :ivar nmem: number of workflow's members  
+    :ivar nsamples: number of workflow's samples (ex-members)  
     :ivar nchunks: number of workflow's chunks
     :ivar root_dir: current experiment root directory
     :ivar ci: current iteration, starting from 0
     :ivar ni: next iteration, ci + 1
-    :ivar metrics: matrix with ni + 1 rows and nmem columns containing a the member metrics dictionary
+    :ivar metrics: matrix with ni + 1 rows and nsamples columns containing a the member metrics dictionary
     in each cell 
     :ivar fastest_config: (i, j) indexes of the metrics matrix containing the fastest configuration
     :ivar component_names: list of components run in the experiment
     """
-    def __init__(self, nmem: int, nchunks: int, root_dir: str, ci: int, autosubmit_version_major: int = 4) -> None:
+    def __init__(self, nsamples: int, nchunks: int, root_dir: str, ci: int, autosubmit_version_major: int = 4) -> None:
         self.ci = ci
         self.ni = ci + 1
         self.root_dir = root_dir
-        self.nmem = nmem
+        self.nsamples = nsamples
         self.nchunks = nchunks
         self.metrics = None
         self.fastest_config = None
@@ -63,7 +63,7 @@ class LB:
 
     def load_metrics(self) -> None:
         """
-        Loads the metrics for all self.nmembers and all iterations up to self.ci
+        Loads the metrics for all self.nsamplesbers and all iterations up to self.ci
         :post The self.metrics data structure contains all data for all members and iterations
         :return None
         """
@@ -82,7 +82,7 @@ class LB:
                 "coupled": {"sypd": 0, "cpl_cost": 0, "chsy": 0, "nproc": 0, "fitness": 0},
                 "max_cpl_component": "",
                 "min_cpl_component": "" 
-            } for _ in range(self.nmem)] for _ in range(self.ni + 1)]
+            } for _ in range(self.nsamples)] for _ in range(self.ni + 1)]
 
         for it in range(self.ni):
             components_config = {}
@@ -90,7 +90,7 @@ class LB:
                 components_config = yaml.safe_load(nproc_config_f)
                 print(components_config)
 
-            for mem in range(self.nmem):
+            for mem in range(self.nsamples):
                 for component in components_config:
                     member_nproc = components_config[component][mem]
                     self.metrics[it][mem]["components"][component]["nproc"] = member_nproc
@@ -100,10 +100,10 @@ class LB:
                 variance_fn = f"{self.root_dir}/auto_lb_workflow/data/variance_results_{it}.yml"
                 with open(variance_fn, encoding="utf8") as variance_f:
                     variance_results = yaml.safe_load(variance_f)
-                    for mem in range(self.nmem):
+                    for mem in range(self.nsamples):
                         self.metrics[it][mem]["coupled"]["variance"] = variance_results[mem]
 
-            for mem in range(self.nmem):
+            for mem in range(self.nsamples):
                 max_cpl_cost = 0
                 min_cpl_cost = float("inf")
                 for chunk in range(self.nchunks):
@@ -157,7 +157,7 @@ class LB:
         min_chsy = min_sypd = float("inf")
         
         for it in range(self.ni):
-            for mem in range(self.nmem):
+            for mem in range(self.nsamples):
                 max_chsy = max(self.metrics[it][mem]["coupled"]["chsy"], max_chsy)
                 max_sypd = max(self.metrics[it][mem]["coupled"]["sypd"], max_sypd)
                 min_chsy = min(self.metrics[it][mem]["coupled"]["chsy"], min_chsy)
@@ -165,7 +165,7 @@ class LB:
         
         max_fitness = 0.
         for it in range(self.ni):
-            for mem in range(self.nmem):
+            for mem in range(self.nsamples):
                 curr_sypd = self.metrics[it][mem]["coupled"]["sypd"]
                 sypd_f = (curr_sypd - min_sypd) / (max_sypd - min_sypd) if max_sypd != min_sypd else 0
                 curr_chsy = self.metrics[it][mem]["coupled"]["chsy"]
@@ -205,7 +205,7 @@ class LB:
         
         # Check all members in previous iterations
         for it in range(self.ci if check_current else self.ni):
-            for mem in range(self.nmem):
+            for mem in range(self.nsamples):
                 other_it_match = True
                 for component in self.component_names:
                     mem_nproc = self.metrics[it][mem]["components"][component]["nproc"]
@@ -232,17 +232,17 @@ class LB:
             print("matplotlib not installed, unable to create plot")
             return
         
-        fig, axs = plt.subplots(self.ni, self.nmem, figsize=(4*self.nmem, 4*self.ni))
+        fig, axs = plt.subplots(self.ni, self.nsamples, figsize=(4*self.nsamples, 4*self.ni))
         plt.subplots_adjust(hspace=0.2, wspace=0.2)
         
         def get_gradient(fitness, min_fitness_global, max_fitness_global):
             normalized = (fitness - min_fitness_global) / (max_fitness_global - min_fitness_global)
             return plt.cm.Greens(normalized)
         
-        fitnesses_global = [self.metrics[it][m]['coupled']['fitness'] for m in range(self.nmem) for it in range(self.ni)]
+        fitnesses_global = [self.metrics[it][m]['coupled']['fitness'] for m in range(self.nsamples) for it in range(self.ni)]
         
         for it in range(self.ni):
-            for mem in range(self.nmem):
+            for mem in range(self.nsamples):
                 ax = axs[it][mem] if self.ni > 1 else axs[mem]
                 header = f"iter {it}, test {mem}"
                 components = ""
@@ -302,8 +302,8 @@ class LB:
             return
             
         # Increased figure width to accommodate axes decorations
-        fig, axs = plt.subplots(6, self.nmem, figsize=(1.0*self.ci*self.nmem, 12))
-        if self.nmem == 1:
+        fig, axs = plt.subplots(6, self.nsamples, figsize=(1.0*self.ci*self.nsamples, 12))
+        if self.nsamples == 1:
             axs = axs.reshape(-1, 1)
         
         colors = LinearSegmentedColormap.from_list('custom', ['#ff0000', '#c69c6c', '#008000'])
@@ -315,17 +315,17 @@ class LB:
         better_higher = [True, False, False, True, False]
         y_labels = ['SYPD', 'CHSY', 'CPL_COST (%)', 'Fitness', 'Variance']
         
-        for mem in range(self.nmem):
+        for mem in range(self.nsamples):
             axs[0][mem].set_title(f'Member {mem}')
         
         for metric_idx, (name, key, higher, ylabel) in enumerate(zip(metric_names, metric_keys, better_higher, y_labels)):
             global_values = [self.metrics[it][mem]['coupled'][key] 
-                   for mem in range(self.nmem)
+                   for mem in range(self.nsamples)
                    for it in range(self.ni)]
             global_min = min(global_values)
             global_max = max(global_values)
             
-            for mem in range(self.nmem):
+            for mem in range(self.nsamples):
                 values = np.array([self.metrics[it][mem]['coupled'][key] for it in range(self.ni)])
                 pchip = PchipInterpolator(iterations, values)
                 smooth_values = pchip(x_smooth)
@@ -348,7 +348,7 @@ class LB:
         components = list(self.metrics[0][0]["components"].keys())
         width = 0.8 / len(components)
         
-        for mem in range(self.nmem):
+        for mem in range(self.nsamples):
             for i, comp in enumerate(components):
                 proc_counts = [self.metrics[it][mem]["components"][comp]["nproc"] for it in range(self.ni)]
                 x = np.array(range(self.ni)) + (i - len(components)/2 + 0.5) * width
@@ -378,12 +378,12 @@ class LB:
         with open(jobs_fn, "r", encoding="utf8") as jobs_f:
             jobs_content = jobs_f.read()
         
-        for mem in range(self.nmem):
+        for mem in range(self.nsamples):
+            total_nproc = sum(self.metrics[self.ni][mem]["components"][k]["nproc"] for k in self.component_names) + 15
+            jobs_content = jobs_content.replace(f"total_nproc_{self.ni}_{mem}", f"{total_nproc}")
             for component in self.component_names:
                 component_next_nproc = self.metrics[self.ni][mem]["components"][component]["nproc"]
                 jobs_content = jobs_content.replace(f"{component}_{self.ni}_{mem}", f"{component_next_nproc}")
-                total_nproc = sum(self.metrics[self.ni][mem]["components"][k]["nproc"] for k in self.component_names) + 15
-                jobs_content = jobs_content.replace(f"total_nproc_{self.ni}_{mem}", f"{total_nproc}")
         
         with open(jobs_fn, "w", encoding="utf8") as jobs_f:
             jobs_f.write(jobs_content)
@@ -403,7 +403,7 @@ class LB:
     #     with open(jobs_fn, 'r') as f:
     #         jobs_content = yaml_formatting.load(f)
         
-    #     for mem in range(self.nmem):
+    #     for mem in range(self.nsamples):
     #         for component in self.component_names:
     #             component_next_nproc = self.metrics[self.ni][mem]["components"][component]["nproc"]
     #             jobs_content = jobs_content.replace(f"{component}_{self.ni}_{mem}", f"{component_next_nproc}")
@@ -435,7 +435,7 @@ class LB:
         """
         job_list_fn = f"{self.root_dir}/pkl/updated_list_{expid}.txt"
         with open(job_list_fn, "w", encoding="utf8") as status_f:
-            for mem in range(self.nmem):
+            for mem in range(self.nsamples):
                 if self.autosubmit_version_major == 3:
                     suspend_cmd = f"{expid}_{sdate}_fc{mem:02}_1_SIM_{self.ni}_{mem} SUSPENDED\n"
                 elif self.autosubmit_version_major == 4:
@@ -452,16 +452,16 @@ class LB:
         """
         config_results = {}
         for component in self.metrics[self.ni][0]["components"]:
-            config_results[component] = [0] * self.nmem
-            for mem in range(self.nmem):
+            config_results[component] = [0] * self.nsamples
+            for mem in range(self.nsamples):
                 config_results[component][mem] = self.metrics[self.ni][mem]["components"][component]["nproc"]
         
         with open(f"{self.root_dir}/auto_lb_workflow/data/nproc_config_{self.ni}.yml", "w", encoding="utf8") as nproc_f:
             yaml.dump(config_results, nproc_f)
         
         for it in range(self.ni):
-            variance_results = [0] * self.nmem
-            for mem in range(self.nmem):
+            variance_results = [0] * self.nsamples
+            for mem in range(self.nsamples):
                 mem_v = self.metrics[it][mem]["coupled"]["variance"]
                 variance_results[mem] = float(f"{mem_v:02f}")
             variance_fn = f"{self.root_dir}/auto_lb_workflow/data/variance_results_{it}.yml"
@@ -469,8 +469,8 @@ class LB:
                 yaml.dump(variance_results, variance_f)
 
         for it in range(self.ni):
-            fitness_results = [0] * self.nmem
-            for mem in range(self.nmem):
+            fitness_results = [0] * self.nsamples
+            for mem in range(self.nsamples):
                 mem_f = self.metrics[it][mem]["coupled"]["fitness"]
                 fitness_results[mem] = float(f"{mem_f:02f}")
             fitness_fn = f"{self.root_dir}/auto_lb_workflow/data/fitness_results_{it}.yml"
@@ -478,8 +478,8 @@ class LB:
                 yaml.dump(fitness_results, fitness_f)
         
         for it in range(self.ni):
-            sypd_results = [0] * self.nmem
-            for mem in range(self.nmem):
+            sypd_results = [0] * self.nsamples
+            for mem in range(self.nsamples):
                 mem_sypd = self.metrics[it][mem]["coupled"]["sypd"]
                 sypd_results[mem] = float(f"{mem_sypd:02f}")
             sypd_fn = f"{self.root_dir}/auto_lb_workflow/data/sypd_results_{it}.yml"
@@ -487,8 +487,8 @@ class LB:
                 yaml.dump(sypd_results, sypd_f)
         
         for it in range(self.ni):
-            chsy_results = [0] * self.nmem
-            for mem in range(self.nmem):
+            chsy_results = [0] * self.nsamples
+            for mem in range(self.nsamples):
                 mem_chsy = self.metrics[it][mem]["coupled"]["chsy"]
                 chsy_results[mem] = float(f"{mem_chsy:02f}")
             chsy_fn = f"{self.root_dir}/auto_lb_workflow/data/chsy_results_{it}.yml"
@@ -496,8 +496,8 @@ class LB:
                 yaml.dump(chsy_results, chsy_f)
         
         for it in range(self.ni):
-            cpl_cost_results = [0] * self.nmem
-            for mem in range(self.nmem):
+            cpl_cost_results = [0] * self.nsamples
+            for mem in range(self.nsamples):
                 mem_cpl_cost = self.metrics[it][mem]["coupled"]["cpl_cost"]
                 cpl_cost_results[mem] = float(f"{mem_cpl_cost:02f}")
             cpl_cost_fn = f"{self.root_dir}/auto_lb_workflow/data/cpl_cost_results_{it}.yml"
@@ -518,7 +518,7 @@ class LB:
         """
         print(self.metrics)
         found_new_config = False
-        for mem in range(self.nmem):
+        for mem in range(self.nsamples):
             min_cpl_component = self.metrics[self.ci][mem]["min_cpl_component"]
             max_cpl_component = self.metrics[self.ci][mem]["max_cpl_component"]
             if self.ci == 0:
@@ -578,7 +578,7 @@ class LB:
         :return Returns True if any member's configuration is new, False otherwise
         """
         found_new_config = False
-        for mem in range(self.nmem):
+        for mem in range(self.nsamples):
             # Check if current configuration is repeated
             if self.history_match(mem, min_step, check_current=True):
                 print(f"{mem}: Current configuration matches a previous one, using fastest config")
@@ -723,14 +723,14 @@ class LB:
         """
         found_new_config = False
 
-        for mem in range(self.nmem):
+        for mem in range(self.nsamples):
             # Check if current configuration is repeated
             if self.history_match(mem, min_step, check_current=True):
                 print(f"{mem}: Current configuration matches a previous one, using lowest cpl_cost config")
                 min_cpl_cost = float("inf")
                 best_it, best_mem = self.ci, mem
                 for it in range(self.ni):
-                    for m in range(self.nmem):
+                    for m in range(self.nsamples):
                         cpl_cost = self.metrics[it][m]["coupled"]["cpl_cost"]
                         if cpl_cost < min_cpl_cost:
                             min_cpl_cost = cpl_cost
@@ -831,7 +831,7 @@ class LB:
                 min_cpl_cost = float("inf")
                 best_it, best_mem = self.ci, mem
                 for it in range(self.ni):
-                    for m in range(self.nmem):
+                    for m in range(self.nsamples):
                         cpl_cost = self.metrics[it][m]["coupled"]["cpl_cost"]
                         if cpl_cost < min_cpl_cost:
                             min_cpl_cost = cpl_cost
@@ -1454,7 +1454,7 @@ class LB:
         
         # Check SYPD variance for convergence
         one_converged = False
-        for mem in range(self.nmem):
+        for mem in range(self.nsamples):
             sypds = [self.metrics[self.ci][mem]["components"][comp]["sypd"] for comp in self.component_names]
             mean_sypd = sum(sypds) / len(sypds) if sypds else 0
             variance = statistics.variance(sypds) if len(sypds) > 1 else 0
@@ -1498,10 +1498,10 @@ def parse_args():
         help='Autosubmit NCHUNKS'
         )
     parser.add_argument(
-        '--nmembers',
+        '--nsamples',
         type=str,
         default='',
-        help='Autosubmit NMEMBERS'
+        help='NSAMPLES (ex-members)'
         )
     parser.add_argument(
         '--sdate',
@@ -1594,7 +1594,7 @@ if __name__ == "__main__":
         ci = yaml.safe_load(current_lb_f)['ci']
     
     lb = LB(
-        nmem=int(args.nmembers),
+        nsamples=int(args.nsamples),
         nchunks=int(args.nchunks),
         root_dir=args.rootdir,
         ci=ci,
@@ -1629,7 +1629,7 @@ if __name__ == "__main__":
         print("Not possible to find new configurations in any of the members")
         lb.set_jobs_as_suspended(args.sdate, args.expid)
     
-    for mem in range(int(args.nmembers)):
+    for mem in range(int(args.nsamples)):
         subprocess.Popen(
             f"""ssh { args.hpcuser }@{ args.hpchost } "rm --recursive --force { args.hpcrootdir }/{ args.sdate }/fc{int(mem):02d}/runtime" """,
             shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE

@@ -6,7 +6,7 @@
 global:
   expid: a9mx
   platform: bsc-marenostrum5
-  transfer: mn5_transfer_node
+  transfer: MN5_GLOGIN4
   modules: ESMValTool NCO
 
 toy-model:

@@ -78,7 +78,7 @@ def set_members_expdef_v3(expid, root, num_samples):
     with open(expdef_file, 'w') as f:
         f.writelines(new_lines)
 
-def set_members_expdef_v4(expid, root, max_lb_iterations):
+def set_members_expdef_v4(expid, root):
     """
     Set the members for the experiment definition.
     In AS4, there must be as many members as max LB iterations defined in the config.yml.
@@ -279,7 +279,7 @@ def create_jobs_v4(expid, max_lb_iterations, num_samples, toy_model_status, plat
     }
 
     # Populate REMOTE_SETUP
-    remote_nprocs = [48, 1]
+    remote_nprocs = [112, 1]
     platform_mask = [platform, 'LOCAL']
     remote_setup_template = [
         'templates/remote_setup.tmpl.sh configs/ece4_files/compilation_default.yml',  # ece4
@@ -289,11 +289,12 @@ def create_jobs_v4(expid, max_lb_iterations, num_samples, toy_model_status, plat
         "FILE": remote_setup_template[1 if toy_model_status else 0],
         "PLATFORM": platform_mask[1 if toy_model_status else 0],
         "DEPENDENCIES": "SYNCHRONIZE",
-        "WALLCLOCK": "2:00",
+        "WALLCLOCK": "8:00",
         "PROCESSORS": remote_nprocs[1 if toy_model_status else 0],
         "CHECK": True,
         "NOTIFY_ON": "FAILED",
-        "QUEUE": "gp_debug"
+        # "QUEUE": "gp_debug",
+        "QUEUE": "gp_bsces"
     }
 
     # Populate SIM
@@ -313,10 +314,6 @@ def create_jobs_v4(expid, max_lb_iterations, num_samples, toy_model_status, plat
                 f"total_nproc_{lb_iter}_{branch_iter}", # lb_iter > 0
                 len(components) # only for toy-model
                 ]
-            custom_directives = [
-                str([f"{k}_NPROC={nproc_config_0[k][branch_iter]}" for k in components]).replace('[','').replace(']','').replace(' ','').replace("'",''),
-                str([f"{k}_NPROC={k}_{lb_iter}_{branch_iter}" for k in components]).replace('[','').replace(']','').replace(' ','').replace("'",'')
-                ]
             platform_mask = [
                 platform,
                 'LOCAL'
@@ -329,13 +326,23 @@ def create_jobs_v4(expid, max_lb_iterations, num_samples, toy_model_status, plat
             jobs["JOBS"][f"SIM_{lb_iter}_{branch_iter}"] = {
                 "PROCESSORS": nprocs_n[2 if toy_model_status else 0 if lb_iter == 0 else 1],
                 "DEPENDENCIES": dependencies[0 if lb_iter == 0 else 1],
-                "CUSTOM_DIRECTIVES": f"""[ "#SBATCH --export=ALL,{custom_directives[0 if lb_iter == 0 else 1]}" ]""",
                 "FILE": sim_file[1 if toy_model_status else 0],
                 "PLATFORM": platform_mask[1 if toy_model_status else 0],
                 "RUNNING": "chunk",
                 "WALLCLOCK": "02:00",
                 "CHECK": "on_submission",
+                "QUEUE": "gp_bsces"
                 }
+            
+            # Populate component processes
+            if lb_iter == 0:
+                for k in components:
+                    jobs["JOBS"][f"SIM_{lb_iter}_{branch_iter}"][f"{k}_NPROC"] = nproc_config_0[k][branch_iter]
+            elif lb_iter > 0:
+                for k in components:
+                    jobs["JOBS"][f"SIM_{lb_iter}_{branch_iter}"][f"{k}_NPROC"] = f"{k}_{lb_iter}_{branch_iter}"
+            
+
 
     # Populate POST_LUCIA
     for lb_iter in range(max_lb_iterations):
@@ -452,7 +459,7 @@ if __name__ == "__main__":
 
         case 4:
             create_templates(data_path, scalability_dt)
-            set_members_expdef_v4(expid, root, max_lb_iterations)
+            set_members_expdef_v4(expid, root)
             create_jobs_v4(expid, max_lb_iterations, num_samples, toy_model_status, platform, transfer, root, components, nprocs)
             print(f"Jobs for ASv{autosubmit_version} created successfully. Check conf/jobs_{expid}.conf")
             pass
