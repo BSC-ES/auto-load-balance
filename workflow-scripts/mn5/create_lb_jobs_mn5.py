@@ -436,6 +436,55 @@ def get_autosubmit_version(expid):
     return version_tuple
 
 
+def create_namcouple(n):
+    if n < 2:
+        raise ValueError("Number of components must be at least 2")
+
+    content = """# type: ignore
+# =================================================================================================
+# General OASIS configuration
+# =================================================================================================
+$NFIELDS
+    {}
+$END
+# -------------------------------------------------------------------------------------------------
+#86400 604800 27000
+# 2 days in seconds
+$RUNTIME
+   27000
+$END
+# -------------------------------------------------------------------------------------------------
+$NLOGPRT
+   30 0 1
+$END
+# -------------------------------------------------------------------------------------------------
+$STRINGS
+""".format(n)
+
+    for i in range(1, n + 1):
+        from_comp = i
+        to_comp = i + 1 if i < n else 1
+        content += """# =================================================================================================
+# Fields send from COMP{} to COMP{}
+# =================================================================================================
+  COMP{}_out COMP{}_in 1 2700 2 restart.nc EXPORTED
+  ORIG DEST LAG=0
+  P  0  P  0
+  LOCTRANS SCRIPR
+   AVERAGE
+   GAUSWGT LR SCALAR LATITUDE 1 9 2.0
+
+""".format(from_comp, to_comp, from_comp, to_comp)
+
+    content += """# -------------------------------------------------------------------------------------------------
+$END
+# =================================================================================================
+"""
+
+    with open("proj/toy-model/sources/ece3-toy-model/namcouple", "w") as f:
+        f.write(content)
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         raise ArgsError("Wrong arguments given to the script.")
@@ -457,11 +506,13 @@ if __name__ == "__main__":
             create_templates(data_path, scalability_df)
             set_members_expdef_v3(expid, root, num_samples)
             create_jobs_v3(expid, max_lb_iterations, num_samples, toy_model_status, platform, transfer, root, components, nprocs)
-            print(f"Jobs for ASv{autosubmit_version} created successfully. Check conf/jobs_{expid}.conf")
+            create_namcouple(n = len(components))
+            print(f"Jobs for ASv{autosubmit_version} created successfully. Check conf/jobs_{expid}.conf and proj/toy-model/sources/ece3-toy-model/namcouple.")
 
         case 4:
             create_templates(data_path, scalability_df)
             set_members_expdef_v4(expid, root)
             create_jobs_v4(expid, max_lb_iterations, num_samples, toy_model_status, platform, transfer, root, components, nprocs)
-            print(f"Jobs for ASv{autosubmit_version} created successfully. Check conf/jobs_{expid}.conf")
+            create_namcouple(n = len(components))
+            print(f"Jobs for ASv{autosubmit_version} created successfully. Check conf/jobs_{expid}.conf and proj/toy-model/sources/ece3-toy-model/namcouple.")
             pass
