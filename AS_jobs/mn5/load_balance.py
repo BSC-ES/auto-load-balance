@@ -7,6 +7,7 @@ import numpy as np
 from itertools import product
 from ruamel.yaml import YAML
 import configparser
+import random
 
 # EXPID = "a9bb"
 # NCHUNKS = int("2")
@@ -63,7 +64,7 @@ class LB:
 
     def load_metrics(self) -> None:
         """
-        Loads the metrics for all self.nsamplesbers and all iterations up to self.ci
+        Loads the metrics for all self.nsamples and all iterations up to self.ci
         :post The self.metrics data structure contains all data for all members and iterations
         :return None
         """
@@ -364,7 +365,7 @@ class LB:
         plt.savefig(f"{self.root_dir}/auto_lb_workflow/data/graph_metrics_{self.ci}.png")
         plt.close()
 
-    def create_new_jobs(self, expid) -> None:
+    def create_new_jobs(self, expid, toy_model_status = False) -> None:
         """
         Modifies the AS jobs configuration to add the new processors configuration
         :param expid: AS experiment id
@@ -379,7 +380,11 @@ class LB:
             jobs_content = jobs_f.read()
         
         for mem in range(self.nsamples):
-            total_nproc = sum(self.metrics[self.ni][mem]["components"][k]["nproc"] for k in self.component_names) + 15
+            # if toy_model_status == True:
+            #     total_nproc = len(self.component_names)
+            # else:
+            #     total_nproc = sum(self.metrics[self.ni][mem]["components"][k]["nproc"] for k in self.component_names) + 15 # TODO: offset
+            total_nproc = sum(self.metrics[self.ni][mem]["components"][k]["nproc"] for k in self.component_names) + 15 # TODO: offset
             jobs_content = jobs_content.replace(f"total_nproc_{self.ni}_{mem}", f"{total_nproc}")
             for component in self.component_names:
                 component_next_nproc = self.metrics[self.ni][mem]["components"][component]["nproc"]
@@ -1026,7 +1031,7 @@ class LB:
         
         return True
 
-    def function_fit(self, tts, ets, max_nproc):
+    def function_fit(self, tts, ets, max_nproc, min_step):
         """
         Use non-linear least squares to fit a function, f, to per-component data and interpolate.
         """
@@ -1363,9 +1368,9 @@ class LB:
 
             return w[0]*sypd_scaled + w[1]*chsy_scaled
 
-        def random_search(n_samples=250):
-            total_nproc = max_nproc
-            min_nproc = 112
+        def random_search(n_samples=1000):
+            total_nproc = MAX_NPROC
+            min_nproc = MIN_NPROC
             configs = []
 
             np.random.seed(42)
@@ -1397,17 +1402,11 @@ class LB:
             comp_names,
             top_configs[:5]
         )
-
-        # Store optimal in metrics
-        for mem in range(5): # TODO
-            score, nprocs, sypd, chsy = top_configs[mem]
-            for i, (nproc, component) in enumerate(zip(nprocs, self.component_names)):
-                self.metrics[self.ni][mem]["components"][component]["nproc"] = int(nproc)
-
+        
+        # Step 11: Report results
         sypd_mean, sypd_std = df['sypd'].mean(), df['sypd'].std()
         chsy_mean, chsy_std = df['chsy'].mean(), df['chsy'].std()
 
-        # Output results
         print(f"\nTop 5 Optimal Configurations:")
         for i, (score, nprocs, sypd, chsy) in enumerate(top_configs[:5], 1):
             metrics = [interpolate_metrics(comp_dfs_cleaned[j], comp_names[j], nproc)
@@ -1421,6 +1420,141 @@ class LB:
             for j, comp_name in enumerate(comp_names):
                 print(f"  Component {j+1}: sypd={metrics[j]['sypd']:.3f}, chsy={metrics[j]['chsy']:.3f}")
             print(f"  Global: sypd={global_sypd:.3f}, chsy={global_chsy:.3f}, Score={score:.3f}, f*_std={score:.3f}, f*={unnormalized_objective:.3f}")
+
+        # Step 12: Create nprocs variations from optimal to better explore the space
+        # def create_variations(top_configs, min_step=14, n_variations=5):
+        #     """
+        #     Randomly create variations of the top configurations by adjusting nprocs
+        #     with a minimum step size. Keeps the total nprocs.
+        #     """
+        #     nprocs_variations = []
+        #     _, top_config_nprocs, _, _ = top_configs[mem]
+        #     for mem in range(n_variations):
+        #         _, nprocs, _, _ = top_configs[mem]
+        #     return
+        # def generate_variations(top_config_nprocs, min_step = 28, num_variations = self.nsamples):
+        #     _, top_config_nprocs, _, _ = top_configs[0] # Best candidate
+        #     n = len(top_config_nprocs)
+        #     if n < 2:
+        #         return []
+        #     total_procs = sum(top_config_nprocs)
+        #     variations = set()
+        #     original = tuple(top_config_nprocs)
+        #     attempts = 0
+        #     max_attempts = 1000  # safety to prevent infinite loop
+        #     while len(variations) < num_variations and attempts < max_attempts:
+        #         attempts += 1
+        #         config = list(top_config_nprocs)
+        #         i, j = random.randrange(n), random.randrange(n)
+        #         while j == i:
+        #             j = random.randrange(n)
+        #         max_k = (config[j] - 1) // min_step
+        #         if max_k < 1:
+        #             continue
+        #         k = random.randint(1, max_k)
+        #         delta = k * min_step
+        #         config[i] += delta
+        #         config[j] -= delta
+        #         if all(x >= 1 for x in config) and sum(config) == total_procs:
+        #             tup = tuple(config)
+        #             if tup != original:
+        #                 variations.add(tup)
+        #     return [list(t) for t in variations]
+        
+        # nprocs_variations = generate_variations(top_configs, min_step)
+        # print(f"Generated variations from top configuration:")
+        # print(nprocs_variations)
+
+        # def generate_variations(top_config_nprocs, min_step = 28, num_variations = self.nsamples):
+        #     n = len(top_config_nprocs)
+        #     if n < 2:
+        #         return []
+        #     total_procs = sum(top_config_nprocs)
+        #     variations = set()
+        #     original = tuple(top_config_nprocs)
+        #     attempts = 0
+        #     max_attempts = 1000
+        #     max_k_limit = 3
+        #     while len(variations) < num_variations and attempts < max_attempts:
+        #         attempts += 1
+        #         config = list(top_config_nprocs)
+        #         cum_deltas = [0] * n
+        #         inner_attempts = 0
+        #         max_inner = 50
+        #         while any(d == 0 for d in cum_deltas) and inner_attempts < max_inner:
+        #             inner_attempts += 1
+        #             i, j = random.randrange(n), random.randrange(n)
+        #             while j == i:
+        #                 j = random.randrange(n)
+        #             max_k_possible = (config[j] - 1) // min_step
+        #             max_k = min(max_k_limit, max_k_possible)
+        #             if max_k < 1:
+        #                 continue
+        #             k = random.randint(1, max_k)
+        #             delta = k * min_step
+        #             config[i] += delta
+        #             config[j] -= delta
+        #             cum_deltas[i] += delta
+        #             cum_deltas[j] -= delta
+        #         if all(d != 0 for d in cum_deltas):
+        #             tup = tuple(config)
+        #             if tup != original:
+        #                 variations.add(tup)
+        #     return [list(t) for t in variations]
+
+        def generate_variations(loads, min_step = 28, num_variations = self.nsamples):
+            """
+            Generates five variations of a processor load distribution, maintaining the total sum.
+    
+            The first variation is the original load distribution. The next four variations modify
+            at least half of the components by at least min_step processes, using randomized adjustments
+            to stay close to min_step. Variations ensure fairness by avoiding significant
+            decompensation, work in the integer domain, and prevent duplicates. The function
+            is adaptable to any input vector size >= 2.
+            
+            Args:
+                loads (list): List of integers representing processor loads.
+                min_step (int): Minimum change in load for variations.
+                num_variations (int): Number of variations to generate (members in Autosubmit).
+
+            Returns:
+                list: List of five load distribution variations, each preserving the total sum.
+            """
+            variations = [loads[:]]
+            seen = {tuple(loads)}
+            n = len(loads)
+            if n < 2:
+                return variations
+            while len(variations) < num_variations:
+                var = loads[:]
+                num_to_modify = max(2, (n + 1) // 2)  # At least half of components
+                indices = list(range(n))
+                random.shuffle(indices)
+                selected = indices[:num_to_modify]
+                delta = random.randint(min_step, min_step + max(1, min_step // 5))
+                # Ensure enough capacity to decrease
+                if all(var[j] >= delta for j in selected[:num_to_modify//2 + 1]):
+                    for j in selected[:num_to_modify//2 + 1]:
+                        var[j] -= delta
+                    for j in selected[num_to_modify//2 + 1:]:
+                        var[j] += delta
+                    t = tuple(var)
+                if t not in seen:
+                    seen.add(t)
+                    variations.append(var)
+            return variations
+    
+        _, top_config_nprocs, _, _ = top_configs[0] # Best candidate
+        nprocs_variations = generate_variations(top_config_nprocs, min_step)
+        print(f"Generated variations from top configuration:")
+        print(nprocs_variations)
+
+        # Store next test set in metrics
+        for mem in range(self.nsamples):
+            nprocs = nprocs_variations[mem]
+            for i, (nproc, component) in enumerate(zip(nprocs, self.component_names)):
+                self.metrics[self.ni][mem]["components"][component]["nproc"] = int(nproc)
+                print(f"self.metrics[self.ni]: {self.metrics[self.ni]}")
 
     def lb(self, sdate: str, expid: str, method: str = "function_fit", tts: float = 0.5, ets: float = 0.5, default_step: int = 112, step_fraction: float = 0.05, min_step: int = 14, sypd_variance_threshold: float = 0.05, max_nproc: int = 32*112) -> bool:
         """
@@ -1438,14 +1572,14 @@ class LB:
         print(f"\nStarting LB {method}")
         if method == "min_max":
             balanced = self.min_max_lb(default_step, min_step)
+        elif method == "function_fit":
+            balanced = self.function_fit(tts, ets, max_nproc, min_step)
         elif method == "sypd_flattener":
             balanced = self.sypd_flattener_lb(step_fraction, min_step)
         elif method == "cpl_cost_balancer":
             balanced = self.cpl_cost_balancer_lb(step_fraction, min_step)
         elif method == "regressor":
             balanced = self.regressor_lb()
-        elif method == "function_fit":
-            balanced = self.function_fit(tts, ets, max_nproc)
         else:
             raise NotValidMethod(f"{method} is not a valid lb method")
         print(f"Finished LB {method}\n")
@@ -1603,26 +1737,29 @@ if __name__ == "__main__":
     lb.load_metrics()
     
     config_fn = f"{args.rootdir}/auto_lb_workflow/config.yml"
-    with open(config_fn, encoding="utf8") as config_f:
-        config_df = yaml.safe_load(config_f)["auto_lb"]
-    
+    with open(config_fn, encoding="utf8") as file:
+        config_dt = yaml.safe_load(file)
+
+    auto_lb_df = config_dt["auto_lb"]
+    toy_model_df = config_dt["toy_model"]
+
     new_config_found = lb.lb(
         sdate=args.sdate,
         expid=args.expid,
-        method=config_df["lb_method"], 
-        tts=config_df["tts"], 
-        ets=1-config_df["tts"], 
-        max_nproc=config_df["auto_lb"]["max_nproc"]
-        # default_step=config_df["default_step"],
-        # step_fraction=config_df["step_fraction"], 
-        # min_step=config_df["min_step"],
-        # sypd_variance_threshold=config_df["sypd_variance_threshold"],
+        method=auto_lb_df["lb_method"], 
+        tts=auto_lb_df["tts"], 
+        ets=1-auto_lb_df["tts"], 
+        max_nproc=auto_lb_df["max_nproc"],
+        # default_step=auto_lb_df["default_step"],
+        # step_fraction=auto_lb_df["step_fraction"], 
+        min_step=auto_lb_df["min_step"],
+        # sypd_variance_threshold=auto_lb_df["sypd_variance_threshold"],
         )
     
     # if new_config_found:
     if ci < 4:
         print("Found a new configuration")
-        lb.create_new_jobs(args.expid)
+        lb.create_new_jobs(args.expid, toy_model_status = toy_model_df["status"])
         with open(current_lb_fn, "w", encoding="utf8") as current_lb_f:
             yaml.dump({"ci": ci + 1}, current_lb_f)
     else:

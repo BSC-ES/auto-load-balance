@@ -4,41 +4,41 @@
 
 # Global parameters
 global:
-  expid: a9mx
-  platform: bsc-marenostrum5
-  transfer: MN5_GLOGIN4
+  expid: a9bb
+  platform: marenostrum5
+  transfer: mn5_transfer_node
   modules: ESMValTool NCO
 
-toy-model:
-  status: false
-  job_id: 23102351
+toy_model:
+  status: true
+  job_id: 25632593
 
 # List of components
-# components:
-#   - ATMIFS
-#   - oceanx
-#   - lpjg
+components:
+  -  COMP1
+  -  COMP2
+  -  COMP3
 
 # Define components with initial scalability configuration
 scalability:
-  COMP1_IFS:
+  COMP1:
     - 224
     - 448
     - 672
     - 896
     - 1120
-  COMP2_NEMO:
+  COMP2:
     - 224
     - 448
     - 672
     - 896
     - 1120
-  # COMP3_LPJG:
-  #   - 5
-  #   - 10
-  #   - 15
-  #   - 20
-  #   - 25
+  COMP3:
+    - 224
+    - 448
+    - 672
+    - 896
+    - 1120
 
 # Prediction script configuration
 # prediction:
@@ -60,6 +60,6 @@ auto_lb:
   show_plots: true
   tts: 0.5
   # default_step: 112
-  # min_step: 14
+  min_step: 14
   # step_fraction: 0.05
   # sypd_variance_threshold: 0.01

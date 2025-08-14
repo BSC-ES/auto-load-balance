@@ -17,35 +17,36 @@ def get_parameters():
     abc
     """
     with open(f"auto_lb_workflow/config.yml", encoding="utf8") as file:
-        config_dt = yaml.safe_load(file)
+        config_df = yaml.safe_load(file)
 
     # global
-    global_dt = config_dt["global"]
-    expid = str(global_dt["expid"])
-    platform = str(global_dt["platform"])
-    transfer = str(global_dt["transfer"])
+    global_df = config_df["global"]
+    expid = str(global_df["expid"])
+    platform = str(global_df["platform"])
+    transfer = str(global_df["transfer"])
     root = f"/esarchive/autosubmit/{expid}"
 
-    toy_model_dt = config_dt["toy-model"]
-    toy_model_status = bool(toy_model_dt["status"])
-    toy_model_job_id = str(toy_model_dt["job_id"])
+    # toy model
+    toy_model_df = config_df["toy_model"]
+    toy_model_status = bool(toy_model_df["status"])
+    toy_model_job_id = str(toy_model_df["job_id"])
 
-    # components_dt = config_dt["components"]
-    # components = list(components_dt) # Components
+    # components_df = config_df["components"]
+    # components = list(components_df) # Components
 
     # scalability
-    scalability_dt = config_dt["scalability"]
-    scalability_components = list(scalability_dt.keys()) # Components
-    scalability_nprocs = list(scalability_dt.values()) # Configurations of processes to test
+    scalability_df = config_df["scalability"]
+    scalability_components = list(scalability_df.keys()) # Components
+    scalability_nprocs = list(scalability_df.values()) # Configurations of processes to test
 
     # components = scalability_components
     nprocs = scalability_nprocs
 
     # auto_lb
-    auto_lb_dt = config_dt["auto_lb"]
-    # related_expid = str(auto_lb_dt["related_expid"])
-    num_samples = int(auto_lb_dt["num_samples"])
-    max_lb_iterations = int(auto_lb_dt["max_lb_iterations"])
+    auto_lb_df = config_df["auto_lb"]
+    # related_expid = str(auto_lb_df["related_expid"])
+    num_samples = int(auto_lb_df["num_samples"])
+    max_lb_iterations = int(auto_lb_df["max_lb_iterations"])
 
     # Check correctness of config.yml
     ln = [len(_) for _ in nprocs]
@@ -54,8 +55,8 @@ def get_parameters():
     else:
         raise SizeError("Components do not have the same number of configutations to test. Check 'config.yml' -> scalability.") # Number of configurations of processes to test
 
-    # return expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_samples, max_lb_iterations
-    return expid, toy_model_status, platform, transfer, root, scalability_dt, scalability_components, nprocs, num_samples, max_lb_iterations
+    # return expid, toy_model_status, platform, transfer, root, scalability_df, components, nprocs, related_expid, num_samples, max_lb_iterations
+    return expid, toy_model_status, platform, transfer, root, scalability_df, scalability_components, nprocs, num_samples, max_lb_iterations
 
 def set_members_expdef_v3(expid, root, num_samples):
     """
@@ -187,7 +188,7 @@ def create_jobs_v3(expid, max_lb_iterations, num_samples, toy_model_status, plat
             nprocs_n = [
                 f"{sum(_[branch_iter] for _ in nprocs) + 15}",
                 f"total_nproc_{lb_iter}_{branch_iter}",
-                len(components) # only for toy-model
+                len(components) # only for toy_model
                 ]
 
             custom_directives = [
@@ -312,7 +313,7 @@ def create_jobs_v4(expid, max_lb_iterations, num_samples, toy_model_status, plat
             nprocs_n = [
                 sum(_[branch_iter] for _ in nprocs) + 15, # lb_iter = 0
                 f"total_nproc_{lb_iter}_{branch_iter}", # lb_iter > 0
-                len(components) # only for toy-model
+                len(components) # only for toy_model
                 ]
             platform_mask = [
                 platform,
@@ -412,7 +413,7 @@ def get_autosubmit_version(expid):
         autosubmit_configuration = configparser.ConfigParser()
         autosubmit_configuration.optionxform = str.lower # Make option names case-insensitive by converting them to lowercase
         autosubmit_configuration.read(f"conf/autosubmit_{expid}.conf")
-        version_3 = autosubmit_configuration['config']['autosubmit_version']
+        version_3 = autosubmit_configuration['config']['AUTOSUBMIT_VERSION']
         print(f"Autosubmit version 3 found: {version_3}")
     except:
         version_3 = False
@@ -429,6 +430,7 @@ def get_autosubmit_version(expid):
         raise SystemExit('Autosubmit version not found. Please check the configuration files.')
     
     version_str = version_3 if version_3 is not False else version_4
+    print(f"Using autosubmit version: {version_str}")
     version_tuple = tuple(x for x in version_str.split('.'))
 
     return version_tuple
@@ -438,8 +440,8 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         raise ArgsError("Wrong arguments given to the script.")
 
-    # expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, related_expid, num_samples, max_lb_iterations = get_parameters()
-    expid, toy_model_status, platform, transfer, root, scalability_dt, components, nprocs, num_samples, max_lb_iterations = get_parameters()
+    # expid, toy_model_status, platform, transfer, root, scalability_df, components, nprocs, related_expid, num_samples, max_lb_iterations = get_parameters()
+    expid, toy_model_status, platform, transfer, root, scalability_df, components, nprocs, num_samples, max_lb_iterations = get_parameters()
 
     # Create data folder if it does not exist
     data_path = f"{root}/auto_lb_workflow/data/"
@@ -452,13 +454,13 @@ if __name__ == "__main__":
 
     match autosubmit_version_major:
         case 3:
-            create_templates(data_path, scalability_dt)
+            create_templates(data_path, scalability_df)
             set_members_expdef_v3(expid, root, num_samples)
             create_jobs_v3(expid, max_lb_iterations, num_samples, toy_model_status, platform, transfer, root, components, nprocs)
             print(f"Jobs for ASv{autosubmit_version} created successfully. Check conf/jobs_{expid}.conf")
 
         case 4:
-            create_templates(data_path, scalability_dt)
+            create_templates(data_path, scalability_df)
             set_members_expdef_v4(expid, root)
             create_jobs_v4(expid, max_lb_iterations, num_samples, toy_model_status, platform, transfer, root, components, nprocs)
             print(f"Jobs for ASv{autosubmit_version} created successfully. Check conf/jobs_{expid}.conf")

@@ -98,8 +98,8 @@ function post_process_lucia_lite_logs() {
 
     # Extract values from auto_lb_workflow/config.yml
     config_file="${AUTOLBWORKFLOWDIR}/config.yml"
-    toy_model=$(grep -A 7 "toy-model:" $config_file | grep "status" | awk '{print $2}')
-    if [ "$toy_model" == "true" ]; then
+    toy_model=$(grep -A 7 "toy_model:" $config_file | grep "status" | awk '{print $2}')
+    if [ "$toy_model" == "true" ] || [ "$toy_model" == "True" ]; then
         inidata_target_dir=$lucia_target_dir/../inidata_${ci}_${member_n}
         mkdir --parents "${inidata_target_dir}"
         remote_dir_inidata=${HPCROOTDIR}/${SDATE}/$(printf 'fc%02d' "${member_n}")/inidata/
@@ -119,7 +119,7 @@ function post_process_lucia_lite_logs() {
         num_ts_print=128
 
         # If in Toy Model, create dimension 'toy_nprocs' so that Lucia uses processes defined in YAML instead of real procs
-        if [ "$toy_model" == "true" ]; then
+        if [ "$toy_model" == "true" ] || [ "$toy_model" == "True" ]; then
             # Specific timesteps for Toy Model
             ignore_init_ts=1
             ignore_end_ts=1
