@@ -1,2 +1,5 @@
 .tmp_dev/
 data*/
+.old/
+__pycache__
+*.pyc
