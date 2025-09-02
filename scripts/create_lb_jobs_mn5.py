@@ -441,13 +441,30 @@ class Autosubmit4(Common):
         Get the Autosubmit experiment ID from conf/expdef_*.yml.
         """
         expdef_file = glob.glob("conf/expdef_*.yml")[0]
-        expdef_configuration = ConfigParser(dict_type=CaseInsensitiveDict)
-        # expdef_configuration.optionxform = str.lower # Make option names case-insensitive by converting them to lowercase
-        expdef_configuration.read(expdef_file)
-        self.expid = expdef_configuration.get('DEFAULT', 'expid')
+        with open(expdef_file) as stream:
+            expdef_configuration = yaml.safe_load(stream)
+        
+        self.expid = expdef_configuration.get('DEFAULT').get('EXPID')
         self.root = f"/esarchive/autosubmit/{self.expid}"
 
-    def set_members_expdef_v4(expid, root):
+    def get_platforms(self):
+        """
+        Get platforms information.
+        'platform' from conf/expdef_*.yml
+        'transfer' from conf/jobs_*.yml
+        """
+        expdef_file = glob.glob("conf/expdef_*.yml")[0]
+        with open(expdef_file) as stream:
+            expdef_configuration = yaml.safe_load(stream)
+        
+        self.platform = expdef_configuration.get('DEFAULT').get('HPCARCH')
+
+        jobs_file = f"conf/jobs_{self.expid}.yml"
+        with open(jobs_file) as stream:
+            jobs_configuration = yaml.safe_load(stream)
+        self.transfer = jobs_configuration.get('JOBS').get('SYNCHRONIZE').get('PLATFORM')
+
+    def set_members_expdef(self):
         """
         Set the members for the experiment definition.
         In AS4, there must be as many members as max LB iterations defined in the config.yml.
@@ -456,7 +473,7 @@ class Autosubmit4(Common):
         yaml_formatting.preserve_quotes = True
         yaml_formatting.indent(mapping=2, sequence=4, offset=2)
 
-        expdef_file = f"{root}/conf/expdef_{expid}.yml"
+        expdef_file = f"{self.root}/conf/expdef_{self.expid}.yml"
         with open(expdef_file, 'r') as f:
             expdef_data = yaml_formatting.load(f)
 
@@ -465,7 +482,7 @@ class Autosubmit4(Common):
         with open(expdef_file, 'w') as f:
             yaml_formatting.dump(expdef_data, f)
 
-    def create_jobs_v4(expid, max_lb_iterations, num_samples, toy_model_status, platform, transfer, root, components, nprocs):
+    def create_jobs(self):
         """
         Create a template for the jobs.
         Write jobs configuration to a YAML file and create backup of existing config.
@@ -484,8 +501,8 @@ class Autosubmit4(Common):
             "templates/synchronize.sh",       # toy model
         ]
         jobs["JOBS"]["SYNCHRONIZE"] = {
-            "FILE": synchronize_template[1 if toy_model_status else 0],
-            "PLATFORM": transfer,
+            "FILE": synchronize_template[1 if self.parameters.toy_model_status else 0],
+            "PLATFORM": self.transfer,
             "DEPENDENCIES": "LOCAL_SETUP",
             "CHECK": True,
             "NOTIFY_ON": "FAILED",
@@ -494,17 +511,17 @@ class Autosubmit4(Common):
 
         # Populate REMOTE_SETUP
         remote_nprocs = [112, 1]
-        platform_mask = [platform, 'LOCAL']
+        platform_mask = [self.platform, 'LOCAL']
         remote_setup_template = [
             'templates/remote_setup.tmpl.sh configs/ece4_files/compilation_default.yml',  # ece4
             'templates/remote_setup_interactive.sh'       # toy model
         ]
         jobs["JOBS"]["REMOTE_SETUP"] = {
-            "FILE": remote_setup_template[1 if toy_model_status else 0],
-            "PLATFORM": platform_mask[1 if toy_model_status else 0],
+            "FILE": remote_setup_template[1 if self.parameters.toy_model_status else 0],
+            "PLATFORM": platform_mask[1 if self.parameters.toy_model_status else 0],
             "DEPENDENCIES": "SYNCHRONIZE",
             "WALLCLOCK": "8:00",
-            "PROCESSORS": remote_nprocs[1 if toy_model_status else 0],
+            "PROCESSORS": remote_nprocs[1 if self.parameters.toy_model_status else 0],
             "CHECK": True,
             "NOTIFY_ON": "FAILED",
             # "QUEUE": "gp_debug",
@@ -515,8 +532,8 @@ class Autosubmit4(Common):
         with open(f"{out_path}/nproc_config_0.yml", 'r') as f:
             nproc_config_0 = yaml.load(f)
 
-        for lb_iter in range(max_lb_iterations):
-            for branch_iter in range(num_samples):
+        for lb_iter in range(self.parameters.max_lb_iterations):
+            for branch_iter in range(self.parameters.num_samples):
             
                 # Set the number of procs for the first iteration and a placeholder for the rest
                 dependencies = [
@@ -524,12 +541,12 @@ class Autosubmit4(Common):
                     f"SIM_{lb_iter}_{branch_iter}-1 LOAD_BALANCE_{lb_iter-1}" # lb_iter > 0
                     ]
                 nprocs_n = [
-                    sum(_[branch_iter] for _ in nprocs) + 15, # lb_iter = 0
+                    sum(_[branch_iter] for _ in self.parameters.nprocs) + 15, # lb_iter = 0
                     f"total_nproc_{lb_iter}_{branch_iter}", # lb_iter > 0
-                    len(components) # only for toy_model
+                    len(self.parameters.components) # only for toy_model
                     ]
                 platform_mask = [
-                    platform,
+                    self.platform,
                     'LOCAL'
                     ]
                 sim_file = [
@@ -538,10 +555,10 @@ class Autosubmit4(Common):
                     ]
 
                 jobs["JOBS"][f"SIM_{lb_iter}_{branch_iter}"] = {
-                    "PROCESSORS": nprocs_n[2 if toy_model_status else 0 if lb_iter == 0 else 1],
+                    "PROCESSORS": nprocs_n[2 if self.parameters.toy_model_status else 0 if lb_iter == 0 else 1],
                     "DEPENDENCIES": dependencies[0 if lb_iter == 0 else 1],
-                    "FILE": sim_file[1 if toy_model_status else 0],
-                    "PLATFORM": platform_mask[1 if toy_model_status else 0],
+                    "FILE": sim_file[1 if self.parameters.toy_model_status else 0],
+                    "PLATFORM": platform_mask[1 if self.parameters.toy_model_status else 0],
                     "RUNNING": "chunk",
                     "WALLCLOCK": "02:00",
                     "CHECK": "on_submission",
@@ -550,20 +567,20 @@ class Autosubmit4(Common):
                 
                 # Populate component processes
                 if lb_iter == 0:
-                    for k in components:
+                    for k in self.parameters.components:
                         jobs["JOBS"][f"SIM_{lb_iter}_{branch_iter}"][f"{k}_NPROC"] = nproc_config_0[k][branch_iter]
                 elif lb_iter > 0:
-                    for k in components:
+                    for k in self.parameters.components:
                         jobs["JOBS"][f"SIM_{lb_iter}_{branch_iter}"][f"{k}_NPROC"] = f"{k}_{lb_iter}_{branch_iter}"
                 
 
 
         # Populate POST_LUCIA
-        for lb_iter in range(max_lb_iterations):
-            for branch_iter in range(num_samples):
+        for lb_iter in range(self.parameters.max_lb_iterations):
+            for branch_iter in range(self.parameters.num_samples):
                 jobs["JOBS"][f"POST_LUCIA_{lb_iter}_{branch_iter}"] = {
                     "DEPENDENCIES": f"SIM_{lb_iter}_{branch_iter}",
-                    "FILE": f"{root}/auto_lb_workflow/scripts/post_lucia.sh",
+                    "FILE": f"{self.root}/auto_lb_workflow/scripts/post_lucia.sh",
                     "RUNNING": "member",
                     "WALLCLOCK": "00:15",
                     "CHECK": True,
@@ -571,25 +588,18 @@ class Autosubmit4(Common):
                 }
 
         # Populate LOAD_BALANCE
-        for lb_iter in range(max_lb_iterations):
+        for lb_iter in range(self.parameters.max_lb_iterations):
             jobs["JOBS"][f"LOAD_BALANCE_{lb_iter}"] = {
-                "FILE": f"{root}/auto_lb_workflow/scripts/load_balance_launch.sh",
+                "FILE": f"{self.root}/auto_lb_workflow/scripts/load_balance_launch.sh",
                 # "DEPENDENCIES": f"""{[k for k in jobs if f"POST_LUCIA_{lb_iter}_" in k]}""".replace('[','').replace(']','').replace("'",'').replace(",",''),
-                "DEPENDENCIES": f"""{[f"POST_LUCIA_{lb_iter}_{branch_iter}" for branch_iter in range(num_samples)]}""".replace('[','').replace(']','').replace("'",'').replace(",",''),
+                "DEPENDENCIES": f"""{[f"POST_LUCIA_{lb_iter}_{branch_iter}" for branch_iter in range(self.parameters.num_samples)]}""".replace('[','').replace(']','').replace("'",'').replace(",",''),
                 "RUNNING": "once",
                 "SYNCHRONIZE": "member",
                 "PLATFORM": "LOCAL"
             }
             
-        # Make a backup of the previous conf/jobs*.yml
-        # try:
-        #     os.rename(f"conf/jobs_{expid}.yml", f"conf/jobs_{expid}.yml.bak")
-        #     print(f"Backup created for jobs_{expid}.yml.bak")
-        # except:
-        #     pass
-
         # Write the jobs to conf/jobs*.yml
-        with open(f"conf/jobs_{expid}.yml", 'w') as file:
+        with open(f"conf/jobs_{self.expid}.yml", 'w') as file:
             yaml.dump(jobs, file)
 
         sys.exit()
@@ -607,11 +617,7 @@ if __name__ == "__main__":
         case 4: autosubmit = Autosubmit4(parameters)
 
     autosubmit.get_expid()
-    print(f"expid {autosubmit.expid}")
-
     autosubmit.get_platforms()
-    print(f"platform {autosubmit.platform}")
-    print(f"transfer {autosubmit.transfer}")
 
     # Create data folder if it does not exist
     out_path = f"{autosubmit.root}/auto_lb_workflow/out/"
