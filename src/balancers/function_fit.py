@@ -8,11 +8,12 @@ from .base import BaseLoadBalancer
 
 class FittingFunctions:
     @staticmethod
-    def amdahls_law(n, ymax, p):
+    def amdahls_law(n, ymax, p, cont):
         """
         Amdahl's Law. Best for SYPD.
         """
-        return ymax / ((1 - p) + (p / n)) # TODO: contention?
+        # return ymax / ((1 - p) + (p / n))
+        return ymax / ((1 - p) + (p / n) + cont * n) # Amdahl's + Contention
 
     @staticmethod
     def exponential(n, a, b):
@@ -123,20 +124,48 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
 
             return w[0]*sypd_scaled + w[1]*chsy_scaled
 
+    # def random_search(self, scalers, tts, ets, min_nproc=112, max_nproc=3360, n_samples=1000):
+    #     total_nproc = max_nproc
+    #     configs = []
+
+    #     np.random.seed(42)
+    #     for _ in range(n_samples):
+    #         nprocs = []
+    #         remaining_nproc = total_nproc
+    #         for i in range(self.num_components - 1):
+    #             nproc = np.random.randint(min_nproc, remaining_nproc - (self.num_components - i - 1) * min_nproc + 1)
+    #             nprocs.append(nproc)
+    #             remaining_nproc -= nproc
+    #         nprocs.append(remaining_nproc)
+    #         if min(nprocs) >= min_nproc:
+    #             score = self.objective_function(nprocs, scalers, tts, ets)
+    #             sypd = min(self.interpolate_metrics(self.component_names[i], nproc)['sypd']
+    #                     for i, nproc in enumerate(nprocs))
+    #             chsy = sum(self.interpolate_metrics(self.component_names[i], nproc)['chsy']
+    #                     for i, nproc in enumerate(nprocs))
+    #             configs.append((score, nprocs, sypd, chsy))
+
+    #     configs.sort(reverse=True)
+    #     return configs
+    
     def random_search(self, scalers, tts, ets, min_nproc=112, max_nproc=3360, n_samples=1000):
-        total_nproc = max_nproc
         configs = []
 
         np.random.seed(42)
         for _ in range(n_samples):
             nprocs = []
-            remaining_nproc = total_nproc
+            remaining_nproc = max_nproc
             for i in range(self.num_components - 1):
-                nproc = np.random.randint(min_nproc, remaining_nproc - (self.num_components - i - 1) * min_nproc + 1)
+                # Allow allocation from min_nproc up to remaining_nproc
+                max_alloc = min(remaining_nproc - (self.num_components - i - 1) * min_nproc, remaining_nproc)
+                nproc = np.random.randint(min_nproc, max_alloc + 1) if max_alloc >= min_nproc else min_nproc
                 nprocs.append(nproc)
                 remaining_nproc -= nproc
-            nprocs.append(remaining_nproc)
-            if min(nprocs) >= min_nproc:
+            # Last component gets up to remaining_nproc, but at least min_nproc
+            nprocs.append(max(min_nproc, np.random.randint(min_nproc, remaining_nproc + 1)))
+            
+            # Verify constraints
+            if min(nprocs) >= min_nproc and sum(nprocs) <= max_nproc:
                 score = self.objective_function(nprocs, scalers, tts, ets)
                 sypd = min(self.interpolate_metrics(self.component_names[i], nproc)['sypd']
                         for i, nproc in enumerate(nprocs))
@@ -247,7 +276,7 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
             sypd = comp_df['sypd'].values
             chsy = comp_df['chsy'].values
 
-            popt_sypd, _ = curve_fit(self.amdahls_law, nproc, sypd, p0=[1e-6, 0.9])
+            popt_sypd, _ = curve_fit(self.amdahls_law, nproc, sypd, p0=[1e-6, 0.9, 0.001])
             popt_chsy, _ = curve_fit(self.exponential, nproc, chsy, p0=[1, 0.001])
 
             self.fit_params[comp_name] = {
@@ -271,7 +300,7 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
             sypd = comp_df['sypd'].values
             chsy = comp_df['chsy'].values
 
-            popt_sypd, _ = curve_fit(self.amdahls_law, nproc, sypd, p0=[1e-6, 0.9])
+            popt_sypd, _ = curve_fit(self.amdahls_law, nproc, sypd, p0=[1e-6, 0.9, 0.001])
             popt_chsy, _ = curve_fit(self.exponential, nproc, chsy, p0=[1, 0.001])
 
             self.fit_params[comp_name] = {
