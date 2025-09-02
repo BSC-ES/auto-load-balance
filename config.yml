@@ -4,14 +4,11 @@
 
 # Global parameters
 global:
-  expid: a9bb
-  platform: marenostrum5
-  transfer: mn5_transfer_node
   modules: ESMValTool pydantic NCO
 
 toy_model:
   status: true
-  job_id: 25885935
+  job_id: 26208285
 
 # List of components
 components:
@@ -58,7 +55,7 @@ auto_lb:
   lb_method: function_fit
   max_nproc: 3360
   show_plots: true
-  tts: 0.0
+  tts: 0.5
   min_step: 28
 
   default_step: 112
