@@ -160,7 +160,7 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
     def random_search(self, scalers, tts, ets, min_nproc=112, max_nproc=3360, n_samples=1000):
         configs = []
 
-        np.random.seed(42)
+        # np.random.seed(42)
         for _ in range(n_samples):
             nprocs = []
             remaining_nproc = max_nproc
@@ -329,7 +329,7 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
         }
 
         # Optimize: Multi-objective optimization with random search
-        self.top_configs = self.random_search(scalers, tts, ets, min_nprocs, max_nproc, n_samples=2500)
+        self.top_configs = self.random_search(scalers, tts, ets, min_nprocs, max_nproc, n_samples=5000)
         
         # Report results
         sypd_mean, sypd_std = df['sypd'].mean(), df['sypd'].std()
