@@ -30,7 +30,7 @@ class LoadBalancer:
     def _run_function_fit(self, config: Config) -> bool:
         from .balancers.function_fit import FunctionFitLoadBalancer
         lb = FunctionFitLoadBalancer(self)
-        return lb, lb.run(config.tts, 1 - config.tts, config.max_nproc, config.min_step)
+        return lb, lb.run(config.tts, 1 - config.tts, config.min_nproc, config.max_nproc, config.min_step)
 
     def _run_sypd_flattener(self, config: Config) -> bool:
         from .balancers.sypd_flattener import SypdFlattenerLoadBalancer

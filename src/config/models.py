@@ -1,5 +1,4 @@
 from pydantic import BaseModel
-from typing import Optional
 
 class Config(BaseModel):
     lb_method: str
@@ -8,6 +7,7 @@ class Config(BaseModel):
     step_fraction: float
     min_step: int
     sypd_variance_threshold: float
+    min_nproc: int
     max_nproc: int
 
 class ToyModelConfig(BaseModel):

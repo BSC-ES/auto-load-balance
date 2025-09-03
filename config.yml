@@ -8,7 +8,7 @@ global:
 
 toy_model:
   status: true
-  job_id: 26208285
+  job_id: 26543688
 
 # List of components
 components:
@@ -53,6 +53,7 @@ auto_lb:
   num_samples: 5
   max_lb_iterations: 15
   lb_method: function_fit
+  min_nproc: 112
   max_nproc: 3360
   show_plots: true
   tts: 0.5

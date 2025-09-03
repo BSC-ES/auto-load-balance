@@ -166,7 +166,7 @@ def main():
     print(f"Current load balancer iteration: {ci}")
 
     # TODO: define stopping criteria
-    if ci < 13 and balanced:
+    if ci < 5 and balanced:
         print("Found a new configuration")
         job_manager.create_new_jobs(args.expid)
         with current_lb_fn.open("w", encoding="utf8") as f:

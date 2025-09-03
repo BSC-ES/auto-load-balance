@@ -8,12 +8,18 @@ from .base import BaseLoadBalancer
 
 class FittingFunctions:
     @staticmethod
-    def amdahls_law(n, ymax, p, cont):
+    def amdahls_law(n, ymax, p, c):
         """
-        Amdahl's Law. Best for SYPD.
+        Amdahl's Law + contention. Best for SYPD.
         """
-        # return ymax / ((1 - p) + (p / n))
-        return ymax / ((1 - p) + (p / n) + cont * n) # Amdahl's + Contention
+        return ymax / ((1 - p) + (p / n) + c * (n - 1))
+        # TODO: move p0 here
+
+    # def amdahls_law(n, ymax, p):
+    #     """
+    #     Amdahl's Law. Best for SYPD.
+    #     """
+    #     return ymax / ((1 - p) + (p / n))
 
     @staticmethod
     def exponential(n, a, b):
@@ -104,16 +110,19 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
 
         return {'sypd': float(sypd), 'chsy': float(chsy)}
 
-    def objective_function(self, nprocs, scalers, tts, ets):
+    def objective_function(self, nprocs, scalers, tts, ets, min_nproc, max_nproc):
             """
             Compute the objective function value for a given configuration of nprocs.
             Set weights for SYPD and CHSY, and apply scaling.
             SYPD to be maximized (+), CHSY to be minimized (-).
             """
             w = [+tts, -ets] # Weights for [sypd, chsy]
-            if min(nprocs) < 100:
+            if min(nprocs) < min_nproc:
                 return -np.inf
-            
+
+            if max(nprocs) > max_nproc:
+                return -np.inf
+
             metrics = [self.interpolate_metrics(self.component_names[i], nproc) for i, nproc in enumerate(nprocs)]
             
             sypd_obj = min(m['sypd'] for m in metrics)
@@ -166,7 +175,7 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
             
             # Verify constraints
             if min(nprocs) >= min_nproc and sum(nprocs) <= max_nproc:
-                score = self.objective_function(nprocs, scalers, tts, ets)
+                score = self.objective_function(nprocs, scalers, tts, ets, min_nproc, max_nproc)
                 sypd = min(self.interpolate_metrics(self.component_names[i], nproc)['sypd']
                         for i, nproc in enumerate(nprocs))
                 chsy = sum(self.interpolate_metrics(self.component_names[i], nproc)['chsy']
@@ -241,18 +250,14 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
                 
         return variations
 
-    def run(self, tts, ets, max_nproc, min_step):
+    def run(self, tts, ets, min_nprocs, max_nproc, min_step, dataset = "auto_lb_workflow/out/simulation_data.csv"):
         """
         Use non-linear least squares to fit a function, f, to per-component data and interpolate.
         """
-        DATASET = f"{self.root_dir}/auto_lb_workflow/out/simulation_data.csv"
-        TARGET_VARIABLES = ["sypd", "chsy", "cpl_cost"]
-        MAX_NPROC = max_nproc
-        MIN_NPROC = 1 * 112
-        
+        dataset_absolute = f"{self.root_dir}/{dataset}"
 
         # Create individual tables for each component
-        df = pd.read_csv(DATASET)
+        df = pd.read_csv(dataset_absolute)
 
         # Identify component columns dynamically
         comp_columns = [col for col in df.columns if col.startswith('nproc_comp')]
@@ -276,9 +281,10 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
             sypd = comp_df['sypd'].values
             chsy = comp_df['chsy'].values
 
-            popt_sypd, _ = curve_fit(self.amdahls_law, nproc, sypd, p0=[1e-6, 0.9, 0.001])
-            popt_chsy, _ = curve_fit(self.exponential, nproc, chsy, p0=[1, 0.001])
-
+            popt_sypd, _ = curve_fit(self.amdahls_law, nproc, sypd, p0=[1e-2, 1, 1e-6])
+            popt_chsy, _ = curve_fit(self.exponential, nproc, chsy, p0=[1e-2, 1e-4])
+            print("POPT sypd", popt_sypd)
+            print("POPT chsy", popt_chsy)
             self.fit_params[comp_name] = {
                 'sypd': popt_sypd,
                 'chsy': popt_chsy,
@@ -300,8 +306,8 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
             sypd = comp_df['sypd'].values
             chsy = comp_df['chsy'].values
 
-            popt_sypd, _ = curve_fit(self.amdahls_law, nproc, sypd, p0=[1e-6, 0.9, 0.001])
-            popt_chsy, _ = curve_fit(self.exponential, nproc, chsy, p0=[1, 0.001])
+            popt_sypd, _ = curve_fit(self.amdahls_law, nproc, sypd, p0=[1e-2, 1, 1e-6])
+            popt_chsy, _ = curve_fit(self.exponential, nproc, chsy, p0=[1e-2, 1e-4])
 
             self.fit_params[comp_name] = {
                 'sypd': popt_sypd,
@@ -323,14 +329,14 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
         }
 
         # Optimize: Multi-objective optimization with random search
-        self.top_configs = self.random_search(scalers, tts, ets, MIN_NPROC, MAX_NPROC, n_samples=1000)
+        self.top_configs = self.random_search(scalers, tts, ets, min_nprocs, max_nproc, n_samples=2500)
         
         # Report results
         sypd_mean, sypd_std = df['sypd'].mean(), df['sypd'].std()
         chsy_mean, chsy_std = df['chsy'].mean(), df['chsy'].std()
 
         print(f"\nTop 5 Optimal Configurations:")
-        for i, (score, nprocs, sypd, chsy) in enumerate(self.top_configs[:5], 1):
+        for i, (score, nprocs, sypd, chsy) in enumerate(self.top_configs[:self.nsamples], 1):
             metrics = [self.interpolate_metrics(self.component_names[j], nproc) for j, nproc in enumerate(nprocs)]
             global_sypd = min(m['sypd'] for m in metrics)
             global_chsy = sum(m['chsy'] for m in metrics)
@@ -340,19 +346,28 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
             print(f"\nConfiguration {i} (nproc={nprocs}):")
             for j, comp_name in enumerate(self.component_names):
                 print(f"  Component {j+1}: sypd={metrics[j]['sypd']:.3f}, chsy={metrics[j]['chsy']:.3f}")
-            print(f"  Global: sypd={global_sypd:.3f}, chsy={global_chsy:.3f}, Score={score:.3f}, f*_std={score:.3f}, f*={unnormalized_objective:.3f}")
+            print(f"  Global: nprocs={sum(nprocs)}, sypd={global_sypd:.3f}, chsy={global_chsy:.3f}, Score=f*_std={score:.5f}, f*={unnormalized_objective:.3f}")
 
-        # Create nprocs variations from pivot optimal to better explore the space    
-        _, top_config_nprocs, _, _ = self.top_configs[0] # Best candidate
-        nprocs_variations = self.generate_variations(top_config_nprocs, min_step)
-        print(f"Generated variations from top configuration:")
-        print(nprocs_variations)
-
-        # Store next test set (variations) in metrics
+        # Store optimal in metrics
         for mem in range(self.nsamples):
-            nprocs = nprocs_variations[mem]
+            score, nprocs, sypd, chsy = self.top_configs[mem]
             for i, (nproc, component) in enumerate(zip(nprocs, self.component_names)):
                 self.metrics[self.ni][mem]["components"][component]["nproc"] = int(nproc)
+        # print(f"self.metrics[self.ni]: {self.metrics[self.ni]}")
+
+        #  - OR -
+
+        # Create nprocs variations from pivot optimal to better explore the space    
+        # _, top_config_nprocs, _, _ = self.top_configs[0] # Best candidate
+        # nprocs_variations = self.generate_variations(top_config_nprocs, min_step)
+        # print(f"\nGenerated variations from top configuration:")
+        # print(nprocs_variations)
+
+        # Store next test set (variations) in metrics
+        # for mem in range(self.nsamples):
+        #     nprocs = nprocs_variations[mem]
+        #     for i, (nproc, component) in enumerate(zip(nprocs, self.component_names)):
+        #         self.metrics[self.ni][mem]["components"][component]["nproc"] = int(nproc)
                 # print(f"self.metrics[self.ni]: {self.metrics[self.ni]}")
         
         found_new_config = True
