@@ -67,7 +67,7 @@ if __name__ == "__main__":
         nsamples = 5,
         nchunks = 2,
         root_dir = "/esarchive/autosubmit/a9bb/auto_lb_workflow/test",
-        dataset = "simulation_data_1.csv",
+        dataset = "simulation_data_2.csv",
         ci = 0,
         component_names = ['COMP1','COMP2','COMP3'],
         autosubmit_version_major = 3

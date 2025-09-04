@@ -26,6 +26,9 @@ NSAMPLES=$(grep -Po '(?<=num_samples: ).*' "${AUTOLBWORKFLOWDIR}/config.yml")
 # Load current iteration
 CI=0
 
+# Create output directory
+mkdir -p "${AUTOLBWORKFLOWDIR}/test/auto_lb_workflow/out"
+
 # Change to project root directory
 # cd "${AUTOLBWORKFLOWDIR}"
 
