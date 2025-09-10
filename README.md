@@ -140,6 +140,26 @@ auto_lb:
   sypd_variance_threshold: 0.01
 ```
 
+### If using the Toy Model, decide the number of components
+
+Generate the component data and communication template for the number of components that you need.
+
+[Instructions](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model#usage)
+
+Set `config.yml` accordingly.
+
+### If using the Toy Model, parameterize the individual components with real simulation conditions
+
+To simulate the Toy Model with less-deterministic conditions similar to that of a real coupled model, change the value of `noise`, `irregular_ts_freq`, and `parallel_fraction`.
+
+| Parameter           | Description                                                                                              | Range                 | Default value that deactivates condition | Recommended value |
+|---------------------|----------------------------------------------------------------------------------------------------------|-----------------------|------------------------------------------|-------------------|
+| `noise`             | Simulates variability by adding a ± random noise limit to the SYPD obtained from the scalability curve.    | `[0.0, 1.0]`          | `0.0`                                    | `0.1`             |
+| `irregular_ts_freq` | Simulates synchronizations by adding the frequency at which a timestep will take x5 longer than usual.   | `[0, run_length_sec]` | `0`                                      | `5`               |
+| `parallel_fraction` | Simulates Amdahl's Law by defining a parallel fraction to scale slower as number of processors increase. | `[0.0, 1.0]`          | `1.0`                                    | `0.9999`          |
+
+Set these values for each component on `proj/toy-model/sources/ece3-toy-model/COMP*_toy_model.yaml`.
+
 ### Create the jobs
 
 Run the script to create the jobs and dependencies for the auto-scalability workflow in MareNostrum 5.
