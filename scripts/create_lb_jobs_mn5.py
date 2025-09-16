@@ -358,7 +358,7 @@ class Autosubmit3(Common):
                     ]
 
                 nprocs_n = [
-                    f"{sum(_[branch_iter] for _ in self.parameters.nprocs) + 15}",
+                    f"{sum(_[branch_iter] for _ in self.parameters.nprocs) + 10}",
                     f"total_nproc_{lb_iter}_{branch_iter}",
                     len(self.parameters.components) # only for toy_model
                     ]
@@ -497,17 +497,28 @@ class Autosubmit4(Common):
         
         # Populate SYNCHRONIZE
         synchronize_template = [
-            "templates/synchronize.tmpl.sh platforms/%DEFAULT.HPCARCH%/environment.sh unit_tests/utils.sh platforms/common_functions.sh platforms/%DEFAULT.HPCARCH%/functions.sh",  # ece4
+            # "templates/synchronize.tmpl.sh platforms/%DEFAULT.HPCARCH%/environment.sh unit_tests/utils.sh platforms/common_functions.sh platforms/%DEFAULT.HPCARCH%/functions.sh",  # ece4 (old)
+            "templates/synchronize.tmpl.sh platforms/%DEFAULT.HPCARCH%/environment.sh unit_tests/utils.sh platforms/common_functions.sh platforms/%DEFAULT.HPCARCH%/functions.sh platforms/%DEFAULT.HPCARCH%/exp_configs.yml configs/ece4_files/base_config.yml configs/ece4_files/nml_config.yml",  # ece4 (with auto-lb support)
             "templates/synchronize.sh",       # toy model
         ]
         jobs["JOBS"]["SYNCHRONIZE"] = {
             "FILE": synchronize_template[1 if self.parameters.toy_model_status else 0],
+            "WALLCLOCK": "0:30",
             "PLATFORM": self.transfer,
-            "DEPENDENCIES": "LOCAL_SETUP",
-            "CHECK": True,
-            "NOTIFY_ON": "FAILED",
-            "WALLCLOCK": "0:30"
+            "RUNNING": "once",
+            "PROCESSORS": 1,
         }
+
+        # Populate CONFIG_SETUP, only if toy_model is False
+        if not self.parameters.toy_model_status:
+            jobs["JOBS"]["CONFIG_SETUP"] = {
+                "FILE": "templates/config_setup.tmpl.sh",
+                "DEPENDENCIES": "SYNCHRONIZE",
+                "RUNNING": "member",
+                "WALLCLOCK": "00:30",
+                "PLATFORM": self.transfer,
+                "PROCESSORS": 1,
+            }
 
         # Populate REMOTE_SETUP
         remote_nprocs = [112, 1]
@@ -518,14 +529,10 @@ class Autosubmit4(Common):
         ]
         jobs["JOBS"]["REMOTE_SETUP"] = {
             "FILE": remote_setup_template[1 if self.parameters.toy_model_status else 0],
-            "PLATFORM": platform_mask[1 if self.parameters.toy_model_status else 0],
             "DEPENDENCIES": "SYNCHRONIZE",
-            "WALLCLOCK": "8:00",
+            "WALLCLOCK": "2:00",
+            "RUNNING": "once",
             "PROCESSORS": remote_nprocs[1 if self.parameters.toy_model_status else 0],
-            "CHECK": True,
-            "NOTIFY_ON": "FAILED",
-            # "QUEUE": "gp_debug",
-            "QUEUE": "gp_bsces"
         }
 
         # Populate SIM
@@ -537,11 +544,11 @@ class Autosubmit4(Common):
             
                 # Set the number of procs for the first iteration and a placeholder for the rest
                 dependencies = [
-                    f"REMOTE_SETUP SIM_0_{branch_iter}-1", # lb_iter = 0
+                    f"CONFIG_SETUP REMOTE_SETUP SIM_0_{branch_iter}-1", # lb_iter = 0
                     f"SIM_{lb_iter}_{branch_iter}-1 LOAD_BALANCE_{lb_iter-1}" # lb_iter > 0
                     ]
                 nprocs_n = [
-                    sum(_[branch_iter] for _ in self.parameters.nprocs) + 15, # lb_iter = 0
+                    sum(_[branch_iter] for _ in self.parameters.nprocs) + 10, # lb_iter = 0
                     f"total_nproc_{lb_iter}_{branch_iter}", # lb_iter > 0
                     len(self.parameters.components) # only for toy_model
                     ]
@@ -550,7 +557,8 @@ class Autosubmit4(Common):
                     'LOCAL'
                     ]
                 sim_file = [
-                    'templates/sim.tmpl.sh platforms/%DEFAULT.HPCARCH%/exp_configs.yml configs/ece4_files/base_config.yml configs/ece4_files/nml_config.yml',  # ece4
+                    # 'templates/sim.tmpl.sh platforms/%DEFAULT.HPCARCH%/exp_configs.yml configs/ece4_files/base_config.yml configs/ece4_files/nml_config.yml',  # ece4
+                    'templates/sim.tmpl.sh',  # ece4
                     'templates/sim_interactive.sh',           # toy model
                     ]
 
@@ -572,8 +580,10 @@ class Autosubmit4(Common):
                 elif lb_iter > 0:
                     for k in self.parameters.components:
                         jobs["JOBS"][f"SIM_{lb_iter}_{branch_iter}"][f"{k}_NPROC"] = f"{k}_{lb_iter}_{branch_iter}"
-                
 
+                # Populate XIOS processes, only if not using toy model
+                if not self.parameters.toy_model_status:
+                    jobs["JOBS"][f"SIM_{lb_iter}_{branch_iter}"][f"XIOS_NPROC"] = 1 # TODO: make it configurable
 
         # Populate POST_LUCIA
         for lb_iter in range(self.parameters.max_lb_iterations):
@@ -601,8 +611,6 @@ class Autosubmit4(Common):
         # Write the jobs to conf/jobs*.yml
         with open(f"conf/jobs_{self.expid}.yml", 'w') as file:
             yaml.dump(jobs, file)
-
-        sys.exit()
 
 
 if __name__ == "__main__":
