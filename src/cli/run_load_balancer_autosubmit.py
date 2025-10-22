@@ -70,7 +70,20 @@ def get_autosubmit_version(expid: str) -> int:
         version_tuple = tuple(x for x in version_str.split('.'))
         return int(version_tuple[0])
 
-def extract_data_from_lucia_logs(dataset, target_variables, log_pattern: str):
+def extract_data_from_lucia_logs(dataset, target_variables, log_pattern: str, config_fn: Path):
+    # Load config to get components mapping
+    with config_fn.open("r", encoding="utf8") as f:
+        config = yaml.safe_load(f)
+    components = config.get("components", [])
+    name_to_comp_label = {}
+    for comp_entry in components:
+        if isinstance(comp_entry, dict) and len(comp_entry) == 1:
+            comp_label, comp_name = next(iter(comp_entry.items()))
+            name_to_comp_label[comp_name.lower()] = comp_label.lower()  # e.g., 'openifs' -> 'comp1'
+
+    print(components)
+    print(name_to_comp_label)
+    
     # Find all table.csv files
     csv_files = glob.glob(log_pattern)
     
@@ -81,21 +94,25 @@ def extract_data_from_lucia_logs(dataset, target_variables, log_pattern: str):
             # Read the CSV file
             df = pd.read_csv(file_path)
             
-            # Get rows for components (exclude 'Coupled')
-            comp_df = df[df['component_name'].str.startswith('COMP')]
+            # Get rows for components (exclude 'Coupled') - use mapping instead of 'COMP' prefix
+            comp_df = df[df['component_name'] != 'Coupled']
             coupled_df = df[df['component_name'] == 'Coupled']
             
             if comp_df.empty or coupled_df.empty:
                 continue
                 
-            # Extract data for all COMP rows
+           # Extract data for all component rows using mapping
             row_data = {}
             for _, row in comp_df.iterrows():
-                comp_name = row['component_name'].lower()
-                row_data[f"nproc_{comp_name}"] = row['nproc']
-                row_data[f"sypd_{comp_name}"] = row['sypd']
-                row_data[f"chsy_{comp_name}"] = row['chsy']
-                row_data[f"cpl_cost_{comp_name}"] = row['cpl_cost']
+                comp_name_lower = row['component_name'].lower()
+                if comp_name_lower in name_to_comp_label:
+                    comp_label = name_to_comp_label[comp_name_lower]
+                    row_data[f"nproc_{comp_label}"] = row['nproc']
+                    row_data[f"sypd_{comp_label}"] = row['sypd']
+                    row_data[f"chsy_{comp_label}"] = row['chsy']
+                    row_data[f"cpl_cost_{comp_label}"] = row['cpl_cost']
+                else:
+                    print(f"Warning: Component '{comp_name_lower}' not found in config mapping")
             
             # Add target variables from Coupled row
             for target in target_variables:
@@ -139,19 +156,19 @@ def main():
         ci=ci,
         autosubmit_version_major=autosubmit_version_major
         )
+    
+    config_fn = Path(args.rootdir) / "auto_lb_workflow/config.yml"
+    config, toy_model = ConfigManager.load_config(config_fn)
 
     # TODO: move logic to load_balancer.py (suspend, ...?)
     lb.load_metrics()
     extract_data_from_lucia_logs(
         dataset = Path(args.rootdir) / "auto_lb_workflow/out/simulation_data.csv",
         target_variables = ["sypd", "chsy", "cpl_cost"],
-        log_pattern = str(Path(args.rootdir) / "auto_lb_workflow/out/logs/load_balance/lucia_logs_*_*_*/lucia_lite_results/table.csv") # Posix -> str for glob compatibility
+        log_pattern = str(Path(args.rootdir) / "auto_lb_workflow/out/logs/load_balance/lucia_logs_*_*_*/lucia_lite_results/table.csv"), # Posix -> str for glob compatibility
+        config_fn = config_fn  # Pass config path for mapping
         )
-
-
-    config_fn = Path(args.rootdir) / "auto_lb_workflow/config.yml"
-    config, toy_model = ConfigManager.load_config(config_fn)
-
+    
     balanced = lb.run(
         sdate=args.sdate,
         expid=args.expid,

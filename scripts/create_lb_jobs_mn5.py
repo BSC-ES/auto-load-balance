@@ -590,7 +590,7 @@ class Autosubmit4(Common):
             for branch_iter in range(self.parameters.num_samples):
                 jobs["JOBS"][f"POST_LUCIA_{lb_iter}_{branch_iter}"] = {
                     "DEPENDENCIES": f"SIM_{lb_iter}_{branch_iter}",
-                    "FILE": f"{self.root}/auto_lb_workflow/scripts/post_lucia.sh",
+                    "FILE": "../../auto_lb_workflow/scripts/post_lucia.sh",
                     "RUNNING": "member",
                     "WALLCLOCK": "00:15",
                     "CHECK": True,
@@ -600,7 +600,7 @@ class Autosubmit4(Common):
         # Populate LOAD_BALANCE
         for lb_iter in range(self.parameters.max_lb_iterations):
             jobs["JOBS"][f"LOAD_BALANCE_{lb_iter}"] = {
-                "FILE": f"{self.root}/auto_lb_workflow/scripts/load_balance_launch.sh",
+                "FILE": "../../auto_lb_workflow/scripts/load_balance_launch_as4.sh",
                 # "DEPENDENCIES": f"""{[k for k in jobs if f"POST_LUCIA_{lb_iter}_" in k]}""".replace('[','').replace(']','').replace("'",'').replace(",",''),
                 "DEPENDENCIES": f"""{[f"POST_LUCIA_{lb_iter}_{branch_iter}" for branch_iter in range(self.parameters.num_samples)]}""".replace('[','').replace(']','').replace("'",'').replace(",",''),
                 "RUNNING": "once",

@@ -3,6 +3,8 @@ import pandas as pd
 from pathlib import Path
 from typing import List, Dict
 
+import sys
+
 def dictionary_pointer(dictionary, address):
     """
     Creates or retrieves a dictionary section based on the provided address.
@@ -52,7 +54,6 @@ class MetricsManager:
         with config_file.open("r", encoding="utf8") as nproc_config_f:
             components_config_0 = yaml.safe_load(nproc_config_f)
         self.component_names = list(components_config_0.keys())
-        print("AA", self.component_names)
 
         # Initialize metrics structure
         self.metrics = [
@@ -116,13 +117,19 @@ class MetricsManager:
                                     self.metrics[it][mem]["max_cpl_component"] = component
                                     max_cpl_cost = component_dict["cpl_cost"]
 
-                if it == self.ci:
-                    mem_max_component = self.metrics[it][mem]["max_cpl_component"]
-                    mem_max_cpl_cost = self.metrics[it][mem]["components"][mem_max_component]["cpl_cost"]
-                    mem_min_component = self.metrics[it][mem]["min_cpl_component"]
-                    mem_min_cpl_cost = self.metrics[it][mem]["components"][mem_min_component]["cpl_cost"]
-                    print(f"{mem}: Max cpl cost component: {mem_max_component} with {mem_max_cpl_cost}")
-                    print(f"{mem}: Min cpl cost component: {mem_min_component} with {mem_min_cpl_cost}")
+                # if it == self.ci:
+                #     mem_max_component = self.metrics[it][mem]["max_cpl_component"]
+                #     print(self.metrics)
+                #     print(f"it {it}")
+                #     print(f"mem {mem}")
+                #     print(f"mem_max_component {mem_max_component}")
+                #     print(f"mem_max_component = self.metrics[it][mem] {self.metrics[it][mem]}")
+                #     sys.exit()
+                #     mem_max_cpl_cost = self.metrics[it][mem]["components"][mem_max_component]["cpl_cost"]
+                #     mem_min_component = self.metrics[it][mem]["min_cpl_component"]
+                #     mem_min_cpl_cost = self.metrics[it][mem]["components"][mem_min_component]["cpl_cost"]
+                #     print(f"{mem}: Max cpl cost component: {mem_max_component} with {mem_max_cpl_cost}")
+                #     print(f"{mem}: Min cpl cost component: {mem_min_component} with {mem_min_cpl_cost}")
 
     def save_results(self, elements) -> None:
         """

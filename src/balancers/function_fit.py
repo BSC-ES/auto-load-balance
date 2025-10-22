@@ -6,6 +6,8 @@ import matplotlib.pyplot as plt
 from sklearn.preprocessing import StandardScaler
 from .base import BaseLoadBalancer
 
+import sys
+
 class FittingFunctions:
     @staticmethod
     def amdahls_law(n, ymax, p, c):
@@ -255,6 +257,7 @@ class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
         Use non-linear least squares to fit a function, f, to per-component data and interpolate.
         """
         dataset_absolute = f"{self.root_dir}/{dataset}"
+        print(f"dataset_absolute {dataset_absolute}")
 
         # Create individual tables for each component
         df = pd.read_csv(dataset_absolute)
