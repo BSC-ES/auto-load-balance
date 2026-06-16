@@ -4,3 +4,4 @@
 [submodule "lucia-alternative"]
 	path = deps/lucia-alternative
 	url = https://earth.bsc.es/gitlab/ces/hpc-for-es-team/lucia-alternative.git
+	branch = master
