@@ -36,14 +36,33 @@ def exponential(n: float, coefficient: float, exponent: float) -> float:
     return coefficient * np.exp(exponent * n)
 
 
-def fit_models(rows: list[dict[str, str]], components: list[str]):
+def outlier_members(rows: list[dict[str, str]], components: list[str]) -> set[str]:
+    """Exclude a run only when every balanced component regresses together."""
+    members = sorted({row["member"] for row in rows if row["component_name"] in components}, key=int)
+    if len(members) < 4:
+        return set()
+    excluded = set()
+    for member in members[3:]:
+        previous = [item for item in members if int(item) < int(member)]
+        regressed = []
+        for component in components:
+            current = next(row for row in rows if row["member"] == member and row["component_name"] == component)
+            history = [row for row in rows if row["member"] in previous and row["component_name"] == component]
+            regressed.append(float(current["sypd"]) < .85 * max(float(row["sypd"]) for row in history) and float(current["chsy"]) > 1.25 * min(float(row["chsy"]) for row in history))
+        if all(regressed):
+            excluded.add(member)
+    return excluded
+
+
+def fit_models(rows: list[dict[str, str]], components: list[str], excluded: set[str] | None = None):
+    excluded = excluded or set()
     try:
         from scipy.optimize import curve_fit
     except ModuleNotFoundError as exc:
         raise RuntimeError("function_fit requires scipy in the AutoLB execution environment") from exc
     models = {}
     for component in components:
-        data = [row for row in rows if row["component_name"].lower() == component]
+        data = [row for row in rows if row["component_name"].lower() == component and row["member"] not in excluded]
         if len({row["nproc"] for row in data}) < 3:
             raise ValueError(f"function_fit needs at least three distinct measurements for {component}")
         nproc = [float(row["nproc"]) for row in data]
@@ -104,7 +123,7 @@ def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[
     }
     bottleneck = min(components, key=lambda component: float(latest[component]["sypd"]))
     donor = next(component for component in components if component != bottleneck)
-    ranks = {component: int(latest[component]["nproc"]) for component in components}
+    ranks = {component: build_packing(config, config.scalability.max_nodes).ranks[component] for component in components}
     bottleneck_cost = config.configuration.oifs.omp_num_threads if bottleneck == "oifs" else 1
     donor_cost = config.configuration.oifs.omp_num_threads if donor == "oifs" else 1
     step = 112
@@ -120,23 +139,24 @@ def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[
 
 
 def random_candidate_space(config, models, samples: int):
-    maximum = build_packing(config, config.scalability.max_nodes)
-    available = sum(maximum.cores.get(component, 0) for component in config.components.balanced)
+    """Sample valid allocations over the full node range for Pareto observability."""
     rng = random.Random(config.balancing.optimizer_random_seed)
     evaluated = []
     for _ in range(samples):
-        oifs = rng.randrange(config.scalability.max_nodes, available // config.configuration.oifs.omp_num_threads)
+        nodes = rng.randint(config.scalability.min_nodes, config.scalability.max_nodes)
+        capacity = build_packing(config, nodes)
+        available = sum(capacity.cores.get(component, 0) for component in config.components.balanced)
+        oifs = rng.randrange(nodes, available // config.configuration.oifs.omp_num_threads)
         nemo = available - oifs * config.configuration.oifs.omp_num_threads
         allocation = {"oifs": oifs, "nemo": nemo}
         try:
-            build_packing(config, config.scalability.max_nodes, allocation)
+            build_packing(config, nodes, allocation)
         except PackingError:
             continue
         evaluated.append((allocation, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
     return evaluated
 
-
-def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, iteration: int, config) -> None:
+def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config) -> None:
     """Write fit curves, complete random-search Pareto space, and measured workflow scores."""
     import matplotlib.pyplot as plt
     from matplotlib.gridspec import GridSpec
@@ -152,11 +172,14 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     predicted = []
     for column, component in enumerate(components):
         data = [row for row in rows if row["component_name"] == component]
-        x = np.array([float(row["nproc"]) for row in data])
-        sypd, chsy = np.array([float(row["sypd"]) for row in data]), np.array([float(row["chsy"]) for row in data])
+        clean = [row for row in data if row["member"] not in excluded]
+        outliers = [row for row in data if row["member"] in excluded]
+        x = np.array([float(row["nproc"]) for row in clean])
+        sypd, chsy = np.array([float(row["sypd"]) for row in clean]), np.array([float(row["chsy"]) for row in clean])
         curve_x = np.linspace(max(1, x.min() * .7), max(x.max() * 1.45, max(candidate[component] for candidate in candidates) * 1.05), 250)
         for axis, values, fitted, title, ylabel, color in ((fit_axes[0][column], sypd, amdahl(curve_x, *models[component][0]), "throughput", "SYPD", "#2878b5"), (fit_axes[1][column], chsy, exponential(curve_x, *models[component][1]), "core-hours", "CHSY", "#c44e52")):
             axis.scatter(x, values, color="#111111", label="measured")
+            if outliers: axis.scatter([float(row["nproc"]) for row in outliers], [float(row["sypd"] if ylabel == "SYPD" else row["chsy"]) for row in outliers], color="#c44e52", marker="x", s=55, label="excluded outlier")
             axis.plot(curve_x, fitted, color=color, label="fit")
             for index, candidate in enumerate(candidates):
                 value = amdahl(candidate[component], *models[component][0]) if ylabel == "SYPD" else exponential(candidate[component], *models[component][1])
@@ -183,7 +206,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
     allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=False); allocation_axis.grid(alpha=.2)
     coupled = {int(row["member"]): row for row in rows if row["component_name"] == "coupled"}
-    metrics = list(coupled.values())
+    metrics = [row for member, row in coupled.items() if str(member) not in excluded]
     def norm(value, key, high=True):
         values = [float(row[key]) for row in metrics]; span = max(values) - min(values)
         score = .5 if not span else (value - min(values)) / span
@@ -192,7 +215,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     for index, member in enumerate(sorted(coupled)):
         row = coupled[member]
         score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
-        box = FancyBboxPatch((index + .08, .18), .84, .54, boxstyle="round,pad=.03", facecolor=plt.cm.RdYlGn(score), edgecolor="none")
+        box = FancyBboxPatch((index + .08, .18), .84, .54, boxstyle="round,pad=.03", facecolor=plt.cm.RdYlGn(score), edgecolor="#c44e52" if str(member) in excluded else "none", linewidth=2)
         workflow_axis.add_patch(box)
         workflow_axis.text(index + .5, .45, f"SIM {member}\nSYPD {float(row['sypd']):.1f} · CHSY {float(row['chsy']):.0f}\nscore {score:.2f}", ha="center", va="center", fontsize=9)
         if index: workflow_axis.annotate("", (index + .06, .45), (index - .06, .45), arrowprops={"arrowstyle": "->", "color": "#555"})
@@ -225,12 +248,14 @@ def main() -> None:
     dataset = workflow / "out" / "measurements.csv"
     with dataset.open(newline="", encoding="utf8") as stream:
         rows = list(csv.DictReader(stream))
-    models = fit_models(rows, config.components.balanced)
+    excluded = outlier_members(rows, config.components.balanced)
+    models = fit_models(rows, config.components.balanced, excluded)
+    fit_rows = [row for row in rows if row["member"] not in excluded]
     if args.iteration == 0:
-        candidates = first_iteration_candidates(config, rows)
+        candidates = first_iteration_candidates(config, fit_rows)
     else:
         candidates = candidate_ranks(config, models, config.balancing.optimizer_samples)
-    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), args.iteration, config)
+    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), excluded, args.iteration, config)
     packing_dir = workflow / "out" / "autosubmit" / "packings"
     result = []
     for member, ranks in enumerate(candidates):
