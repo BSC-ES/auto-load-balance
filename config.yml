@@ -1,46 +1,50 @@
-# 
-# Auto-Lb Workflow Configuration
-# 
+# Auto-LB Workflow Configuration
 
-# Global parameters
-global:
+# EC-Earth components present in this model configuration
+components:
+  balanced:
+    - oifs
+    - nemo
+  unbalanced:
+    - rnfm
+    - xios
+
+# OpenIFS OpenMP threads
+configuration:
+  oifs:
+    omp_num_threads: 4
+
+# MareNostrum 5 platform configuration
+platform:
+  cores_per_node: 112
+
+# MN5 nodepacking rules (units: nprocs)
+packing_rules:
+  layout: heterogeneous
+  per_node:
+    xios: 1
+    idle: 1
+  once:
+    rnfm: 1
+
+# Scalability phase
+scalability:
+  members: 5
+  min_nodes: 4
+  max_nodes: 20
+
+# Balancing phase
+balancing:
+  members: 3
+  iterations: 2
+  method: function_fit
+  tts: 0.75
+  ets: auto
+  optimizer_samples: 5000
+  optimizer_random_seed: 42
+
+env:
   modules: ESMValTool pydantic NCO
 
-toy_model:
-  status: false
-  job_id: 26543688
-
-# List of components
-components:
-  -  COMP1: OpenIFS
-  -  COMP2: oceanx
-
-# Define components with initial scalability configuration
-scalability:
-  COMP1:
-    - 224
-    - 448
-    - 672
-    - 896
-    - 1120
-  COMP2:
-    - 224
-    - 448
-    - 672
-    - 896
-    - 1120
-
-# Auto Load-Balance configuration
-auto_lb:
-  # related_expid: a90u
-  num_samples: 5
-  max_lb_iterations: 10
-  lb_method: function_fit
-  min_nproc: 112
-  max_nproc: 2240
-  show_plots: true
-  tts: 0.75
-  min_step: 28
-  default_step: 112
-  step_fraction: 0.05
-  sypd_variance_threshold: 0.01
+dev:
+  toy_model: false

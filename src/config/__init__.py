@@ -1,3 +1,4 @@
-# src/config/__init__.py
 from .config_manager import ConfigManager
-from .models import Config, ToyModelConfig
+from .models import WorkflowConfig
+
+__all__ = ["ConfigManager", "WorkflowConfig"]
