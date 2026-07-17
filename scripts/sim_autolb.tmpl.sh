@@ -34,7 +34,7 @@ create_config() {
         *) echo "Unsupported chunk unit: ${chunksizeunit}" >&2; return 2 ;;
     esac
     enddate=$(date -u -d "${startdate} + $(( nchunks * chunksize )) ${chunksizeunit}" +%Y%m%d)
-    printf '%b\n' "- base.context:\n    experiment:\n      base_dir: '\173\173se.cli.cwd\175\175/../..'\n      run_dir: '\173\173scratch\175\175/${startdate}/${member}/runtime_${tasktype}'\n      schedule:\n        all: !rrule >\n          DTSTART:${startdate}\n          RRULE:FREQ=${frequency};UNTIL=${enddate};INTERVAL=${chunksize}\n        nlegs: 1\n    job:\n      oifs:\n        omp_num_threads: %AUTOLB_OIFS_THREADS%\n        omp_stacksize: \"64M\"\n      groups: ${AUTOLB_GROUPS}"
+    printf '%b\n' "- base.context:\n    experiment:\n      base_dir: '\173\173se.cli.cwd\175\175/../..'\n      run_dir: '\173\173scratch\175\175/${startdate}/${member}/runtime_${tasktype}'\n      schedule:\n        all: !rrule >\n          DTSTART:${startdate}\n          RRULE:FREQ=${frequency};UNTIL=${enddate};INTERVAL=${chunksize}\n        nlegs: 1\n    job:\n      cores_per_task:\n        oifs: %AUTOLB_OIFS_THREADS%\n        nemo: 1\n        xios: 1\n        rnfm: 1\n      oifs:\n        omp_num_threads: %AUTOLB_OIFS_THREADS%\n        omp_stacksize: \"64M\"\n      groups: ${AUTOLB_GROUPS}"
 }
 
 cd "${EXP_ROOTDIR}"
@@ -43,12 +43,9 @@ configure_environment
 source "./LOG_${EXPID}/utils_SYNCHRONIZE"
 cd ecearth4/scripts/runtime
 
-# Dynamic YAML group values can reach Jinja as mixed scalar types. Sorting by
-# component name is deterministic and keeps hostfile/taskset ordering aligned.
-sed -i 's/|items|sort(attribute=0)|sort(attribute=1,reverse=true)/|items|sort(attribute=0)/' templates/slurm/wrapper-hostfile.j2 templates/slurm/wrapper-taskset.sh.j2
-sed -i '/{% macro cpu_number(name, threads, base, cpu) -%}/a{% set threads = threads|int %}' templates/slurm/wrapper-taskset.sh.j2
-sed -i '/{% macro cpu_range(name, threads, base, cpu, use_hyperthreads, cores_per_node) -%}/a{% set threads = threads|int %}' templates/slurm/wrapper-taskset.sh.j2
-sed -i '/{%     for component, omp_num_threads in job.cores_per_task/a{%       set omp_num_threads = omp_num_threads|int %}' templates/slurm/wrapper-taskset.sh.j2
+# Reset prior SIM-local edits, then keep the taskset wrapper in this SIM's
+# rundir. slurm-wrapper-taskset remains the sole geometry mechanism.
+git -C ../.. checkout -- scripts/runtime/templates/slurm/wrapper-hostfile.j2 scripts/runtime/templates/slurm/wrapper-taskset.sh.j2
 sed -i 's|dst: taskset.sh|dst: "{{experiment.run_dir}}/taskset.sh"|' scriptlib/setup-slurm-wrapper-taskset.yml
 
 # ScriptEngine's base.command loses stdout from scontrol on MN5. Materialize

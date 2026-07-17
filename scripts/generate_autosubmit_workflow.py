@@ -179,9 +179,14 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         for member in range(config.balancing.members):
             task = f"SIM_BALANCING_{iteration}_{member}"
             packing_path = packing_dir / f"balancing_{iteration}_{member}.yml"
+            template_path = template_dir / f"{task.lower()}.tmpl.sh"
+            template_path.write_text(
+                base_sim_template.replace("%AUTOLB_OIFS_THREADS%", str(config.configuration.oifs.omp_num_threads)),
+                encoding="utf8",
+            )
             jobs[task] = merge_job(
                 existing_jobs.get(task),
-                sim_job("../../auto_lb_workflow/scripts/sim_autolb.tmpl.sh", packing_path, balancing_processors, load_balance),
+                sim_job(f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh", packing_path, balancing_processors, load_balance),
             )
             post_name = f"POST_LUCIA_BALANCING_{iteration}_{member}"
             post_template = template_dir / f"{post_name.lower()}.tmpl.sh"
