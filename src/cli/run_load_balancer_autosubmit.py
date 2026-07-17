@@ -1,199 +1,137 @@
-import argparse
-from pathlib import Path
-import yaml
-import os
-import subprocess
-import configparser
-import glob
-import pandas as pd
-from ..main import LoadBalancer
-from ..config.config_manager import ConfigManager
-from ..core.exceptions import ConfigError
-from ..jobs.job_manager import JobManager
-import sys
+"""Generate valid measured-data-driven AutoLB candidates for one Autosubmit iteration."""
+from __future__ import annotations
 
-def parse_args():
-    """Parse command-line arguments for the load balancer."""
-    parser = argparse.ArgumentParser(
-        description="Auto Load-Balancer: A tool developed at BSC to balance coupled EC-Earth experiments"
-    )
-    parser.add_argument('--expid', type=str, default='', help='Autosubmit EXPID')
-    parser.add_argument('--nchunks', type=str, default='', help='Autosubmit NCHUNKS')
-    parser.add_argument('--nsamples', type=str, default='', help='NSAMPLES (ex-members)')
-    parser.add_argument('--sdate', type=str, default='', help='Autosubmit SDATE')
-    parser.add_argument('--hpcuser', type=str, default='', help='Autosubmit HPCUSER')
-    parser.add_argument('--hpchost', type=str, default='', help='Autosubmit HPCHOST')
-    parser.add_argument('--hpcrootdir', type=str, default='', help='Autosubmit HPCROOTDIR')
-    parser.add_argument('--rootdir', type=str, default='', help='Autosubmit ROOTDIR')
-    parser.add_argument('--model', type=str, default='', help='Autosubmit MODEL')
+import argparse
+import base64
+import subprocess
+import csv
+import math
+from pathlib import Path
+import random
+
+import yaml
+
+from ..config.config_manager import ConfigManager
+from ..packing import PackingError, build_packing
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rootdir", required=True, type=Path)
+    parser.add_argument("--hpc-user", default="")
+    parser.add_argument("--hpc-host", default="")
+    parser.add_argument("--hpc-root", default="")
+    parser.add_argument("--iteration", required=True, type=int)
+    parser.add_argument("--expid", default="")
     return parser.parse_args()
 
-def validate_args(args):
-    """Validate command-line arguments."""
-    if not args.expid:
-        raise ValueError("EXPID is required")
-    if not Path(args.rootdir).exists():
-        raise ValueError(f"Root directory {args.rootdir} does not exist")
+
+def amdahl(n: float, ymax: float, parallel: float, contention: float) -> float:
+    return ymax / ((1 - parallel) + parallel / n + contention * (n - 1))
+
+
+def exponential(n: float, coefficient: float, exponent: float) -> float:
+    return coefficient * math.exp(exponent * n)
+
+
+def fit_models(rows: list[dict[str, str]], components: list[str]):
     try:
-        int(args.nsamples)
-        int(args.nchunks)
-    except ValueError:
-        raise ValueError("NSAMPLES and NCHUNKS must be integers")
-    return args
+        from scipy.optimize import curve_fit
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("function_fit requires scipy in the AutoLB execution environment") from exc
+    models = {}
+    for component in components:
+        data = [row for row in rows if row["component_name"].lower() == component]
+        if len({row["nproc"] for row in data}) < 3:
+            raise ValueError(f"function_fit needs at least three distinct measurements for {component}")
+        nproc = [float(row["nproc"]) for row in data]
+        sypd = [float(row["sypd"]) for row in data]
+        chsy = [float(row["chsy"]) for row in data]
+        sypd_parameters, _ = curve_fit(amdahl, nproc, sypd, p0=[max(sypd), 0.9, 1e-6], maxfev=20000)
+        chsy_parameters, _ = curve_fit(exponential, nproc, chsy, p0=[max(min(chsy), 1e-6), 1e-6], maxfev=20000)
+        models[component] = (sypd_parameters, chsy_parameters)
+    return models
 
-def get_autosubmit_version(expid: str) -> int:
-        """Detect Autosubmit version from configuration files."""
-        absolute_path = f"/esarchive/autosubmit/{expid}/"
-        version_3 = None
-        version_4 = None
 
-        try:
-            autosubmit_config = configparser.ConfigParser()
-            autosubmit_config.optionxform = str.lower
-            autosubmit_config.read(f"{absolute_path}/conf/autosubmit_{expid}.conf")
-            print(autosubmit_config)
-            version_3 = autosubmit_config['config']['autosubmit_version']
-        except:
-            version_3 = False
-
-        try:
-            with open(f"{absolute_path}/conf/version.yml", "r") as f:
-                version_yaml = yaml.safe_load(f)
-            version_4 = version_yaml.get("CONFIG", {}).get("AUTOSUBMIT_VERSION", None)
-        except:
-            version_4 = False
-
-        if version_3 is False and version_4 is False:
-            raise ConfigError("Autosubmit version not found. Please check the configuration files.")
-
-        version_str = version_3 if version_3 is not False else version_4
-        version_tuple = tuple(x for x in version_str.split('.'))
-        return int(version_tuple[0])
-
-def extract_data_from_lucia_logs(dataset, target_variables, log_pattern: str, config_fn: Path):
-    # Load config to get components mapping
-    with config_fn.open("r", encoding="utf8") as f:
-        config = yaml.safe_load(f)
-    components = config.get("components", [])
-    name_to_comp_label = {}
-    for comp_entry in components:
-        if isinstance(comp_entry, dict) and len(comp_entry) == 1:
-            comp_label, comp_name = next(iter(comp_entry.items()))
-            name_to_comp_label[comp_name.lower()] = comp_label.lower()  # e.g., 'openifs' -> 'comp1'
-
-    print(components)
-    print(name_to_comp_label)
-    
-    # Find all table.csv files
-    csv_files = glob.glob(log_pattern)
-    
-    all_data = []
-
-    for file_path in csv_files:
-        try:
-            # Read the CSV file
-            df = pd.read_csv(file_path)
-            
-            # Get rows for components (exclude 'Coupled') - use mapping instead of 'COMP' prefix
-            comp_df = df[df['component_name'] != 'Coupled']
-            coupled_df = df[df['component_name'] == 'Coupled']
-            
-            if comp_df.empty or coupled_df.empty:
-                continue
-                
-           # Extract data for all component rows using mapping
-            row_data = {}
-            for _, row in comp_df.iterrows():
-                comp_name_lower = row['component_name'].lower()
-                if comp_name_lower in name_to_comp_label:
-                    comp_label = name_to_comp_label[comp_name_lower]
-                    row_data[f"nproc_{comp_label}"] = row['nproc']
-                    row_data[f"sypd_{comp_label}"] = row['sypd']
-                    row_data[f"chsy_{comp_label}"] = row['chsy']
-                    row_data[f"cpl_cost_{comp_label}"] = row['cpl_cost']
-                else:
-                    print(f"Warning: Component '{comp_name_lower}' not found in config mapping")
-            
-            # Add target variables from Coupled row
-            for target in target_variables:
-                row_data[target] = coupled_df[target].iloc[0]
-            
-            all_data.append(row_data)
-
-        except Exception as e: # TODO: Improve error handling
-            print(f"Error processing {file_path}: {e}")
+def candidate_ranks(config, models, samples: int) -> list[dict[str, int]]:
+    maximum = build_packing(config, config.scalability.max_nodes)
+    available = sum(maximum.cores.get(component, 0) for component in config.components.balanced)
+    if set(config.components.balanced) != {"oifs", "nemo"}:
+        raise ValueError("the MN5 function_fit candidate generator currently supports balanced oifs and nemo")
+    rng = random.Random(config.balancing.optimizer_random_seed)
+    evaluated = []
+    for _ in range(samples):
+        oifs_ranks = rng.randrange(1, available // config.configuration.oifs.omp_num_threads)
+        nemo_ranks = available - oifs_ranks * config.configuration.oifs.omp_num_threads
+        if nemo_ranks <= 0:
             continue
-    
-    # Create final dataframe
-    result_df = pd.DataFrame(all_data)
-    result_df.to_csv(dataset, index=False)
+        allocation = {"oifs": oifs_ranks, "nemo": nemo_ranks}
+        try:
+            build_packing(config, config.scalability.max_nodes, allocation)
+        except PackingError:
+            continue
+        sypd = min(amdahl(allocation[name], *models[name][0]) for name in allocation)
+        chsy = sum(exponential(allocation[name], *models[name][1]) for name in allocation)
+        evaluated.append((allocation, sypd, chsy))
+    if not evaluated:
+        raise ValueError("no packable optimizer candidates were generated")
+    min_sypd, max_sypd = min(item[1] for item in evaluated), max(item[1] for item in evaluated)
+    min_chsy, max_chsy = min(item[2] for item in evaluated), max(item[2] for item in evaluated)
+    scored = []
+    for allocation, sypd, chsy in evaluated:
+        sypd_score = 1 if max_sypd == min_sypd else (sypd - min_sypd) / (max_sypd - min_sypd)
+        chsy_score = 1 if max_chsy == min_chsy else 1 - (chsy - min_chsy) / (max_chsy - min_chsy)
+        scored.append((config.balancing.tts * sypd_score + config.ets * chsy_score, allocation, sypd, chsy))
+    unique = []
+    seen = set()
+    for result in sorted(scored, reverse=True, key=lambda item: item[0]):
+        key = tuple(sorted(result[1].items()))
+        if key not in seen:
+            unique.append(result)
+            seen.add(key)
+        if len(unique) == config.balancing.members:
+            return [item[1] for item in unique]
+    raise ValueError("optimizer did not produce enough distinct candidates")
 
-def remove_runtime_directories(hpcuser, hpchost, hpcrootdir, sdate, nsamples):
-    """
-    Remove HPC runtime directories for all members
-    """
-    for mem in range(nsamples):
-        subprocess.run(
-            f"""ssh {hpcuser}@{hpchost} "rm -rf {hpcrootdir}/{sdate}/fc{int(mem):02d}/runtime" """,
-            shell=True, check=True, capture_output=True
-        )
+def materialize_remote_groups(packing, task: str, hpc_user: str, hpc_host: str, hpc_root: str, local_dir: Path) -> None:
+    if not (hpc_user and hpc_host and hpc_root):
+        return
+    groups = yaml.safe_dump(packing.groups, default_flow_style=True).strip()
+    encoded = base64.b64encode(groups.encode()).decode()
+    script = local_dir / f"{task}.sh"
+    script.write_text(f"AUTOLB_GROUPS=\"$(printf %s {encoded} | base64 --decode)\"\n", encoding="utf8")
+    remote_dir = f"{hpc_root}/auto_lb/packings"
+    host = f"{hpc_user}@{hpc_host}"
+    subprocess.run(["ssh", host, "mkdir", "-p", remote_dir], check=True)
+    subprocess.run(["scp", str(script), f"{host}:{remote_dir}/{script.name}"], check=True)
 
-def main():
-    args = validate_args(parse_args())
-    autosubmit_version_major = get_autosubmit_version(args.expid)
-    print(f"Current working directory: {os.getcwd()}")
-    print(f"Creating jobs for autosubmit version: {autosubmit_version_major}")
 
-    current_lb_fn = Path(args.rootdir) / "auto_lb_workflow/out/current_iteration.yml"
-    with current_lb_fn.open("r", encoding="utf8") as f:
-        ci = yaml.safe_load(f)['ci']
-    print(f"Current load balancer iteration: {ci}")
 
-    lb = LoadBalancer(
-        nsamples=int(args.nsamples),
-        nchunks=int(args.nchunks),
-        root_dir=args.rootdir,
-        ci=ci,
-        autosubmit_version_major=autosubmit_version_major
-        )
-    
-    config_fn = Path(args.rootdir) / "auto_lb_workflow/config.yml"
-    config, toy_model = ConfigManager.load_config(config_fn)
+def main() -> None:
+    args = parse_args()
+    root = args.rootdir.resolve()
+    workflow = root / "auto_lb_workflow"
+    config = ConfigManager.load_config(workflow / "config.yml")
+    if args.iteration < 0 or args.iteration >= config.balancing.iterations:
+        raise ValueError(f"iteration must be in [0, {config.balancing.iterations})")
+    dataset = workflow / "out" / "measurements.csv"
+    with dataset.open(newline="", encoding="utf8") as stream:
+        rows = list(csv.DictReader(stream))
+    models = fit_models(rows, config.components.balanced)
+    candidates = candidate_ranks(config, models, config.balancing.optimizer_samples)
+    packing_dir = workflow / "out" / "autosubmit" / "packings"
+    result = []
+    for member, ranks in enumerate(candidates):
+        packing = build_packing(config, config.scalability.max_nodes, ranks)
+        path = packing_dir / f"balancing_{args.iteration}_{member}.yml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yaml.safe_dump(packing.as_dict(), sort_keys=False), encoding="utf8")
+        materialize_remote_groups(packing, f"SIM_BALANCING_{args.iteration}_{member}", args.hpc_user, args.hpc_host, args.hpc_root, packing_dir)
+        result.append({"member": member, "ranks": ranks, "packing": str(path), "predicted_sypd": None, "predicted_chsy": None})
+    output = workflow / "out" / f"candidates_{args.iteration}.yml"
+    output.write_text(yaml.safe_dump({"iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
+    print(f"Generated {len(result)} packable candidates for iteration {args.iteration}")
 
-    # TODO: move logic to load_balancer.py (suspend, ...?)
-    lb.load_metrics()
-    extract_data_from_lucia_logs(
-        dataset = Path(args.rootdir) / "auto_lb_workflow/out/simulation_data.csv",
-        target_variables = ["sypd", "chsy", "cpl_cost"],
-        log_pattern = str(Path(args.rootdir) / "auto_lb_workflow/out/logs/load_balance/lucia_logs_*_*_*/lucia_lite_results/table.csv"), # Posix -> str for glob compatibility
-        config_fn = config_fn  # Pass config path for mapping
-        )
-    
-    balanced = lb.run(
-        sdate=args.sdate,
-        expid=args.expid,
-        config=config,
-        toy_model=toy_model,
-        method=config.lb_method
-        )
-
-    job_manager = JobManager(autosubmit_version_major, lb.root_dir, lb.nsamples, lb.nchunks, lb.metrics, lb.component_names, ci)
-
-    print("balanced:", balanced)
-    print(f"Current load balancer iteration: {ci}")
-
-    # TODO: define stopping criteria
-    if ci < 5 and balanced:
-        print("Found a new configuration")
-        job_manager.create_new_jobs(args.expid)
-        with current_lb_fn.open("w", encoding="utf8") as f:
-            yaml.dump({"ci": ci + 1}, f)
-    else:
-        print("Not possible to find new configurations in any of the members")
-        job_manager.set_jobs_as_suspended(args.sdate, args.expid)
-
-    # Remove HPC runtime directories for all members
-    remove_runtime_directories(args.hpcuser, args.hpchost, args.hpcrootdir, args.sdate, int(args.nsamples))
 
 if __name__ == "__main__":
     main()
