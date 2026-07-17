@@ -95,6 +95,53 @@ def candidate_ranks(config, models, samples: int) -> list[dict[str, int]]:
             return [item[1] for item in unique]
     raise ValueError("optimizer did not produce enough distinct candidates")
 
+def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[str, int]]:
+    """Directly transfer cores from the faster component to the observed bottleneck."""
+    components = config.components.balanced
+    latest = {
+        component: max((row for row in rows if row["component_name"] == component), key=lambda row: int(row["nproc"]))
+        for component in components
+    }
+    bottleneck = min(components, key=lambda component: float(latest[component]["sypd"]))
+    donor = next(component for component in components if component != bottleneck)
+    ranks = {component: int(latest[component]["nproc"]) for component in components}
+    bottleneck_cost = config.configuration.oifs.omp_num_threads if bottleneck == "oifs" else 1
+    donor_cost = config.configuration.oifs.omp_num_threads if donor == "oifs" else 1
+    step = 112
+    candidates = []
+    for multiplier in range(1, config.balancing.members + 1):
+        moved = multiplier * step
+        donor_ranks = ranks[donor] - moved // donor_cost
+        bottleneck_ranks = ranks[bottleneck] + moved // bottleneck_cost
+        allocation = {**ranks, donor: donor_ranks, bottleneck: bottleneck_ranks}
+        build_packing(config, config.scalability.max_nodes, allocation)
+        candidates.append(allocation)
+    return candidates
+
+
+def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], iteration: int) -> None:
+    import matplotlib.pyplot as plt
+
+    components = ["oifs", "nemo"]
+    fig, axes = plt.subplots(2, 2, figsize=(10, 7), constrained_layout=True)
+    for component in components:
+        data = [row for row in rows if row["component_name"] == component]
+        axes[0, 0].plot([int(row["nproc"]) for row in data], [float(row["sypd"]) for row in data], "o-", label=component)
+        axes[0, 1].plot([int(row["nproc"]) for row in data], [float(row["chsy"]) for row in data], "o-", label=component)
+    axes[0, 0].set(title="Measured throughput", xlabel="MPI ranks", ylabel="SYPD")
+    axes[0, 1].set(title="Measured core-hours", xlabel="MPI ranks", ylabel="CHSY")
+    labels = [f"C{i}" for i in range(len(candidates))]
+    axes[1, 0].bar(labels, [candidate["oifs"] * 4 for candidate in candidates], label="oifs cores")
+    axes[1, 0].bar(labels, [candidate["nemo"] for candidate in candidates], bottom=[candidate["oifs"] * 4 for candidate in candidates], label="nemo cores")
+    axes[1, 0].set(title="Directed candidate allocations", ylabel="cores")
+    axes[1, 1].axis("off")
+    bottleneck = min(components, key=lambda component: float(max((row for row in rows if row["component_name"] == component), key=lambda row: int(row["nproc"]))["sypd"]))
+    axes[1, 1].text(0, .8, f"Observed bottleneck: {bottleneck.upper()}\nCandidates transfer cores to the bottleneck.\nFit is deferred until mixed-allocation data exists.", fontsize=12)
+    for axis in axes[0]: axis.legend(frameon=False)
+    axes[1, 0].legend(frameon=False)
+    fig.savefig(workflow / "out" / f"diagnostics_{iteration}.png", dpi=160)
+    plt.close(fig)
+
 def materialize_remote_groups(packing, task: str, hpc_user: str, hpc_host: str, hpc_root: str, local_dir: Path) -> None:
     if not (hpc_user and hpc_host and hpc_root):
         return
@@ -119,8 +166,12 @@ def main() -> None:
     dataset = workflow / "out" / "measurements.csv"
     with dataset.open(newline="", encoding="utf8") as stream:
         rows = list(csv.DictReader(stream))
-    models = fit_models(rows, config.components.balanced)
-    candidates = candidate_ranks(config, models, config.balancing.optimizer_samples)
+    if args.iteration == 0:
+        candidates = first_iteration_candidates(config, rows)
+    else:
+        models = fit_models(rows, config.components.balanced)
+        candidates = candidate_ranks(config, models, config.balancing.optimizer_samples)
+    write_diagnostics(workflow, rows, candidates, args.iteration)
     packing_dir = workflow / "out" / "autosubmit" / "packings"
     result = []
     for member, ranks in enumerate(candidates):
