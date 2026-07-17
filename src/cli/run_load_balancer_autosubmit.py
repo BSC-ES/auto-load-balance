@@ -207,18 +207,29 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=False); allocation_axis.grid(alpha=.2)
     coupled = {int(row["member"]): row for row in rows if row["component_name"] == "coupled"}
     metrics = [row for member, row in coupled.items() if str(member) not in excluded]
+    component_rows = {(int(row["member"]), row["component_name"]): row for row in rows}
     def norm(value, key, high=True):
         values = [float(row[key]) for row in metrics]; span = max(values) - min(values)
         score = .5 if not span else (value - min(values)) / span
         return score if high else 1 - score
-    workflow_axis.set(title="Measured workflow: scalability SIM performance score", xlim=(0, max(1, len(coupled))), ylim=(0, 1)); workflow_axis.axis("off")
-    for index, member in enumerate(sorted(coupled)):
-        row = coupled[member]
-        score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
-        box = FancyBboxPatch((index + .08, .18), .84, .54, boxstyle="round,pad=.03", facecolor=plt.cm.RdYlGn(score), edgecolor="#c44e52" if str(member) in excluded else "none", linewidth=2)
+    width = max(len(coupled), len(candidates))
+    workflow_axis.set(title="Workflow performance and assigned MPI resources", xlim=(0, width), ylim=(0, 2)); workflow_axis.axis("off")
+    def job_box(x, y, title, detail, color, edge="none"):
+        box = FancyBboxPatch((x + .06, y + .12), .88, .66, boxstyle="round,pad=.03", facecolor=color, edgecolor=edge, linewidth=2)
         workflow_axis.add_patch(box)
-        workflow_axis.text(index + .5, .45, f"SIM {member}\nSYPD {float(row['sypd']):.1f} · CHSY {float(row['chsy']):.0f}\nscore {score:.2f}", ha="center", va="center", fontsize=9)
-        if index: workflow_axis.annotate("", (index + .06, .45), (index - .06, .45), arrowprops={"arrowstyle": "->", "color": "#555"})
+        workflow_axis.text(x + .5, y + .45, title + "\n" + detail, ha="center", va="center", fontsize=8.5)
+    for member in sorted(coupled):
+        row = coupled[member]
+        oifs = int(component_rows[(member, "oifs")]["nproc"])
+        nemo = int(component_rows[(member, "nemo")]["nproc"])
+        score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
+        job_box(member, 1, f"SIM_SCALABILITY_{member}", f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI · score {score:.2f}", plt.cm.RdYlGn(score), "#c44e52" if str(member) in excluded else "none")
+    for member, candidate in enumerate(candidates):
+        packing = build_packing(config, config.scalability.max_nodes, candidate)
+        total = sum(packing.ranks.values())
+        job_box(member, .05, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {total} MPI · planned", "#d9e7f5")
+    workflow_axis.text(-.08, 1.45, "Scalability", rotation=90, va="center", fontsize=10, weight="bold")
+    workflow_axis.text(-.08, .5, "Balancing", rotation=90, va="center", fontsize=10, weight="bold")
     for axis in [*fit_axes[0], *fit_axes[1], pareto_axis, allocation_axis]: axis.spines[["top", "right"]].set_visible(False)
     fig.savefig(workflow / "out" / f"diagnostics_{iteration}.png", dpi=180)
     fig.savefig(workflow / "out" / f"diagnostics_{iteration}.svg")
