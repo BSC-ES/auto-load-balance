@@ -36,23 +36,35 @@ def exponential(n: float, coefficient: float, exponent: float) -> float:
     return coefficient * np.exp(exponent * n)
 
 
-def outlier_members(rows: list[dict[str, str]], components: list[str]) -> set[str]:
-    """Exclude a run only when every balanced component regresses together."""
-    members = sorted({row["member"] for row in rows if row["component_name"] in components}, key=int)
-    if len(members) < 4:
-        return set()
-    excluded = set()
-    for member in members[3:]:
-        previous = [item for item in members if int(item) < int(member)]
-        regressed = []
-        for component in components:
-            current = next(row for row in rows if row["member"] == member and row["component_name"] == component)
-            history = [row for row in rows if row["member"] in previous and row["component_name"] == component]
-            regressed.append(float(current["sypd"]) < .85 * max(float(row["sypd"]) for row in history) and float(current["chsy"]) > 1.25 * min(float(row["chsy"]) for row in history))
-        if all(regressed):
-            excluded.add(member)
-    return excluded
+SampleKey = tuple[str, str, str, str]
 
+
+def sample_key(row: dict[str, str]) -> SampleKey:
+    """Identity of one measured run; member numbers repeat across phases."""
+    return tuple(str(row[name]) for name in ("phase", "iteration", "member", "chunk"))  # type: ignore[return-value]
+
+
+def outlier_members(rows: list[dict[str, str]], components: list[str]) -> set[SampleKey]:
+    """Exclude only whole scalability samples where all components regress."""
+    grouped: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+    for row in rows:
+        if row["phase"] == "scalability" and row["component_name"] in components:
+            grouped.setdefault((row["phase"], row["iteration"], row["chunk"]), []).append(row)
+    excluded: set[SampleKey] = set()
+    for group in grouped.values():
+        members = sorted({row["member"] for row in group}, key=int)
+        if len(members) < 4:
+            continue
+        for member in members[3:]:
+            previous = {item for item in members if int(item) < int(member)}
+            regressed = []
+            for component in components:
+                current = next(row for row in group if row["member"] == member and row["component_name"] == component)
+                history = [row for row in group if row["member"] in previous and row["component_name"] == component]
+                regressed.append(float(current["sypd"]) < .85 * max(float(row["sypd"]) for row in history) and float(current["chsy"]) > 1.25 * min(float(row["chsy"]) for row in history))
+            if all(regressed):
+                excluded.add(sample_key(current))
+    return excluded
 
 def fit_models(rows: list[dict[str, str]], components: list[str], excluded: set[str] | None = None):
     excluded = excluded or set()
@@ -62,7 +74,7 @@ def fit_models(rows: list[dict[str, str]], components: list[str], excluded: set[
         raise RuntimeError("function_fit requires scipy in the AutoLB execution environment") from exc
     models = {}
     for component in components:
-        data = [row for row in rows if row["component_name"].lower() == component and row["member"] not in excluded]
+        data = [row for row in rows if row["component_name"].lower() == component and sample_key(row) not in excluded]
         if len({row["nproc"] for row in data}) < 3:
             raise ValueError(f"function_fit needs at least three distinct measurements for {component}")
         nproc = [float(row["nproc"]) for row in data]
@@ -172,8 +184,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     predicted = []
     for column, component in enumerate(components):
         data = [row for row in rows if row["component_name"] == component]
-        clean = [row for row in data if row["member"] not in excluded]
-        outliers = [row for row in data if row["member"] in excluded]
+        clean = [row for row in data if sample_key(row) not in excluded]
+        outliers = [row for row in data if sample_key(row) in excluded]
         x = np.array([float(row["nproc"]) for row in clean])
         sypd, chsy = np.array([float(row["sypd"]) for row in clean]), np.array([float(row["chsy"]) for row in clean])
         curve_x = np.linspace(max(1, x.min() * .7), max(x.max() * 1.45, max(candidate[component] for candidate in candidates) * 1.05), 250)
@@ -205,29 +217,36 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     allocation_axis.bar(labels, oifs_cores, label="OIFS cores", color="#2878b5")
     allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
     allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=False); allocation_axis.grid(alpha=.2)
-    coupled = {int(row["member"]): row for row in rows if row["component_name"] == "coupled"}
-    metrics = [row for member, row in coupled.items() if str(member) not in excluded]
-    component_rows = {(int(row["member"]), row["component_name"]): row for row in rows}
+    coupled = {sample_key(row): row for row in rows if row["component_name"] == "coupled"}
+    metrics = [row for key, row in coupled.items() if key not in excluded]
+    component_rows = {(sample_key(row), row["component_name"]): row for row in rows}
+    scalability = sorted(((key, row) for key, row in coupled.items() if row["phase"] == "scalability"), key=lambda item: int(item[1]["member"]))
+    balancing = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == "balancing" and int(row["iteration"]) == iteration}
     def norm(value, key, high=True):
         values = [float(row[key]) for row in metrics]; span = max(values) - min(values)
         score = .5 if not span else (value - min(values)) / span
         return score if high else 1 - score
-    width = max(len(coupled), len(candidates))
+    width = max(len(scalability), len(balancing), len(candidates))
     workflow_axis.set(title="Workflow performance and assigned MPI resources", xlim=(0, width), ylim=(0, 2)); workflow_axis.axis("off")
     def job_box(x, y, title, detail, color, edge="none"):
         box = FancyBboxPatch((x + .06, y + .12), .88, .66, boxstyle="round,pad=.03", facecolor=color, edgecolor=edge, linewidth=2)
         workflow_axis.add_patch(box)
         workflow_axis.text(x + .5, y + .45, title + "\n" + detail, ha="center", va="center", fontsize=8.5)
-    for member in sorted(coupled):
-        row = coupled[member]
-        oifs = int(component_rows[(member, "oifs")]["nproc"])
-        nemo = int(component_rows[(member, "nemo")]["nproc"])
+    def measured_box(x, y, key, row, title):
+        oifs = int(component_rows[(key, "oifs")]["nproc"])
+        nemo = int(component_rows[(key, "nemo")]["nproc"])
         score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
-        job_box(member, 1, f"SIM_SCALABILITY_{member}", f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI · score {score:.2f}", plt.cm.RdYlGn(score), "#c44e52" if str(member) in excluded else "none")
-    for member, candidate in enumerate(candidates):
-        packing = build_packing(config, config.scalability.max_nodes, candidate)
-        total = sum(packing.ranks.values())
-        job_box(member, .05, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {total} MPI · planned", "#d9e7f5")
+        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI · score {score:.2f}", plt.cm.RdYlGn(score), "#c44e52" if key in excluded else "none")
+    for x, (key, row) in enumerate(scalability):
+        measured_box(x, 1, key, row, f"SIM_SCALABILITY_{row['member']}")
+    for member in range(max(len(balancing), len(candidates))):
+        if member in balancing:
+            key, row = balancing[member]
+            measured_box(member, .05, key, row, f"SIM_BALANCING_{iteration}_{member}")
+        elif member < len(candidates):
+            candidate = candidates[member]
+            packing = build_packing(config, config.scalability.max_nodes, candidate)
+            job_box(member, .05, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI · planned", "#d9e7f5")
     workflow_axis.text(-.08, 1.45, "Scalability", rotation=90, va="center", fontsize=10, weight="bold")
     workflow_axis.text(-.08, .5, "Balancing", rotation=90, va="center", fontsize=10, weight="bold")
     for axis in [*fit_axes[0], *fit_axes[1], pareto_axis, allocation_axis]: axis.spines[["top", "right"]].set_visible(False)
@@ -261,7 +280,7 @@ def main() -> None:
         rows = list(csv.DictReader(stream))
     excluded = outlier_members(rows, config.components.balanced)
     models = fit_models(rows, config.components.balanced, excluded)
-    fit_rows = [row for row in rows if row["member"] not in excluded]
+    fit_rows = [row for row in rows if sample_key(row) not in excluded]
     if args.iteration == 0:
         candidates = first_iteration_candidates(config, fit_rows)
     else:

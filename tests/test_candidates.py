@@ -20,3 +20,22 @@ def test_candidates_are_deterministic_and_packable():
     for ranks in first:
         packing = build_packing(config, config.scalability.max_nodes, ranks)
         assert packing.allocated_cores == config.scalability.max_nodes * 112
+
+
+def test_outlier_identity_is_qualified_by_phase_and_iteration():
+    from src.cli.run_load_balancer_autosubmit import outlier_members, sample_key
+
+    rows = []
+    for member, oifs_sypd, nemo_sypd, oifs_chsy, nemo_chsy in (
+        (0, 20, 40, 100, 100), (1, 30, 60, 90, 90), (2, 40, 80, 80, 80),
+        (3, 10, 20, 200, 200),
+    ):
+        for component, sypd, chsy in (("oifs", oifs_sypd, oifs_chsy), ("nemo", nemo_sypd, nemo_chsy)):
+            rows.append({"phase": "scalability", "iteration": "0", "member": str(member), "chunk": "1", "component_name": component, "sypd": str(sypd), "chsy": str(chsy)})
+    # Balancing member 3 is a separate run, not the scaling outlier.
+    for component in ("oifs", "nemo"):
+        rows.append({"phase": "balancing", "iteration": "0", "member": "3", "chunk": "1", "component_name": component, "sypd": "50", "chsy": "50"})
+
+    excluded = outlier_members(rows, ["oifs", "nemo"])
+    assert sample_key(rows[6]) in excluded
+    assert sample_key(rows[-1]) not in excluded

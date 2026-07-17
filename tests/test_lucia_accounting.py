@@ -20,7 +20,7 @@ def test_lucia_table_uses_oifs_threads_once(tmp_path):
     with table.open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
-        for component in ("oifs", "nemo", "rnfm", "lpjg", "xios"):
+        for component in packing.ranks:
             ranks = packing.ranks[component]
             threads = 4 if component == "oifs" else 1
             writer.writerow({"component_name": component, "nproc": ranks, "nthreads": threads,
