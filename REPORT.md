@@ -67,7 +67,7 @@ auto_lb_workflow/
 │   ├── plotters/      # Visualization components
 │   └── main.py        # Main orchestration class
 ├── scripts/           # Utility and wrapper scripts
-├── deps/              # Git submodules (lucia-alternative, prediction-script)
+├── deps/              # Git submodules (lucia-lite, prediction-script)
 ├── test/              # Test scripts and sample data
 └── config.yml         # User configuration file
 ```

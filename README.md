@@ -18,7 +18,7 @@ Work done for MareNostrum 4:
 Additional resources:
 - [Autosubmit GUI](https://earth.bsc.es/autosubmitapp/)
 - [Auto-lb-workflow](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow)
-- [Lucia-alternative](https://earth.bsc.es/gitlab/es/lucia-alternative)
+- [Lucia-alternative](https://earth.bsc.es/gitlab/es/lucia-lite)
 - [Prediction-script](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_prediction_script)
 - [Toy Model](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model)
 - [Coupling workshop presentation (Auto-lb)](https://docs.google.com/presentation/d/1-ntfqM1j_omgDtvXoXupXXEpHZJnckdjeXRO-b0vk98/edit?usp=sharing)
