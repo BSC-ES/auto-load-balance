@@ -119,49 +119,84 @@ def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[
     return candidates
 
 
-def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, iteration: int) -> None:
-    """Write a compact classic-AutoLB-style fit, candidate, and Pareto panel."""
+def random_candidate_space(config, models, samples: int):
+    maximum = build_packing(config, config.scalability.max_nodes)
+    available = sum(maximum.cores.get(component, 0) for component in config.components.balanced)
+    rng = random.Random(config.balancing.optimizer_random_seed)
+    evaluated = []
+    for _ in range(samples):
+        oifs = rng.randrange(config.scalability.max_nodes, available // config.configuration.oifs.omp_num_threads)
+        nemo = available - oifs * config.configuration.oifs.omp_num_threads
+        allocation = {"oifs": oifs, "nemo": nemo}
+        try:
+            build_packing(config, config.scalability.max_nodes, allocation)
+        except PackingError:
+            continue
+        evaluated.append((allocation, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
+    return evaluated
+
+
+def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, iteration: int, config) -> None:
+    """Write fit curves, complete random-search Pareto space, and measured workflow scores."""
     import matplotlib.pyplot as plt
+    from matplotlib.gridspec import GridSpec
+    from matplotlib.patches import FancyBboxPatch
 
     components = ["oifs", "nemo"]
-    fig, axes = plt.subplots(2, 3, figsize=(14, 7), constrained_layout=True)
+    fig = plt.figure(figsize=(14, 10), constrained_layout=True)
+    grid = GridSpec(3, 3, figure=fig, height_ratios=[1, 1, .62])
+    fit_axes = [[fig.add_subplot(grid[row, column]) for column in range(2)] for row in range(2)]
+    pareto_axis = fig.add_subplot(grid[0, 2])
+    allocation_axis = fig.add_subplot(grid[1, 2])
+    workflow_axis = fig.add_subplot(grid[2, :])
     predicted = []
     for column, component in enumerate(components):
         data = [row for row in rows if row["component_name"] == component]
         x = np.array([float(row["nproc"]) for row in data])
-        sypd = np.array([float(row["sypd"]) for row in data])
-        chsy = np.array([float(row["chsy"]) for row in data])
+        sypd, chsy = np.array([float(row["sypd"]) for row in data]), np.array([float(row["chsy"]) for row in data])
         curve_x = np.linspace(max(1, x.min() * .7), max(x.max() * 1.45, max(candidate[component] for candidate in candidates) * 1.05), 250)
-        fit_sypd = amdahl(curve_x, *models[component][0])
-        fit_chsy = exponential(curve_x, *models[component][1])
-        axes[0, column].scatter(x, sypd, color="#111111", label="measured")
-        axes[0, column].plot(curve_x, fit_sypd, color="#2878b5", label="Amdahl fit")
-        axes[1, column].scatter(x, chsy, color="#111111", label="measured")
-        axes[1, column].plot(curve_x, fit_chsy, color="#c44e52", label="exponential fit")
-        for index, candidate in enumerate(candidates):
-            rank = candidate[component]
-            axes[0, column].scatter(rank, amdahl(rank, *models[component][0]), marker="x", s=60, color=f"C{index}", label="candidate" if index == 0 else None)
-            axes[1, column].scatter(rank, exponential(rank, *models[component][1]), marker="x", s=60, color=f"C{index}", label="candidate" if index == 0 else None)
-        axes[0, column].set(title=f"{component.upper()} throughput", xlabel="MPI ranks", ylabel="SYPD")
-        axes[1, column].set(title=f"{component.upper()} core-hours", xlabel="MPI ranks", ylabel="CHSY")
-        axes[0, column].legend(frameon=False)
-        axes[1, column].legend(frameon=False)
-
+        for axis, values, fitted, title, ylabel, color in ((fit_axes[0][column], sypd, amdahl(curve_x, *models[component][0]), "throughput", "SYPD", "#2878b5"), (fit_axes[1][column], chsy, exponential(curve_x, *models[component][1]), "core-hours", "CHSY", "#c44e52")):
+            axis.scatter(x, values, color="#111111", label="measured")
+            axis.plot(curve_x, fitted, color=color, label="fit")
+            for index, candidate in enumerate(candidates):
+                value = amdahl(candidate[component], *models[component][0]) if ylabel == "SYPD" else exponential(candidate[component], *models[component][1])
+                axis.scatter(candidate[component], value, marker="x", s=55, color=f"C{index}", label="candidate" if index == 0 else None)
+            axis.set(title=f"{component.upper()} {title}", xlabel="MPI ranks", ylabel=ylabel)
+            axis.legend(frameon=False)
+            axis.grid(alpha=.2)
     for candidate in candidates:
         predicted.append((min(amdahl(candidate[name], *models[name][0]) for name in components), sum(exponential(candidate[name], *models[name][1]) for name in components)))
-    axes[0, 2].scatter([item[0] for item in predicted], [item[1] for item in predicted], c=range(len(predicted)), cmap="viridis", s=55)
-    for index, (sypd, chsy) in enumerate(predicted):
-        axes[0, 2].annotate(f"C{index}", (sypd, chsy), xytext=(4, 4), textcoords="offset points")
-    axes[0, 2].set(title="Candidate Pareto view", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
-    labels = [f"C{index}" for index in range(len(candidates))]
-    oifs_cores = [candidate["oifs"] * 4 for candidate in candidates]
-    axes[1, 2].bar(labels, oifs_cores, label="OIFS cores", color="#2878b5")
-    axes[1, 2].bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
-    axes[1, 2].set(title="Candidate allocations", ylabel="cores")
-    axes[1, 2].legend(frameon=False)
-    for axis in axes.flat:
-        axis.spines[["top", "right"]].set_visible(False)
-        axis.grid(alpha=.2)
+    cloud_x, cloud_y = [item[1] for item in random_space], [item[2] for item in random_space]
+    pareto_axis.scatter(cloud_x, cloud_y, s=7, alpha=.12, color="#6c757d", label="random search")
+    frontier, best_chsy = [], float("inf")
+    for _, sypd, chsy in sorted(random_space, key=lambda item: item[1], reverse=True):
+        if chsy < best_chsy:
+            frontier.append((sypd, chsy)); best_chsy = chsy
+    pareto_axis.plot(*zip(*frontier), color="#2878b5", lw=2, label="Pareto frontier")
+    for index, point in enumerate(predicted):
+        pareto_axis.scatter(*point, marker="X", s=70, color=f"C{index}", label="validation candidate" if index == 0 else None)
+        pareto_axis.annotate(f"C{index}", point, xytext=(4, 4), textcoords="offset points")
+    pareto_axis.set(title="Random-search Pareto space", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
+    pareto_axis.legend(frameon=False); pareto_axis.grid(alpha=.2)
+    labels, oifs_cores = [f"C{i}" for i in range(len(candidates))], [candidate["oifs"] * 4 for candidate in candidates]
+    allocation_axis.bar(labels, oifs_cores, label="OIFS cores", color="#2878b5")
+    allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
+    allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=False); allocation_axis.grid(alpha=.2)
+    coupled = {int(row["member"]): row for row in rows if row["component_name"] == "coupled"}
+    metrics = list(coupled.values())
+    def norm(value, key, high=True):
+        values = [float(row[key]) for row in metrics]; span = max(values) - min(values)
+        score = .5 if not span else (value - min(values)) / span
+        return score if high else 1 - score
+    workflow_axis.set(title="Measured workflow: scalability SIM performance score", xlim=(0, max(1, len(coupled))), ylim=(0, 1)); workflow_axis.axis("off")
+    for index, member in enumerate(sorted(coupled)):
+        row = coupled[member]
+        score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
+        box = FancyBboxPatch((index + .08, .18), .84, .54, boxstyle="round,pad=.03", facecolor=plt.cm.RdYlGn(score), edgecolor="none")
+        workflow_axis.add_patch(box)
+        workflow_axis.text(index + .5, .45, f"SIM {member}\nSYPD {float(row['sypd']):.1f} · CHSY {float(row['chsy']):.0f}\nscore {score:.2f}", ha="center", va="center", fontsize=9)
+        if index: workflow_axis.annotate("", (index + .06, .45), (index - .06, .45), arrowprops={"arrowstyle": "->", "color": "#555"})
+    for axis in [*fit_axes[0], *fit_axes[1], pareto_axis, allocation_axis]: axis.spines[["top", "right"]].set_visible(False)
     fig.savefig(workflow / "out" / f"diagnostics_{iteration}.png", dpi=180)
     fig.savefig(workflow / "out" / f"diagnostics_{iteration}.svg")
     plt.close(fig)
@@ -195,7 +230,7 @@ def main() -> None:
         candidates = first_iteration_candidates(config, rows)
     else:
         candidates = candidate_ranks(config, models, config.balancing.optimizer_samples)
-    write_diagnostics(workflow, rows, candidates, models, args.iteration)
+    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), args.iteration, config)
     packing_dir = workflow / "out" / "autosubmit" / "packings"
     result = []
     for member, ranks in enumerate(candidates):
