@@ -11,6 +11,7 @@ ROOTDIR=%CURRENT_ROOTDIR%
 TASKTYPE="${TASKTYPE:-%TASKTYPE%}"
 PACKING=%AUTOLB_PACKING%
 AUTOLBWORKFLOWDIR="${ROOTDIR}/auto_lb_workflow"
+cd "${AUTOLBWORKFLOWDIR}"
 
 if [[ "${TASKTYPE}" =~ ^POST_LUCIA_SCALABILITY_([0-9]+)$ ]]; then
     PHASE=scalability
@@ -26,7 +27,7 @@ else
 fi
 
 SIM_TASKTYPE="${TASKTYPE/POST_LUCIA_/SIM_}"
-MODULE_LIST=$(python -c "import yaml; print(yaml.safe_load(open(/config.yml))[env][modules])")
+MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${AUTOLBWORKFLOWDIR}/config.yml")
 module load ${MODULE_LIST}
 
 for ((chunk=1; chunk<=NCHUNKS; chunk++)); do
