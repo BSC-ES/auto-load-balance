@@ -7,12 +7,13 @@ HPCHOST=%HPCHOST%
 HPCROOTDIR=%HPCROOTDIR%
 TASKTYPE="${TASKTYPE:-%TASKTYPE%}"
 AUTOLBWORKFLOWDIR="${ROOTDIR}/auto_lb_workflow"
+cd "${AUTOLBWORKFLOWDIR}"
 if [[ ! "${TASKTYPE}" =~ ^LOAD_BALANCE_([0-9]+)$ ]]; then
     echo "Unsupported AutoLB load-balance task: ${TASKTYPE}" >&2
     exit 2
 fi
 ITERATION=${BASH_REMATCH[1]}
-MODULE_LIST=$(python -c "import yaml; print(yaml.safe_load(open(/config.yml))[env][modules])")
+MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${AUTOLBWORKFLOWDIR}/config.yml")
 module load ${MODULE_LIST}
 cd "${AUTOLBWORKFLOWDIR}"
 python -m src.cli.run_load_balancer_autosubmit \

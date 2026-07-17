@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from ..config.config_manager import ConfigManager
-from ..metrics.dataset import append_table
+from ..metrics.dataset import append_table, canonical_component
 
 
 def parse_args() -> argparse.Namespace:
@@ -29,7 +29,7 @@ def validate_table(table: Path, packing: Path, config_path: Path) -> None:
     with table.open(newline="", encoding="utf8") as stream:
         rows = list(csv.DictReader(stream))
     for row in rows:
-        component = row["component_name"].lower()
+        component = canonical_component(row["component_name"])
         if component not in expected:
             continue
         nproc = int(row["nproc"])

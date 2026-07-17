@@ -6,6 +6,8 @@ import base64
 import subprocess
 import csv
 import math
+
+import numpy as np
 from pathlib import Path
 import random
 
@@ -31,7 +33,7 @@ def amdahl(n: float, ymax: float, parallel: float, contention: float) -> float:
 
 
 def exponential(n: float, coefficient: float, exponent: float) -> float:
-    return coefficient * math.exp(exponent * n)
+    return coefficient * np.exp(exponent * n)
 
 
 def fit_models(rows: list[dict[str, str]], components: list[str]):
