@@ -43,6 +43,14 @@ configure_environment
 source "./LOG_${EXPID}/utils_SYNCHRONIZE"
 cd ecearth4/scripts/runtime
 
+# Dynamic YAML group values can reach Jinja as mixed scalar types. Sorting by
+# component name is deterministic and keeps hostfile/taskset ordering aligned.
+sed -i 's/|items|sort(attribute=0)|sort(attribute=1,reverse=true)/|items|sort(attribute=0)/' templates/slurm/wrapper-hostfile.j2 templates/slurm/wrapper-taskset.sh.j2
+sed -i '/{% macro cpu_number(name, threads, base, cpu) -%}/a{% set threads = threads|int %}' templates/slurm/wrapper-taskset.sh.j2
+sed -i '/{% macro cpu_range(name, threads, base, cpu, use_hyperthreads, cores_per_node) -%}/a{% set threads = threads|int %}' templates/slurm/wrapper-taskset.sh.j2
+sed -i '/{%     for component, omp_num_threads in job.cores_per_task/a{%       set omp_num_threads = omp_num_threads|int %}' templates/slurm/wrapper-taskset.sh.j2
+sed -i 's|dst: taskset.sh|dst: "{{experiment.run_dir}}/taskset.sh"|' scriptlib/setup-slurm-wrapper-taskset.yml
+
 # ScriptEngine's base.command loses stdout from scontrol on MN5. Materialize
 # the allocated hostnames in the setup context before ScriptEngine starts.
 python - "${SLURM_JOB_NODELIST:?SLURM_JOB_NODELIST is required}" <<'PYHOSTS'
@@ -91,5 +99,5 @@ Path(sys.argv[2]).write_text("".join(out))
 PYBASE
 create_config "${STARTDATE}" "${MEMBER}" "${TASKTYPE}" "${CHUNKSIZE}" "${CHUNKSIZEUNIT}" "${NUMCHUNKS}" > "${config}"
 se ${SE_PARAMETERS} "${base_config}" \
-    "${EXPID}_${STARTDATE}_${MEMBER}_config_SIM.yml" "${config}" \
-    "../platforms/${CURRENT_PLATFORM}-${PLATFORM_COMPILERS}.yml" scriptlib/main.yml
+    "${EXPID}_${STARTDATE}_${MEMBER}_config_SIM.yml" \
+    "../platforms/${CURRENT_PLATFORM}-${PLATFORM_COMPILERS}.yml" "${config}" scriptlib/main.yml
