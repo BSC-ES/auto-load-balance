@@ -119,27 +119,51 @@ def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[
     return candidates
 
 
-def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], iteration: int) -> None:
+def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, iteration: int) -> None:
+    """Write a compact classic-AutoLB-style fit, candidate, and Pareto panel."""
     import matplotlib.pyplot as plt
 
     components = ["oifs", "nemo"]
-    fig, axes = plt.subplots(2, 2, figsize=(10, 7), constrained_layout=True)
-    for component in components:
+    fig, axes = plt.subplots(2, 3, figsize=(14, 7), constrained_layout=True)
+    predicted = []
+    for column, component in enumerate(components):
         data = [row for row in rows if row["component_name"] == component]
-        axes[0, 0].plot([int(row["nproc"]) for row in data], [float(row["sypd"]) for row in data], "o-", label=component)
-        axes[0, 1].plot([int(row["nproc"]) for row in data], [float(row["chsy"]) for row in data], "o-", label=component)
-    axes[0, 0].set(title="Measured throughput", xlabel="MPI ranks", ylabel="SYPD")
-    axes[0, 1].set(title="Measured core-hours", xlabel="MPI ranks", ylabel="CHSY")
-    labels = [f"C{i}" for i in range(len(candidates))]
-    axes[1, 0].bar(labels, [candidate["oifs"] * 4 for candidate in candidates], label="oifs cores")
-    axes[1, 0].bar(labels, [candidate["nemo"] for candidate in candidates], bottom=[candidate["oifs"] * 4 for candidate in candidates], label="nemo cores")
-    axes[1, 0].set(title="Directed candidate allocations", ylabel="cores")
-    axes[1, 1].axis("off")
-    bottleneck = min(components, key=lambda component: float(max((row for row in rows if row["component_name"] == component), key=lambda row: int(row["nproc"]))["sypd"]))
-    axes[1, 1].text(0, .8, f"Observed bottleneck: {bottleneck.upper()}\nCandidates transfer cores to the bottleneck.\nFit is deferred until mixed-allocation data exists.", fontsize=12)
-    for axis in axes[0]: axis.legend(frameon=False)
-    axes[1, 0].legend(frameon=False)
-    fig.savefig(workflow / "out" / f"diagnostics_{iteration}.png", dpi=160)
+        x = np.array([float(row["nproc"]) for row in data])
+        sypd = np.array([float(row["sypd"]) for row in data])
+        chsy = np.array([float(row["chsy"]) for row in data])
+        curve_x = np.linspace(max(1, x.min() * .7), max(x.max() * 1.45, max(candidate[component] for candidate in candidates) * 1.05), 250)
+        fit_sypd = amdahl(curve_x, *models[component][0])
+        fit_chsy = exponential(curve_x, *models[component][1])
+        axes[0, column].scatter(x, sypd, color="#111111", label="measured")
+        axes[0, column].plot(curve_x, fit_sypd, color="#2878b5", label="Amdahl fit")
+        axes[1, column].scatter(x, chsy, color="#111111", label="measured")
+        axes[1, column].plot(curve_x, fit_chsy, color="#c44e52", label="exponential fit")
+        for index, candidate in enumerate(candidates):
+            rank = candidate[component]
+            axes[0, column].scatter(rank, amdahl(rank, *models[component][0]), marker="x", s=60, color=f"C{index}", label="candidate" if index == 0 else None)
+            axes[1, column].scatter(rank, exponential(rank, *models[component][1]), marker="x", s=60, color=f"C{index}", label="candidate" if index == 0 else None)
+        axes[0, column].set(title=f"{component.upper()} throughput", xlabel="MPI ranks", ylabel="SYPD")
+        axes[1, column].set(title=f"{component.upper()} core-hours", xlabel="MPI ranks", ylabel="CHSY")
+        axes[0, column].legend(frameon=False)
+        axes[1, column].legend(frameon=False)
+
+    for candidate in candidates:
+        predicted.append((min(amdahl(candidate[name], *models[name][0]) for name in components), sum(exponential(candidate[name], *models[name][1]) for name in components)))
+    axes[0, 2].scatter([item[0] for item in predicted], [item[1] for item in predicted], c=range(len(predicted)), cmap="viridis", s=55)
+    for index, (sypd, chsy) in enumerate(predicted):
+        axes[0, 2].annotate(f"C{index}", (sypd, chsy), xytext=(4, 4), textcoords="offset points")
+    axes[0, 2].set(title="Candidate Pareto view", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
+    labels = [f"C{index}" for index in range(len(candidates))]
+    oifs_cores = [candidate["oifs"] * 4 for candidate in candidates]
+    axes[1, 2].bar(labels, oifs_cores, label="OIFS cores", color="#2878b5")
+    axes[1, 2].bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
+    axes[1, 2].set(title="Candidate allocations", ylabel="cores")
+    axes[1, 2].legend(frameon=False)
+    for axis in axes.flat:
+        axis.spines[["top", "right"]].set_visible(False)
+        axis.grid(alpha=.2)
+    fig.savefig(workflow / "out" / f"diagnostics_{iteration}.png", dpi=180)
+    fig.savefig(workflow / "out" / f"diagnostics_{iteration}.svg")
     plt.close(fig)
 
 def materialize_remote_groups(packing, task: str, hpc_user: str, hpc_host: str, hpc_root: str, local_dir: Path) -> None:
@@ -166,12 +190,12 @@ def main() -> None:
     dataset = workflow / "out" / "measurements.csv"
     with dataset.open(newline="", encoding="utf8") as stream:
         rows = list(csv.DictReader(stream))
+    models = fit_models(rows, config.components.balanced)
     if args.iteration == 0:
         candidates = first_iteration_candidates(config, rows)
     else:
-        models = fit_models(rows, config.components.balanced)
         candidates = candidate_ranks(config, models, config.balancing.optimizer_samples)
-    write_diagnostics(workflow, rows, candidates, args.iteration)
+    write_diagnostics(workflow, rows, candidates, models, args.iteration)
     packing_dir = workflow / "out" / "autosubmit" / "packings"
     result = []
     for member, ranks in enumerate(candidates):
