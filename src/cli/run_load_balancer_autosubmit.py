@@ -66,7 +66,7 @@ def outlier_members(rows: list[dict[str, str]], components: list[str]) -> set[Sa
                 excluded.add(sample_key(current))
     return excluded
 
-def fit_models(rows: list[dict[str, str]], components: list[str], excluded: set[str] | None = None):
+def fit_models(rows: list[dict[str, str]], components: list[str], excluded: set[SampleKey] | None = None):
     excluded = excluded or set()
     try:
         from scipy.optimize import curve_fit
@@ -86,7 +86,33 @@ def fit_models(rows: list[dict[str, str]], components: list[str], excluded: set[
     return models
 
 
-def candidate_ranks(config, models, samples: int) -> list[dict[str, int]]:
+def coupled_surrogate(rows: list[dict[str, str]], models, allocation: dict[str, int]) -> tuple[float, float, float]:
+    """Predict coupled metrics from component fits plus measured coupling overhead."""
+    by_sample: dict[SampleKey, dict[str, dict[str, str]]] = {}
+    for row in rows:
+        by_sample.setdefault(sample_key(row), {})[row["component_name"]] = row
+    observations = []
+    for sample in by_sample.values():
+        if not {"oifs", "nemo", "coupled"}.issubset(sample):
+            continue
+        oifs, nemo, coupled = sample["oifs"], sample["nemo"], sample["coupled"]
+        bottleneck = min(float(oifs["sypd"]), float(nemo["sypd"]))
+        component_chsy = float(oifs["chsy"]) + float(nemo["chsy"])
+        if bottleneck > 0 and component_chsy > 0:
+            observations.append((float(oifs["nproc"]), float(coupled["sypd"]) / bottleneck, float(coupled["chsy"]) / component_chsy, float(coupled["cpl_cost"])))
+    base_sypd = min(amdahl(allocation[name], *models[name][0]) for name in allocation)
+    base_chsy = sum(exponential(allocation[name], *models[name][1]) for name in allocation)
+    if not observations:
+        return base_sypd, base_chsy, 0.0
+    observations.sort()
+    x = [item[0] for item in observations]
+    sypd_factor = float(np.interp(allocation["oifs"], x, [item[1] for item in observations]))
+    chsy_factor = float(np.interp(allocation["oifs"], x, [item[2] for item in observations]))
+    cpl_cost = float(np.interp(allocation["oifs"], x, [item[3] for item in observations]))
+    return base_sypd * sypd_factor, base_chsy * chsy_factor, cpl_cost
+
+
+def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None) -> list[dict[str, int]]:
     maximum = build_packing(config, config.scalability.max_nodes)
     available = sum(maximum.cores.get(component, 0) for component in config.components.balanced)
     if set(config.components.balanced) != {"oifs", "nemo"}:
@@ -94,36 +120,40 @@ def candidate_ranks(config, models, samples: int) -> list[dict[str, int]]:
     rng = random.Random(config.balancing.optimizer_random_seed)
     evaluated = []
     for _ in range(samples):
-        oifs_ranks = rng.randrange(1, available // config.configuration.oifs.omp_num_threads)
+        oifs_ranks = rng.randrange(config.scalability.max_nodes, available // config.configuration.oifs.omp_num_threads)
         nemo_ranks = available - oifs_ranks * config.configuration.oifs.omp_num_threads
-        if nemo_ranks <= 0:
-            continue
         allocation = {"oifs": oifs_ranks, "nemo": nemo_ranks}
         try:
             build_packing(config, config.scalability.max_nodes, allocation)
         except PackingError:
             continue
-        sypd = min(amdahl(allocation[name], *models[name][0]) for name in allocation)
-        chsy = sum(exponential(allocation[name], *models[name][1]) for name in allocation)
-        evaluated.append((allocation, sypd, chsy))
+        coupled_sypd, coupled_chsy, cpl_cost = coupled_surrogate(rows or [], models, allocation)
+        imbalance = abs(math.log(amdahl(oifs_ranks, *models["oifs"][0]) / amdahl(nemo_ranks, *models["nemo"][0])))
+        evaluated.append((allocation, coupled_sypd, coupled_chsy, cpl_cost, imbalance))
     if not evaluated:
         raise ValueError("no packable optimizer candidates were generated")
-    min_sypd, max_sypd = min(item[1] for item in evaluated), max(item[1] for item in evaluated)
-    min_chsy, max_chsy = min(item[2] for item in evaluated), max(item[2] for item in evaluated)
+    ranges = [(min(item[index] for item in evaluated), max(item[index] for item in evaluated)) for index in range(1, 5)]
+    def high(value, bounds):
+        low, upper = bounds
+        return 1 if upper == low else (value - low) / (upper - low)
     scored = []
-    for allocation, sypd, chsy in evaluated:
-        sypd_score = 1 if max_sypd == min_sypd else (sypd - min_sypd) / (max_sypd - min_sypd)
-        chsy_score = 1 if max_chsy == min_chsy else 1 - (chsy - min_chsy) / (max_chsy - min_chsy)
-        scored.append((config.balancing.tts * sypd_score + config.ets * chsy_score, allocation, sypd, chsy))
-    unique = []
-    seen = set()
-    for result in sorted(scored, reverse=True, key=lambda item: item[0]):
-        key = tuple(sorted(result[1].items()))
-        if key not in seen:
-            unique.append(result)
-            seen.add(key)
-        if len(unique) == config.balancing.members:
-            return [item[1] for item in unique]
+    for allocation, sypd, chsy, cpl_cost, imbalance in evaluated:
+        # Throughput favours the coupled bottleneck; the balance term directly
+        # penalizes waiting caused by unequal component progress.
+        score = config.balancing.tts * (.7 * high(sypd, ranges[0]) + .3 * (1 - high(imbalance, ranges[3]))) + config.ets * (.7 * (1 - high(chsy, ranges[1])) + .3 * (1 - high(cpl_cost, ranges[2])))
+        scored.append((score, allocation))
+    selected = []
+    minimum_separation = max(16, available // (config.balancing.members * 20))
+    for score, allocation in sorted(scored, reverse=True, key=lambda item: item[0]):
+        if all(abs(allocation["oifs"] - candidate["oifs"]) >= minimum_separation for candidate in selected):
+            selected.append(allocation)
+        if len(selected) == config.balancing.members:
+            return selected
+    for _, allocation in sorted(scored, reverse=True, key=lambda item: item[0]):
+        if allocation not in selected:
+            selected.append(allocation)
+        if len(selected) == config.balancing.members:
+            return selected
     raise ValueError("optimizer did not produce enough distinct candidates")
 
 def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[str, int]]:
@@ -175,12 +205,14 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     from matplotlib.patches import FancyBboxPatch
 
     components = ["oifs", "nemo"]
-    fig = plt.figure(figsize=(14, 10), constrained_layout=True)
-    grid = GridSpec(3, 3, figure=fig, height_ratios=[1, 1, .62])
+    observed_iterations = [int(row["iteration"]) for row in rows if row["phase"] == "balancing"]
+    workflow_rows = 1 + max([iteration, *observed_iterations], default=0) + 1
+    fig = plt.figure(figsize=(14, 8 + workflow_rows * 1.2), constrained_layout=True)
+    grid = GridSpec(2 + workflow_rows, 3, figure=fig, height_ratios=[1, 1] + [.62] * workflow_rows)
     fit_axes = [[fig.add_subplot(grid[row, column]) for column in range(2)] for row in range(2)]
     pareto_axis = fig.add_subplot(grid[0, 2])
     allocation_axis = fig.add_subplot(grid[1, 2])
-    workflow_axis = fig.add_subplot(grid[2, :])
+    workflow_axis = fig.add_subplot(grid[2:, :])
     predicted = []
     for column, component in enumerate(components):
         data = [row for row in rows if row["component_name"] == component]
@@ -218,16 +250,15 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
     allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=False); allocation_axis.grid(alpha=.2)
     coupled = {sample_key(row): row for row in rows if row["component_name"] == "coupled"}
-    metrics = [row for key, row in coupled.items() if key not in excluded]
+    metrics = list(coupled.values())
     component_rows = {(sample_key(row), row["component_name"]): row for row in rows}
-    scalability = sorted(((key, row) for key, row in coupled.items() if row["phase"] == "scalability"), key=lambda item: int(item[1]["member"]))
-    balancing = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == "balancing" and int(row["iteration"]) == iteration}
     def norm(value, key, high=True):
         values = [float(row[key]) for row in metrics]; span = max(values) - min(values)
         score = .5 if not span else (value - min(values)) / span
         return score if high else 1 - score
-    width = max(len(scalability), len(balancing), len(candidates))
-    workflow_axis.set(title="Workflow performance and assigned MPI resources", xlim=(0, width), ylim=(0, 2)); workflow_axis.axis("off")
+    phase_rows = [("Scalability", "scalability", 0)] + [(f"Balancing {index}", "balancing", index) for index in range(workflow_rows - 1)]
+    width = max([len(candidates), *[sum(row["phase"] == phase and int(row["iteration"]) == phase_iteration for row in coupled.values()) for _, phase, phase_iteration in phase_rows]])
+    workflow_axis.set(title="Workflow performance and assigned MPI resources", xlim=(0, width), ylim=(0, workflow_rows)); workflow_axis.axis("off")
     def job_box(x, y, title, detail, color, edge="none"):
         box = FancyBboxPatch((x + .06, y + .12), .88, .66, boxstyle="round,pad=.03", facecolor=color, edgecolor=edge, linewidth=2)
         workflow_axis.add_patch(box)
@@ -236,19 +267,20 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         oifs = int(component_rows[(key, "oifs")]["nproc"])
         nemo = int(component_rows[(key, "nemo")]["nproc"])
         score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
-        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI · score {score:.2f}", plt.cm.RdYlGn(score), "#c44e52" if key in excluded else "none")
-    for x, (key, row) in enumerate(scalability):
-        measured_box(x, 1, key, row, f"SIM_SCALABILITY_{row['member']}")
-    for member in range(max(len(balancing), len(candidates))):
-        if member in balancing:
-            key, row = balancing[member]
-            measured_box(member, .05, key, row, f"SIM_BALANCING_{iteration}_{member}")
-        elif member < len(candidates):
-            candidate = candidates[member]
-            packing = build_packing(config, config.scalability.max_nodes, candidate)
-            job_box(member, .05, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI · planned", "#d9e7f5")
-    workflow_axis.text(-.08, 1.45, "Scalability", rotation=90, va="center", fontsize=10, weight="bold")
-    workflow_axis.text(-.08, .5, "Balancing", rotation=90, va="center", fontsize=10, weight="bold")
+        flag = " · joint regression" if key in excluded else ""
+        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI · score {score:.2f}{flag}", plt.cm.RdYlGn(score), "#e6ab02" if key in excluded else "none")
+    for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
+        y = workflow_rows - 1 - row_index
+        measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}
+        for member in range(max(len(measured), len(candidates) if phase == "balancing" and phase_iteration == iteration else 0)):
+            if member in measured:
+                key, row = measured[member]
+                measured_box(member, y, key, row, f"SIM_{phase.upper()}_{phase_iteration}_{member}" if phase == "balancing" else f"SIM_SCALABILITY_{member}")
+            elif phase == "balancing" and phase_iteration == iteration and member < len(candidates):
+                candidate = candidates[member]
+                packing = build_packing(config, config.scalability.max_nodes, candidate)
+                job_box(member, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI · planned", "#d9e7f5")
+        workflow_axis.text(-.08, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
     for axis in [*fit_axes[0], *fit_axes[1], pareto_axis, allocation_axis]: axis.spines[["top", "right"]].set_visible(False)
     fig.savefig(workflow / "out" / f"diagnostics_{iteration}.png", dpi=180)
     fig.savefig(workflow / "out" / f"diagnostics_{iteration}.svg")
@@ -278,14 +310,16 @@ def main() -> None:
     dataset = workflow / "out" / "measurements.csv"
     with dataset.open(newline="", encoding="utf8") as stream:
         rows = list(csv.DictReader(stream))
-    excluded = outlier_members(rows, config.components.balanced)
+    regressions = outlier_members(rows, config.components.balanced)
+    # A joint regression is scientifically useful saturation evidence, not a
+    # failed measurement. Keep it in the fit and merely report it as a flag.
+    excluded: set[SampleKey] = set()
     models = fit_models(rows, config.components.balanced, excluded)
-    fit_rows = [row for row in rows if sample_key(row) not in excluded]
     if args.iteration == 0:
-        candidates = first_iteration_candidates(config, fit_rows)
+        candidates = first_iteration_candidates(config, rows)
     else:
-        candidates = candidate_ranks(config, models, config.balancing.optimizer_samples)
-    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), excluded, args.iteration, config)
+        candidates = candidate_ranks(config, models, config.balancing.optimizer_samples, rows)
+    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), regressions, args.iteration, config)
     packing_dir = workflow / "out" / "autosubmit" / "packings"
     result = []
     for member, ranks in enumerate(candidates):
@@ -294,9 +328,21 @@ def main() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.safe_dump(packing.as_dict(), sort_keys=False), encoding="utf8")
         materialize_remote_groups(packing, f"SIM_BALANCING_{args.iteration}_{member}", args.hpc_user, args.hpc_host, args.hpc_root, packing_dir)
-        result.append({"member": member, "ranks": ranks, "packing": str(path), "predicted_sypd": None, "predicted_chsy": None})
+        predicted_sypd, predicted_chsy, predicted_cpl_cost = coupled_surrogate(rows, models, ranks)
+        result.append({"member": member, "ranks": ranks, "packing": str(path), "predicted_coupled_sypd": predicted_sypd, "predicted_coupled_chsy": predicted_chsy, "predicted_cpl_cost": predicted_cpl_cost})
     output = workflow / "out" / f"candidates_{args.iteration}.yml"
     output.write_text(yaml.safe_dump({"iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
+    audit = {
+        "iteration": args.iteration,
+        "samples": len({sample_key(row) for row in rows}),
+        "component_rows": {name: sum(row["component_name"] == name for row in rows) for name in config.components.balanced},
+        "joint_scaling_regressions": [dict(zip(("phase", "iteration", "member", "chunk"), key)) for key in sorted(regressions)],
+        "fit_parameters": {name: {"sypd_amdahl": [float(value) for value in values[0]], "chsy_exponential": [float(value) for value in values[1]]} for name, values in models.items()},
+        "candidates": result,
+        "note": "Coupled rows are retained for diagnostics and final ranking; component models use only their matching component rows.",
+    }
+    (workflow / "out" / f"lb_audit_{args.iteration}.yml").write_text(yaml.safe_dump(audit, sort_keys=False), encoding="utf8")
+    print(yaml.safe_dump(audit, sort_keys=False), end="")
     print(f"Generated {len(result)} packable candidates for iteration {args.iteration}")
 
 
