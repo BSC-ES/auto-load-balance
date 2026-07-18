@@ -135,7 +135,7 @@ def coupled_surrogate(rows: list[dict[str, str]], models, allocation: dict[str, 
     sypd_factor = float(np.interp(allocation["oifs"], x, [item[1] for item in observations]))
     chsy_factor = float(np.interp(allocation["oifs"], x, [item[2] for item in observations]))
     cpl_cost = float(np.interp(allocation["oifs"], x, [item[3] for item in observations]))
-    return base_sypd * sypd_factor, base_chsy * chsy_factor, cpl_cost
+    return float(base_sypd * sypd_factor), float(base_chsy * chsy_factor), float(cpl_cost)
 
 
 def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None) -> list[dict[str, int]]:
