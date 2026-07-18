@@ -35,7 +35,7 @@ def main() -> None:
     best = max(coupled, key=lambda row: row["objective"])
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(yaml.safe_dump({"best_measured": best, "candidates": coupled}, sort_keys=False), encoding="utf8")
-    print(f"Best measured configuration: {best[phase]} iteration={best[iteration]} member={best[member]}")
+    print(f"Best measured configuration: {best['phase']} iteration={best['iteration']} member={best['member']}")
 
 
 if __name__ == "__main__":
