@@ -224,7 +224,7 @@ def random_candidate_space(config, models, samples: int):
         evaluated.append((allocation, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
     return evaluated
 
-def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config) -> None:
+def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None) -> None:
     """Write fit curves, complete random-search Pareto space, and measured workflow scores."""
     import matplotlib.pyplot as plt
     from matplotlib.gridspec import GridSpec
@@ -233,8 +233,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     components = ["oifs", "nemo"]
     observed_iterations = [int(row["iteration"]) for row in rows if row["phase"] == "balancing"]
     workflow_rows = 1 + max([iteration, *observed_iterations], default=0) + 1
-    fig = plt.figure(figsize=(14, 8 + workflow_rows * 1.2), constrained_layout=True)
-    grid = GridSpec(2 + workflow_rows, 3, figure=fig, height_ratios=[1, 1] + [.62] * workflow_rows)
+    fig = plt.figure(figsize=(14, 8 + workflow_rows * 1.55), constrained_layout=True)
+    grid = GridSpec(2 + workflow_rows, 3, figure=fig, height_ratios=[1, 1] + [.85] * workflow_rows)
     fit_axes = [[fig.add_subplot(grid[row, column]) for column in range(2)] for row in range(2)]
     pareto_axis = fig.add_subplot(grid[0, 2])
     allocation_axis = fig.add_subplot(grid[1, 2])
@@ -246,7 +246,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         outliers = [row for row in data if sample_key(row) in excluded]
         x = np.array([float(row["nproc"]) for row in clean])
         sypd, chsy = np.array([float(row["sypd"]) for row in clean]), np.array([float(row["chsy"]) for row in clean])
-        curve_x = np.linspace(max(1, x.min() * .7), max(x.max() * 1.45, max(candidate[component] for candidate in candidates) * 1.05), 250)
+        candidate_limit = max((candidate[component] for candidate in candidates), default=0)
+        curve_x = np.linspace(max(1, x.min() * .7), max(x.max() * 1.45, candidate_limit * 1.05), 250)
         for axis, values, fitted, title, ylabel, color in ((fit_axes[0][column], sypd, amdahl(curve_x, *models[component][0]), "throughput", "SYPD", "#2878b5"), (fit_axes[1][column], chsy, exponential(curve_x, *models[component][1]), "core-hours", "CHSY", "#c44e52")):
             axis.scatter(x, values, color="#111111", label="measured")
             if outliers: axis.scatter([float(row["nproc"]) for row in outliers], [float(row["sypd"] if ylabel == "SYPD" else row["chsy"]) for row in outliers], color="#c44e52", marker="x", s=55, label="excluded outlier")
@@ -286,15 +287,17 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     width = max([len(candidates), *[sum(row["phase"] == phase and int(row["iteration"]) == phase_iteration for row in coupled.values()) for _, phase, phase_iteration in phase_rows]])
     workflow_axis.set(title="Workflow performance and assigned MPI resources", xlim=(0, width), ylim=(0, workflow_rows)); workflow_axis.axis("off")
     def job_box(x, y, title, detail, color, edge="none"):
-        box = FancyBboxPatch((x + .06, y + .12), .88, .66, boxstyle="round,pad=.03", facecolor=color, edgecolor=edge, linewidth=2)
+        box = FancyBboxPatch((x + .06, y + .06), .88, .84, boxstyle="round,pad=.03", facecolor=color, edgecolor=edge, linewidth=2)
         workflow_axis.add_patch(box)
-        workflow_axis.text(x + .5, y + .45, title + "\n" + detail, ha="center", va="center", fontsize=8.5)
+        workflow_axis.text(x + .5, y + .48, title + "\n" + detail, ha="center", va="center", fontsize=7.3)
     def measured_box(x, y, key, row, title):
         oifs = int(component_rows[(key, "oifs")]["nproc"])
         nemo = int(component_rows[(key, "nemo")]["nproc"])
         score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
         flag = " · excluded fit outlier" if key in excluded else ""
-        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI · score {score:.2f}{flag}", plt.cm.RdYlGn(score), "#e6ab02" if key in excluded else "none")
+        winner = key == selected
+        label = " · WINNER" if winner else flag
+        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f}\ncpl {float(row['cpl_cost']):.2f} · score {score:.2f}{label}", plt.cm.RdYlGn(score), "#b8860b" if winner else "#e6ab02" if key in excluded else "none")
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
         measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}
@@ -305,11 +308,13 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
             elif phase == "balancing" and phase_iteration == iteration and member < len(candidates):
                 candidate = candidates[member]
                 packing = build_packing(config, config.scalability.max_nodes, candidate)
-                job_box(member, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI · planned", "#d9e7f5")
+                predicted_sypd, predicted_chsy, predicted_cpl_cost = coupled_surrogate(rows, models, candidate)
+                job_box(member, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f}\ncpl ~{predicted_cpl_cost:.2f} · planned", "#d9e7f5")
         workflow_axis.text(-.08, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
     for axis in [*fit_axes[0], *fit_axes[1], pareto_axis, allocation_axis]: axis.spines[["top", "right"]].set_visible(False)
-    fig.savefig(workflow / "out" / f"diagnostics_{iteration}.png", dpi=180)
-    fig.savefig(workflow / "out" / f"diagnostics_{iteration}.svg")
+    output_index = iteration if output_index is None else output_index
+    fig.savefig(workflow / "out" / f"diagnostics_{output_index}.png", dpi=180)
+    fig.savefig(workflow / "out" / f"diagnostics_{output_index}.svg")
     plt.close(fig)
 
 def materialize_remote_groups(packing, task: str, hpc_user: str, hpc_host: str, hpc_root: str, local_dir: Path) -> None:

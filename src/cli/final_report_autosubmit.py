@@ -7,6 +7,14 @@ from pathlib import Path
 import yaml
 
 from ..config.config_manager import ConfigManager
+from .run_load_balancer_autosubmit import (
+    fit_models,
+    outlier_members,
+    random_candidate_space,
+    residual_outliers,
+    sample_key,
+    write_diagnostics,
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -21,7 +29,8 @@ def main() -> None:
     args = parse_args()
     config = ConfigManager.load_config(args.config)
     with args.dataset.open(newline="", encoding="utf8") as stream:
-        coupled = [row for row in csv.DictReader(stream) if row["component_name"].lower() == "coupled"]
+        rows = list(csv.DictReader(stream))
+    coupled = [row for row in rows if row["component_name"].lower() == "coupled"]
     if not coupled:
         raise ValueError("no measured coupled rows are available")
     sypd = [float(row["sypd"]) for row in coupled]
@@ -33,10 +42,31 @@ def main() -> None:
         chsy_score = 1 if high_chsy == low_chsy else 1 - (float(row["chsy"]) - low_chsy) / (high_chsy - low_chsy)
         row["objective"] = config.balancing.tts * sypd_score + config.ets * chsy_score
     best = max(coupled, key=lambda row: row["objective"])
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(yaml.safe_dump({"best_measured": best, "candidates": coupled}, sort_keys=False), encoding="utf8")
-    print(f"Best measured configuration: {best['phase']} iteration={best['iteration']} member={best['member']}")
 
+    preliminary = fit_models(rows, config.components.balanced)
+    excluded = residual_outliers(rows, config.components.balanced, preliminary)
+    models = fit_models(rows, config.components.balanced, excluded)
+    final_iteration = max(int(row["iteration"]) for row in coupled if row["phase"] == "balancing")
+    components = {(sample_key(row), row["component_name"]): row for row in rows}
+    candidates = []
+    for member in sorted({int(row["member"]) for row in coupled if row["phase"] == "balancing" and int(row["iteration"]) == final_iteration}):
+        key = next(key for key, row in ((sample_key(row), row) for row in coupled) if key[:3] == ("balancing", str(final_iteration), str(member)))
+        candidates.append({name: int(components[(key, name)]["nproc"]) for name in config.components.balanced})
+    workflow = args.dataset.parent.parent
+    write_diagnostics(
+        workflow, rows, candidates, models,
+        random_candidate_space(config, models, config.balancing.optimizer_samples),
+        excluded, final_iteration, config, selected=sample_key(best),
+        output_index=config.balancing.iterations,
+    )
+    report = {
+        "best_measured": best,
+        "candidates": coupled,
+        "diagnostics": str(workflow / "out" / f"diagnostics_{config.balancing.iterations}.png"),
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(yaml.safe_dump(report, sort_keys=False), encoding="utf8")
+    print(f"Best measured configuration: {best['phase']} iteration={best['iteration']} member={best['member']}")
 
 if __name__ == "__main__":
     main()
