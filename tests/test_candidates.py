@@ -17,6 +17,7 @@ def test_candidates_are_deterministic_and_packable():
     second = candidate_ranks(config, models, 100)
     assert first == second
     assert len(first) == config.balancing.members
+    assert min(abs(left["oifs"] - right["oifs"]) for index, left in enumerate(first) for right in first[index + 1:]) >= 16
     for ranks in first:
         packing = build_packing(config, config.scalability.max_nodes, ranks)
         assert packing.allocated_cores == config.scalability.max_nodes * 112
