@@ -67,6 +67,7 @@ def outlier_members(rows: list[dict[str, str]], components: list[str]) -> set[Sa
     return excluded
 
 def fit_models(rows: list[dict[str, str]], components: list[str], excluded: set[SampleKey] | None = None):
+    """Fit bounded Amdahl+contention and exponential component models."""
     excluded = excluded or set()
     try:
         from scipy.optimize import curve_fit
@@ -80,11 +81,36 @@ def fit_models(rows: list[dict[str, str]], components: list[str], excluded: set[
         nproc = [float(row["nproc"]) for row in data]
         sypd = [float(row["sypd"]) for row in data]
         chsy = [float(row["chsy"]) for row in data]
-        sypd_parameters, _ = curve_fit(amdahl, nproc, sypd, p0=[max(sypd), 0.9, 1e-6], maxfev=20000)
+        # p and contention are physical fractions. In particular, negative
+        # contention creates an unphysical pole and was causing the OIFS fit.
+        sypd_parameters, _ = curve_fit(
+            amdahl, nproc, sypd, p0=[max(sypd), .9, 1e-7],
+            bounds=([1e-12, 0.0, 0.0], [np.inf, 1.0, 1e-5]), maxfev=20000,
+        )
         chsy_parameters, _ = curve_fit(exponential, nproc, chsy, p0=[max(min(chsy), 1e-6), 1e-6], maxfev=20000)
         models[component] = (sypd_parameters, chsy_parameters)
     return models
 
+
+def residual_outliers(rows: list[dict[str, str]], components: list[str], preliminary_models) -> set[SampleKey]:
+    """Classic AutoLB IQR residual filter, promoted to whole-run identities."""
+    excluded: set[SampleKey] = set()
+    for component in components:
+        data = [row for row in rows if row["component_name"] == component]
+        nproc = np.array([float(row["nproc"]) for row in data])
+        sypd = np.array([float(row["sypd"]) for row in data])
+        chsy = np.array([float(row["chsy"]) for row in data])
+        expected_sypd = amdahl(nproc, *preliminary_models[component][0])
+        expected_chsy = exponential(nproc, *preliminary_models[component][1])
+        sypd_q1, sypd_q3 = np.percentile(sypd - expected_sypd, [25, 75])
+        chsy_q1, chsy_q3 = np.percentile(chsy - expected_chsy, [25, 75])
+        tolerance = 1.0 + .001 * nproc
+        low_sypd = expected_sypd + sypd_q1 - tolerance * (sypd_q3 - sypd_q1)
+        high_chsy = expected_chsy + chsy_q3 + tolerance * (chsy_q3 - chsy_q1)
+        for row, bad in zip(data, (sypd < low_sypd) | (chsy > high_chsy)):
+            if bad:
+                excluded.add(sample_key(row))
+    return excluded
 
 def coupled_surrogate(rows: list[dict[str, str]], models, allocation: dict[str, int]) -> tuple[float, float, float]:
     """Predict coupled metrics from component fits plus measured coupling overhead."""
@@ -267,7 +293,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         oifs = int(component_rows[(key, "oifs")]["nproc"])
         nemo = int(component_rows[(key, "nemo")]["nproc"])
         score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
-        flag = " · joint regression" if key in excluded else ""
+        flag = " · excluded fit outlier" if key in excluded else ""
         job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI · score {score:.2f}{flag}", plt.cm.RdYlGn(score), "#e6ab02" if key in excluded else "none")
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
@@ -311,9 +337,8 @@ def main() -> None:
     with dataset.open(newline="", encoding="utf8") as stream:
         rows = list(csv.DictReader(stream))
     regressions = outlier_members(rows, config.components.balanced)
-    # A joint regression is scientifically useful saturation evidence, not a
-    # failed measurement. Keep it in the fit and merely report it as a flag.
-    excluded: set[SampleKey] = set()
+    preliminary_models = fit_models(rows, config.components.balanced)
+    excluded = residual_outliers(rows, config.components.balanced, preliminary_models)
     models = fit_models(rows, config.components.balanced, excluded)
     if args.iteration == 0:
         candidates = first_iteration_candidates(config, rows)
@@ -337,6 +362,7 @@ def main() -> None:
         "samples": len({sample_key(row) for row in rows}),
         "component_rows": {name: sum(row["component_name"] == name for row in rows) for name in config.components.balanced},
         "joint_scaling_regressions": [dict(zip(("phase", "iteration", "member", "chunk"), key)) for key in sorted(regressions)],
+        "excluded_fit_outliers": [dict(zip(("phase", "iteration", "member", "chunk"), key)) for key in sorted(excluded)],
         "fit_parameters": {name: {"sypd_amdahl": [float(value) for value in values[0]], "chsy_exponential": [float(value) for value in values[1]]} for name, values in models.items()},
         "candidates": result,
         "note": "Coupled rows are retained for diagnostics and final ranking; component models use only their matching component rows.",
