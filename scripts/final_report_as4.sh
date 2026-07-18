@@ -3,7 +3,12 @@ set -euo pipefail
 
 ROOTDIR=%CURRENT_ROOTDIR%
 AUTOLBWORKFLOWDIR="${ROOTDIR}/auto_lb_workflow"
-MODULE_LIST=$(python -c "import yaml; print(yaml.safe_load(open(/config.yml))[env][modules])")
+MODULE_LIST=$(python - "${AUTOLBWORKFLOWDIR}/config.yml" <<'PYTHON'
+import sys
+import yaml
+print(yaml.safe_load(open(sys.argv[1]))["env"]["modules"])
+PYTHON
+)
 module load ${MODULE_LIST}
 cd "${AUTOLBWORKFLOWDIR}"
 python -m src.cli.final_report_autosubmit \
