@@ -215,10 +215,11 @@ def saturate_packing(config, models, ranks: dict[str, int]):
         else:
             return ranks, packing
 
-def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None) -> list[dict[str, int]]:
+def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None, count: int | None = None) -> list[dict[str, int]]:
     """Predict ranks first, then use their smallest feasible whole-node packing."""
     if set(config.components.balanced) != {"oifs", "nemo"}:
         raise ValueError("the MN5 function_fit candidate generator currently supports balanced oifs and nemo")
+    count = count or config.balancing.members
     rng = random.Random(config.balancing.optimizer_random_seed)
     bounds = component_rank_bounds(config, rows or [], models)
     evaluated = []
@@ -248,7 +249,7 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
     for _, allocation in sorted(scored, reverse=True, key=lambda item: item[0]):
         if all(abs(allocation["oifs"] - candidate["oifs"]) >= minimum_separation or allocation["nodes"] != candidate["nodes"] for candidate in selected):
             selected.append(allocation)
-        if len(selected) == config.balancing.members:
+        if len(selected) == count:
             return selected
     raise ValueError("optimizer did not produce enough distinct candidates")
 
@@ -266,6 +267,68 @@ def random_candidate_space(config, models, samples: int):
             continue
         evaluated.append(({"nodes": packing.nodes, **allocation}, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
     return evaluated
+
+def measured_objective(config, coupled_rows: list[dict[str, str]]) -> dict[SampleKey, float]:
+    """Score measured coupled runs with the configured final-report objective."""
+    sypd = [float(row["sypd"]) for row in coupled_rows]
+    chsy = [float(row["chsy"]) for row in coupled_rows]
+    low_sypd, high_sypd = min(sypd), max(sypd)
+    low_chsy, high_chsy = min(chsy), max(chsy)
+    scores = {}
+    for row in coupled_rows:
+        sypd_score = 1 if high_sypd == low_sypd else (float(row["sypd"]) - low_sypd) / (high_sypd - low_sypd)
+        chsy_score = 1 if high_chsy == low_chsy else 1 - (float(row["chsy"]) - low_chsy) / (high_chsy - low_chsy)
+        scores[sample_key(row)] = config.balancing.tts * sypd_score + config.ets * chsy_score
+    return scores
+
+
+def local_refinement_candidates(config, rows: list[dict[str, str]], models, excluded: set[SampleKey]) -> list[dict[str, int]]:
+    """Transfer bounded core quanta from the measured faster component to the bottleneck."""
+    components = config.components.balanced
+    by_key = {(sample_key(row), row["component_name"]): row for row in rows}
+    coupled = [row for row in rows if row["component_name"] == "coupled" and row["phase"] == "balancing" and sample_key(row) not in excluded]
+    if not coupled:
+        return []
+    incumbent_key = max(measured_objective(config, coupled), key=measured_objective(config, coupled).get)
+    incumbent = by_key[(incumbent_key, "coupled")]
+    component_rows = {component: by_key[(incumbent_key, component)] for component in components}
+    bottleneck = max(components, key=lambda component: float(component_rows[component]["exec_time"]))
+    donor = next(component for component in components if component != bottleneck)
+    ranks = {component: int(component_rows[component]["nproc"]) for component in components}
+    nodes = yaml.safe_load(Path(incumbent["packing"]).read_text(encoding="utf8"))["nodes"]
+    bounds = component_rank_bounds(config, rows, models)
+    cost = {component: config.configuration.oifs.omp_num_threads if component == "oifs" else 1 for component in components}
+    quantum = math.lcm(cost[bottleneck], cost[donor])
+    increase, decrease = quantum // cost[bottleneck], quantum // cost[donor]
+    candidates = []
+    for step in range(1, config.balancing.local_refinement_steps + 1):
+        trial = {**ranks, bottleneck: ranks[bottleneck] + step * increase, donor: ranks[donor] - step * decrease}
+        if trial[donor] < bounds[donor][0]:
+            break
+        try:
+            packing = build_packing(config, nodes, trial)
+        except PackingError:
+            break
+        candidates.append({"nodes": packing.nodes, **trial, "strategy": "local_refinement"})
+    return candidates
+
+
+def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey]) -> list[dict[str, int]]:
+    """Keep global exploration while reserving bounded measurements for local refinement."""
+    local = local_refinement_candidates(config, rows, models, excluded)
+    global_candidates = candidate_ranks(
+        config, models, config.balancing.optimizer_samples, rows,
+        count=config.balancing.members,
+    )
+    selected = local[:config.balancing.members]
+    for candidate in global_candidates:
+        if len(selected) == config.balancing.members:
+            break
+        if all((candidate["nodes"], candidate["oifs"], candidate["nemo"]) != (existing["nodes"], existing["oifs"], existing["nemo"]) for existing in selected):
+            selected.append(candidate)
+    if len(selected) < config.balancing.members:
+        raise ValueError("local refinement and global search did not produce enough distinct candidates")
+    return selected
 
 def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[str, int]]:
     """Directly transfer cores from the faster component to the observed bottleneck."""
@@ -456,7 +519,7 @@ def main() -> None:
     preliminary_models = fit_models(rows, config.components.balanced)
     excluded = residual_outliers(rows, config.components.balanced, preliminary_models)
     models = fit_models(rows, config.components.balanced, excluded)
-    candidates = candidate_ranks(config, models, config.balancing.optimizer_samples, rows)
+    candidates = select_candidates(config, models, rows, excluded)
     write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), excluded, args.iteration, config)
     packing_dir = workflow / "out" / "autosubmit" / "packings"
     result = []
@@ -478,7 +541,7 @@ def main() -> None:
             for name in config.components.balanced
         }
         predictions["coupled"] = {"sypd": predicted_sypd, "chsy": predicted_chsy, "cpl_cost": None}
-        result.append({"member": member, "nodes": nodes, "ranks": ranks, "packing": str(path), "predictions": predictions, "predicted_coupled_sypd": predicted_sypd, "predicted_coupled_chsy": predicted_chsy, "predicted_cpl_cost": None})
+        result.append({"member": member, "strategy": candidate.get("strategy", "global_search"), "nodes": nodes, "ranks": ranks, "packing": str(path), "predictions": predictions, "predicted_coupled_sypd": predicted_sypd, "predicted_coupled_chsy": predicted_chsy, "predicted_cpl_cost": None})
     output = workflow / "out" / f"candidates_{args.iteration}.yml"
     output.write_text(yaml.safe_dump({"iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
     jobs_path = update_balancing_processors(root, args.iteration, candidates, config)

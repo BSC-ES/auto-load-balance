@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from src.cli.run_load_balancer_autosubmit import candidate_ranks, minimum_packing
+from src.cli.run_load_balancer_autosubmit import candidate_ranks, local_refinement_candidates, minimum_packing
 from src.config.config_manager import ConfigManager
 from src.packing import build_packing
 
@@ -48,3 +48,20 @@ def test_predicted_ranks_use_the_minimum_feasible_node_count():
     assert packing.nodes == 9
     assert packing.ranks["oifs"] == 202
     assert packing.ranks["nemo"] == 152
+
+
+def test_local_refinement_transfers_oifs_core_quanta_from_nemo(tmp_path):
+    config = ConfigManager.load_config(ROOT / "config.yml")
+    packing_path = tmp_path / "incumbent.yml"
+    from src.packing import write_packing
+    write_packing(packing_path, build_packing(config, 9, {"oifs": 204, "nemo": 173}))
+    rows = []
+    for member, oifs_time, sypd, chsy in ((1, 170, 40, 600), (2, 153, 45, 527)):
+        values = {"oifs": (204, oifs_time), "nemo": (173, 129), "coupled": (377, oifs_time)}
+        for component, (nproc, exec_time) in values.items():
+            rows.append({"phase": "balancing", "iteration": "2", "member": str(member), "chunk": "1", "component_name": component, "nproc": str(nproc), "exec_time": str(exec_time), "sypd": str(sypd), "chsy": str(chsy), "packing": str(packing_path)})
+    models = {"oifs": ((100., .9, 1e-5), (1., 1e-4)), "nemo": ((200., .9, 1e-5), (1., 1e-4))}
+    candidates = local_refinement_candidates(config, rows, models, set())
+    assert candidates[0]["strategy"] == "local_refinement"
+    assert candidates[0]["nodes"] == 9
+    assert (candidates[0]["oifs"], candidates[0]["nemo"]) == (205, 169)
