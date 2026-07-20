@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_current_configuration_derives_ets_and_node_counts():
     config = ConfigManager.load_config(ROOT / "config.yml")
-    assert config.ets == pytest.approx(0.25)
+    assert config.ets == pytest.approx(0.6)
     assert scalability_node_counts(4, 20, 5) == [4, 8, 12, 16, 20]
 
 

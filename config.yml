@@ -38,7 +38,7 @@ balancing:
   members: 3
   iterations: 2
   method: function_fit
-  tts: 0.75
+  tts: 0.4
   ets: auto
   optimizer_samples: 5000
   optimizer_random_seed: 42
