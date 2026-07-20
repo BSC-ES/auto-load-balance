@@ -285,7 +285,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         return score if high else 1 - score
     phase_rows = [("Scalability", "scalability", 0)] + [(f"Balancing {index}", "balancing", index) for index in range(workflow_rows - 1)]
     width = max([len(candidates), *[sum(row["phase"] == phase and int(row["iteration"]) == phase_iteration for row in coupled.values()) for _, phase, phase_iteration in phase_rows]])
-    workflow_axis.set(title="Workflow performance and assigned MPI resources", xlim=(0, width), ylim=(0, workflow_rows)); workflow_axis.axis("off")
+    workflow_axis.set(title="Workflow performance and assigned MPI resources", xlim=(-.32, width + .42), ylim=(0, workflow_rows)); workflow_axis.axis("off")
     def job_box(x, y, title, detail, color, edge="none"):
         box = FancyBboxPatch((x + .06, y + .06), .88, .84, boxstyle="round,pad=.03", facecolor=color, edgecolor=edge, linewidth=2)
         workflow_axis.add_patch(box)
@@ -301,16 +301,22 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
         measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}
-        for member in range(max(len(measured), len(candidates) if phase == "balancing" and phase_iteration == iteration else 0)):
+        row_width = max(len(measured), len(candidates) if phase == "balancing" and phase_iteration == iteration else 0)
+        offset = (width - row_width) / 2
+        for member in range(row_width):
+            x = offset + member
             if member in measured:
                 key, row = measured[member]
-                measured_box(member, y, key, row, f"SIM_{phase.upper()}_{phase_iteration}_{member}" if phase == "balancing" else f"SIM_SCALABILITY_{member}")
+                measured_box(x, y, key, row, f"SIM_{phase.upper()}_{phase_iteration}_{member}" if phase == "balancing" else f"SIM_SCALABILITY_{member}")
             elif phase == "balancing" and phase_iteration == iteration and member < len(candidates):
                 candidate = candidates[member]
                 packing = build_packing(config, config.scalability.max_nodes, candidate)
                 predicted_sypd, predicted_chsy, predicted_cpl_cost = coupled_surrogate(rows, models, candidate)
-                job_box(member, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f}\ncpl ~{predicted_cpl_cost:.2f} · planned", "#d9e7f5")
-        workflow_axis.text(-.08, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
+                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f}\ncpl ~{predicted_cpl_cost:.2f} · planned", "#d9e7f5")
+        workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
+    arrow_x = width + .16
+    workflow_axis.annotate("", xy=(arrow_x, .12), xytext=(arrow_x, workflow_rows - .12), arrowprops={"arrowstyle": "->", "color": "#6c757d", "lw": 1.2, "alpha": .7})
+    workflow_axis.text(arrow_x + .07, workflow_rows / 2, "scalability → balancing", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
     for axis in [*fit_axes[0], *fit_axes[1], pareto_axis, allocation_axis]: axis.spines[["top", "right"]].set_visible(False)
     output_index = iteration if output_index is None else output_index
     fig.savefig(workflow / "out" / f"diagnostics_{output_index}.png", dpi=180)
