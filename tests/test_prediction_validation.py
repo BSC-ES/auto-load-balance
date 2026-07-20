@@ -5,6 +5,7 @@ def test_prediction_validation_retains_component_and_coupled_metrics():
     candidates = [{
         "iteration": 0,
         "member": 0,
+        "nodes": 4,
         "ranks": {"oifs": 10, "nemo": 20},
         "packing": "packing.yml",
         "predictions": {
@@ -25,4 +26,5 @@ def test_prediction_validation_retains_component_and_coupled_metrics():
     assert coupled["chsy"]["relative_error_percent"] == 10.0
     assert coupled["cpl_cost"]["absolute_error"] == 1.0
     assert result["candidates"][0]["components"]["oifs"]["metrics"]["cpl_cost"]["predicted"] is None
+    assert result["candidates"][0]["nodes"] == 4
     assert result["summary"]["complete"]

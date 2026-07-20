@@ -61,6 +61,7 @@ def validate_predictions(candidates: list[dict[str, Any]], rows: list[dict[str, 
             components[component] = {"observations": len(measurements), "metrics": metrics}
         reports.append({
             "member": member,
+            "nodes": candidate.get("nodes"),
             "ranks": candidate["ranks"],
             "packing": candidate["packing"],
             "validation_duplicate_of": duplicate_of,

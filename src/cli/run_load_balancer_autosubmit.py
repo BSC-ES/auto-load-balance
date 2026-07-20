@@ -318,11 +318,12 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     def measured_box(x, y, key, row, title):
         oifs = int(component_rows[(key, "oifs")]["nproc"])
         nemo = int(component_rows[(key, "nemo")]["nproc"])
+        nodes = yaml.safe_load(Path(row["packing"]).read_text(encoding="utf8"))["nodes"]
         score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
         label = " · WINNER" if winner else flag
-        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f}\ncpl {float(row['cpl_cost']):.2f} · score {score:.2f}{label}", plt.cm.RdYlGn(score), "#b8860b" if winner else "#e6ab02" if key in excluded else "none")
+        job_box(x, y, title, f"nodes {nodes} · OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f}\ncpl {float(row['cpl_cost']):.2f} · score {score:.2f}{label}", plt.cm.RdYlGn(score), "#b8860b" if winner else "#e6ab02" if key in excluded else "none")
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
         measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}
