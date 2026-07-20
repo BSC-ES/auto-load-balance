@@ -15,7 +15,7 @@ if str(REPOSITORY) not in sys.path:
     sys.path.insert(0, str(REPOSITORY))
 
 from src.config.config_manager import ConfigManager
-from src.packing import build_packing, scalability_node_counts
+from src.packing import build_packing, scalability_node_counts, write_packing
 
 FOUNDATION_JOBS = ("SYNCHRONIZE", "CONFIG_SETUP", "REMOTE_SETUP")
 FOUNDATION_FIELDS = {
@@ -133,7 +133,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         task = f"SIM_SCALABILITY_{member}"
         packing = build_packing(config, nodes)
         packing_path = packing_dir / f"scalability_{member}.yml"
-        write_yaml(packing_path, packing.as_dict())
+        write_packing(packing_path, packing)
         groups = yaml.safe_dump(packing.groups, default_flow_style=True).strip()
         encoded_groups = base64.b64encode(groups.encode()).decode()
         template_path = template_dir / f"{task.lower()}.tmpl.sh"

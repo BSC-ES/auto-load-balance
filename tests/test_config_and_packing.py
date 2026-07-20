@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+import yaml
 
 from src.config.config_manager import ConfigManager
 from src.core.exceptions import ConfigError
@@ -46,3 +47,13 @@ def test_rejects_inconsistent_ets(tmp_path):
     path.write_text(invalid)
     with pytest.raises(ConfigError, match="ets"):
         ConfigManager.load_config(path)
+
+
+def test_packing_groups_are_written_in_compact_taskset_format(tmp_path):
+    from src.packing import write_packing
+    config = ConfigManager.load_config(ROOT / "config.yml")
+    output = tmp_path / "packing.yml"
+    write_packing(output, build_packing(config, 9, {"oifs": 202, "nemo": 152}))
+    text = output.read_text()
+    assert "groups:\n  - {nodes:" in text
+    assert yaml.safe_load(text)["nodes"] == 9

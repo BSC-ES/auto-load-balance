@@ -14,7 +14,7 @@ import random
 import yaml
 
 from ..config.config_manager import ConfigManager
-from ..packing import PackingError, build_packing
+from ..packing import PackingError, build_packing, write_packing
 
 
 def parse_args() -> argparse.Namespace:
@@ -466,7 +466,7 @@ def main() -> None:
         packing = build_packing(config, nodes, ranks)
         path = packing_dir / f"balancing_{args.iteration}_{member}.yml"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(yaml.safe_dump(packing.as_dict(), sort_keys=False), encoding="utf8")
+        write_packing(path, packing)
         materialize_remote_groups(packing, f"SIM_BALANCING_{args.iteration}_{member}", args.hpc_user, args.hpc_host, args.hpc_root, packing_dir)
         predicted_sypd, predicted_chsy, predicted_cpl_cost = coupled_surrogate(rows, models, ranks)
         predictions = {

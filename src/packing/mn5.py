@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
 
 from ..config.models import WorkflowConfig
 
@@ -37,6 +40,18 @@ class Packing:
             "allocated_cores": self.allocated_cores,
         }
 
+
+def write_packing(path: Path, packing: Packing) -> None:
+    """Write a taskset packing with compact, readable node groups."""
+    data = packing.as_dict()
+    lines = [f"nodes: {data['nodes']}", "groups:"]
+    for group in data["groups"]:
+        rendered = yaml.safe_dump(group, default_flow_style=True, sort_keys=False, width=10000).strip()
+        lines.append(f"  - {rendered}")
+    for key in ("ranks", "cores", "idle_cores", "processors", "allocated_cores"):
+        lines.append(yaml.safe_dump({key: data[key]}, sort_keys=False).strip())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf8")
 
 def scalability_node_counts(min_nodes: int, max_nodes: int, members: int) -> list[int]:
     if members == 1:
