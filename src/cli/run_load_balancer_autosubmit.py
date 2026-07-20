@@ -347,7 +347,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         pareto_axis.plot(*zip(*frontier), color="#343a40", lw=2, label="Pareto frontier")
         for index, point in enumerate(predicted):
             pareto_axis.scatter(*point, marker="X", s=70, color="#1f4e79", label="validation candidate" if index == 0 else None)
-            pareto_axis.annotate(f"C{index}", point, xytext=(4, 4), textcoords="offset points")
+            pareto_axis.annotate(f"C{index}", point, xytext=(4, -10), textcoords="offset points", va="top")
         pareto_axis.set(title="Random-search Pareto space", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
         pareto_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); pareto_axis.grid(alpha=.2)
         labels, oifs_cores = [f"C{i}" for i in range(len(candidates))], [candidate["oifs"] * 4 for candidate in candidates]
