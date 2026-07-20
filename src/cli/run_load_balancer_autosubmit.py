@@ -301,7 +301,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     components = ["oifs", "nemo"]
     winner_rows = {row["component_name"]: row for row in rows if selected is not None and sample_key(row) == selected and row["component_name"] in components}
     observed_iterations = [int(row["iteration"]) for row in rows if row["phase"] == "balancing"]
-    balancing_iterations = list(range(1, max([iteration, *observed_iterations], default=1) + 1))
+    last_iteration = config.balancing.iterations if show_candidates else max([iteration, *observed_iterations], default=1)
+    balancing_iterations = list(range(1, last_iteration + 1))
     workflow_rows = 1 + len(balancing_iterations)
     fig = plt.figure(figsize=(15, 9 + workflow_rows * 1.65), constrained_layout=True)
     fig.suptitle("AutoLB Performance and Resource Dashboard", fontsize=18, fontweight="bold")
@@ -382,7 +383,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
         measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}
-        row_width = max(len(measured), len(candidates) if phase == "balancing" and phase_iteration == iteration else 0)
+        row_width = max(len(measured), len(candidates) if phase == "balancing" and show_candidates else 0)
         offset = (width - row_width) / 2
         for member in range(1, row_width + 1):
             x = offset + member - 1
@@ -395,10 +396,12 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 packing = build_packing(config, candidate["nodes"], ranks)
                 predicted_sypd, predicted_chsy, _ = coupled_surrogate(rows, models, ranks)
                 job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f}", "planned", "#d9e7f5")
+            elif phase == "balancing" and show_candidates:
+                job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", "OIFS - · NEMO -\ntotal - MPI\n- nodes · - cores\nSYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
         workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
     arrow_x = width + .16
     workflow_axis.annotate("", xy=(arrow_x, .12), xytext=(arrow_x, workflow_rows - .12), arrowprops={"arrowstyle": "->", "color": "#6c757d", "lw": 1.2, "alpha": .7})
-    workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Simulations workflow", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
+    workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Workflow direction", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
     for axis in [*fit_axes[0], *fit_axes[1], *([pareto_axis, allocation_axis] if show_candidates else [])]: axis.spines[["top", "right"]].set_visible(False)
     output_index = iteration if output_index is None else output_index
     output_stem = output_stem or f"diagnostics_{output_index}"
@@ -454,7 +457,7 @@ def main() -> None:
     excluded = residual_outliers(rows, config.components.balanced, preliminary_models)
     models = fit_models(rows, config.components.balanced, excluded)
     candidates = candidate_ranks(config, models, config.balancing.optimizer_samples, rows)
-    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), regressions, args.iteration, config)
+    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), excluded, args.iteration, config)
     packing_dir = workflow / "out" / "autosubmit" / "packings"
     result = []
     for member, candidate in enumerate(candidates, start=1):

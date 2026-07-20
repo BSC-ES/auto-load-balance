@@ -26,6 +26,16 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def write_load_distribution(path: Path, packing_path: Path) -> None:
+    """Publish the selected slurm-wrapper-taskset group layout."""
+    packing = yaml.safe_load(packing_path.read_text(encoding="utf8"))
+    lines = [f"nodes: {packing['nodes']}", "groups:"]
+    for group in packing["groups"]:
+        rendered = yaml.safe_dump(group, default_flow_style=True, sort_keys=False, width=10000).strip()
+        lines.append(f"  - {rendered}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf8")
+
+
 def main() -> None:
     args = parse_args()
     config = ConfigManager.load_config(args.config)
@@ -62,6 +72,8 @@ def main() -> None:
         show_candidates=False,
         output_stem="final_report",
     )
+    load_distribution = workflow / "out" / "final_load_distribution.yml"
+    write_load_distribution(load_distribution, Path(best["packing"]))
     prediction_validation = []
     for candidate_path in sorted((workflow / "out").glob("candidates_*.yml")):
         with candidate_path.open(encoding="utf8") as stream:
@@ -83,6 +95,7 @@ def main() -> None:
         "best_measured": best,
         "candidates": coupled,
         "diagnostics": str(workflow / "out" / "final_report.png"),
+        "load_distribution": str(load_distribution),
         "prediction_validation": prediction_validation,
         "prediction_quality": [{
             "iteration": item["iteration"],
