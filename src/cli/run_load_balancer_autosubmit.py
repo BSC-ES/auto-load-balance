@@ -394,7 +394,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 ranks = {name: candidate[name] for name in config.components.balanced}
                 packing = build_packing(config, candidate["nodes"], ranks)
                 predicted_sypd, predicted_chsy, _ = coupled_surrogate(rows, models, ranks)
-                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f} · CPL measured after validation", "planned", "#d9e7f5")
+                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f}", "planned", "#d9e7f5")
         workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
     arrow_x = width + .16
     workflow_axis.annotate("", xy=(arrow_x, .12), xytext=(arrow_x, workflow_rows - .12), arrowprops={"arrowstyle": "->", "color": "#6c757d", "lw": 1.2, "alpha": .7})
