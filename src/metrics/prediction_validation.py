@@ -44,6 +44,7 @@ def validate_predictions(candidates: list[dict[str, Any]], rows: list[dict[str, 
     measured_ranks: dict[str, dict[int, float]] = defaultdict(dict)
     for candidate in candidates:
         member = int(candidate["member"])
+        duplicate_of = candidate.get("validation_duplicate_of")
         components = {}
         for component, prediction in candidate["predictions"].items():
             measurements = by_member_component[(member, component)]
@@ -53,7 +54,7 @@ def validate_predictions(candidates: list[dict[str, Any]], rows: list[dict[str, 
                 for metric in METRICS
             }
             for metric, comparison in metrics.items():
-                if comparison["predicted"] is not None and comparison["measured"] is not None:
+                if duplicate_of is None and comparison["predicted"] is not None and comparison["measured"] is not None:
                     comparisons[(component, metric)].append(comparison)
                     predicted_ranks[f"{component}.{metric}"][member] = float(comparison["predicted"])
                     measured_ranks[f"{component}.{metric}"][member] = float(comparison["measured"])
@@ -62,6 +63,7 @@ def validate_predictions(candidates: list[dict[str, Any]], rows: list[dict[str, 
             "member": member,
             "ranks": candidate["ranks"],
             "packing": candidate["packing"],
+            "validation_duplicate_of": duplicate_of,
             "components": components,
         })
 
