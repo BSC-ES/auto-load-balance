@@ -129,6 +129,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         config.scalability.min_nodes, config.scalability.max_nodes, config.scalability.members
     )
     post_names: list[str] = []
+    previous_sim: str | None = None
     for member, nodes in enumerate(scalability_nodes):
         task = f"SIM_SCALABILITY_{member}"
         packing = build_packing(config, nodes)
@@ -143,7 +144,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         job_template = f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh"
         jobs[task] = merge_job(
             existing_jobs.get(task),
-            sim_job(job_template, packing_path, packing.allocated_cores, "CONFIG_SETUP REMOTE_SETUP"),
+            sim_job(job_template, packing_path, packing.allocated_cores, previous_sim or "CONFIG_SETUP REMOTE_SETUP"),
         )
         post_name = f"POST_LUCIA_SCALABILITY_{member}"
         post_template = template_dir / f"{post_name.lower()}.tmpl.sh"
@@ -153,6 +154,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
             post_job(task, f"../../auto_lb_workflow/out/autosubmit/templates/{post_name.lower()}.tmpl.sh"),
         )
         post_names.append(post_name)
+        previous_sim = task
         manifest["instances"].append({
             "task": task,
             "phase": "scalability",
@@ -176,6 +178,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
             "RUNNING": "once",
             "PLATFORM": "LOCAL",
         })
+        previous_sim = None
         for member in range(config.balancing.members):
             task = f"SIM_BALANCING_{iteration}_{member}"
             packing_path = packing_dir / f"balancing_{iteration}_{member}.yml"
@@ -186,7 +189,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
             )
             jobs[task] = merge_job(
                 existing_jobs.get(task),
-                sim_job(f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh", packing_path, balancing_processors, load_balance),
+                sim_job(f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh", packing_path, balancing_processors, previous_sim or load_balance),
             )
             post_name = f"POST_LUCIA_BALANCING_{iteration}_{member}"
             post_template = template_dir / f"{post_name.lower()}.tmpl.sh"
@@ -195,6 +198,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
                 existing_jobs.get(post_name),
                 post_job(task, f"../../auto_lb_workflow/out/autosubmit/templates/{post_name.lower()}.tmpl.sh"),
             )
+            previous_sim = task
             manifest["instances"].append({
                 "task": task,
                 "phase": "balancing",
