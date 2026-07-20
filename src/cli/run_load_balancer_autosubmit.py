@@ -256,9 +256,12 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     from matplotlib.patches import FancyBboxPatch
 
     components = ["oifs", "nemo"]
+    winner_rows = {row["component_name"]: row for row in rows if selected is not None and sample_key(row) == selected and row["component_name"] in components}
     observed_iterations = [int(row["iteration"]) for row in rows if row["phase"] == "balancing"]
     workflow_rows = 1 + max([iteration, *observed_iterations], default=0) + 1
-    fig = plt.figure(figsize=(14, 8 + workflow_rows * 1.55), constrained_layout=True)
+    fig = plt.figure(figsize=(15, 9 + workflow_rows * 1.65), constrained_layout=True)
+    fig.suptitle("AutoLB Performance and Resource Dashboard", fontsize=18, fontweight="bold")
+    fig.set_constrained_layout_pads(w_pad=.08, h_pad=.14, hspace=.10, wspace=.08)
     grid = GridSpec(2 + workflow_rows, 3, figure=fig, height_ratios=[1, 1] + [.85] * workflow_rows)
     fit_axes = [[fig.add_subplot(grid[row, column]) for column in range(2)] for row in range(2)]
     pareto_axis = fig.add_subplot(grid[0, 2])
@@ -273,13 +276,16 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         sypd, chsy = np.array([float(row["sypd"]) for row in clean]), np.array([float(row["chsy"]) for row in clean])
         candidate_limit = max((candidate[component] for candidate in candidates), default=0)
         curve_x = np.linspace(max(1, x.min() * .7), max(x.max() * 1.45, candidate_limit * 1.05), 250)
-        for axis, values, fitted, title, ylabel, color in ((fit_axes[0][column], sypd, amdahl(curve_x, *models[component][0]), "throughput", "SYPD", "#2878b5"), (fit_axes[1][column], chsy, exponential(curve_x, *models[component][1]), "core-hours", "CHSY", "#c44e52")):
+        for axis, values, fitted, title, ylabel, color in ((fit_axes[0][column], sypd, amdahl(curve_x, *models[component][0]), "throughput", "SYPD", "#343a40"), (fit_axes[1][column], chsy, exponential(curve_x, *models[component][1]), "core-hours", "CHSY", "#343a40")):
             axis.scatter(x, values, color="#111111", label="measured")
-            if outliers: axis.scatter([float(row["nproc"]) for row in outliers], [float(row["sypd"] if ylabel == "SYPD" else row["chsy"]) for row in outliers], color="#c44e52", marker="x", s=55, label="excluded outlier")
+            if outliers: axis.scatter([float(row["nproc"]) for row in outliers], [float(row["sypd"] if ylabel == "SYPD" else row["chsy"]) for row in outliers], color="#c1121f", marker="x", s=85, linewidths=2.5, label="excluded outlier")
             axis.plot(curve_x, fitted, color=color, label="fit")
             for index, candidate in enumerate(candidates):
                 value = amdahl(candidate[component], *models[component][0]) if ylabel == "SYPD" else exponential(candidate[component], *models[component][1])
-                axis.scatter(candidate[component], value, marker="x", s=55, color=f"C{index}", label="candidate" if index == 0 else None)
+                axis.scatter(candidate[component], value, marker="x", s=60, color="#1f4e79", linewidths=1.8, label="candidate" if index == 0 else None)
+            if component in winner_rows:
+                winner = winner_rows[component]
+                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color="#ff9f1c", edgecolors="#7f1d1d", linewidths=1.4, zorder=5, label="final winner")
             axis.set(title=f"{component.upper()} {title}", xlabel="MPI ranks", ylabel=ylabel)
             axis.legend(frameon=False)
             axis.grid(alpha=.2)
@@ -291,9 +297,9 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     for _, sypd, chsy in sorted(random_space, key=lambda item: item[1], reverse=True):
         if chsy < best_chsy:
             frontier.append((sypd, chsy)); best_chsy = chsy
-    pareto_axis.plot(*zip(*frontier), color="#2878b5", lw=2, label="Pareto frontier")
+    pareto_axis.plot(*zip(*frontier), color="#343a40", lw=2, label="Pareto frontier")
     for index, point in enumerate(predicted):
-        pareto_axis.scatter(*point, marker="X", s=70, color=f"C{index}", label="validation candidate" if index == 0 else None)
+        pareto_axis.scatter(*point, marker="X", s=70, color="#1f4e79", label="validation candidate" if index == 0 else None)
         pareto_axis.annotate(f"C{index}", point, xytext=(4, 4), textcoords="offset points")
     pareto_axis.set(title="Random-search Pareto space", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
     pareto_axis.legend(frameon=False); pareto_axis.grid(alpha=.2)
@@ -310,11 +316,13 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         return score if high else 1 - score
     phase_rows = [("Scalability", "scalability", 0)] + [(f"Balancing {index}", "balancing", index) for index in range(workflow_rows - 1)]
     width = max([len(candidates), *[sum(row["phase"] == phase and int(row["iteration"]) == phase_iteration for row in coupled.values()) for _, phase, phase_iteration in phase_rows]])
-    workflow_axis.set(title="Workflow performance and assigned MPI resources", xlim=(-.32, width + .42), ylim=(0, workflow_rows)); workflow_axis.axis("off")
-    def job_box(x, y, title, detail, color, edge="none"):
-        box = FancyBboxPatch((x + .06, y + .06), .88, .84, boxstyle="round,pad=.03", facecolor=color, edgecolor=edge, linewidth=2)
+    workflow_axis.set(title="Simulations workflow and measured performance", xlim=(-.32, width + .42), ylim=(0, workflow_rows)); workflow_axis.axis("off")
+    def job_box(x, y, title, detail, footer, color, edge="none", linewidth=2):
+        box = FancyBboxPatch((x + .06, y + .06), .88, .84, boxstyle="round,pad=.03", facecolor=color, edgecolor=edge, linewidth=linewidth)
         workflow_axis.add_patch(box)
-        workflow_axis.text(x + .5, y + .48, title + "\n" + detail, ha="center", va="center", fontsize=7.3)
+        workflow_axis.text(x + .5, y + .72, title, ha="center", va="center", fontsize=7.5, fontweight="bold")
+        workflow_axis.text(x + .5, y + .46, detail, ha="center", va="center", fontsize=6.8)
+        workflow_axis.text(x + .5, y + .16, footer, ha="center", va="center", fontsize=6.6, fontweight=("bold" if edge != "none" else "normal"))
     def measured_box(x, y, key, row, title):
         oifs = int(component_rows[(key, "oifs")]["nproc"])
         nemo = int(component_rows[(key, "nemo")]["nproc"])
@@ -323,7 +331,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
         label = " · WINNER" if winner else flag
-        job_box(x, y, title, f"nodes {nodes} · OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f}\ncpl {float(row['cpl_cost']):.2f} · score {score:.2f}{label}", plt.cm.RdYlGn(score), "#b8860b" if winner else "#e6ab02" if key in excluded else "none")
+        job_box(x, y, f"{title} · N={nodes}", f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"score {score:.2f}{label}", plt.cm.RdYlGn(score), "#ff9f1c" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
         measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}
@@ -339,11 +347,11 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 ranks = {name: candidate[name] for name in config.components.balanced}
                 packing = build_packing(config, candidate["nodes"], ranks)
                 predicted_sypd, predicted_chsy, _ = coupled_surrogate(rows, models, ranks)
-                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"nodes {candidate['nodes']} · OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f}\ncpl measured after validation · planned", "#d9e7f5")
+                job_box(x, y, f"SIM_BALANCING_{iteration}_{member} · N={candidate['nodes']}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f} · CPL measured after validation", "planned", "#d9e7f5")
         workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
     arrow_x = width + .16
     workflow_axis.annotate("", xy=(arrow_x, .12), xytext=(arrow_x, workflow_rows - .12), arrowprops={"arrowstyle": "->", "color": "#6c757d", "lw": 1.2, "alpha": .7})
-    workflow_axis.text(arrow_x + .07, workflow_rows / 2, "scalability → balancing", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
+    workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Simulations workflow", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
     for axis in [*fit_axes[0], *fit_axes[1], pareto_axis, allocation_axis]: axis.spines[["top", "right"]].set_visible(False)
     output_index = iteration if output_index is None else output_index
     fig.savefig(workflow / "out" / f"diagnostics_{output_index}.png", dpi=180)

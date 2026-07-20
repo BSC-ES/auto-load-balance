@@ -82,6 +82,12 @@ def main() -> None:
         "candidates": coupled,
         "diagnostics": str(workflow / "out" / f"diagnostics_{config.balancing.iterations}.png"),
         "prediction_validation": prediction_validation,
+        "prediction_quality": [{
+            "iteration": item["iteration"],
+            "complete": item["summary"]["complete"],
+            "metrics": item["summary"]["metrics"],
+            "ranking": item["summary"]["ranking"],
+        } for item in prediction_validation],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(yaml.safe_dump(report, sort_keys=False), encoding="utf8")

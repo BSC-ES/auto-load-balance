@@ -20,7 +20,7 @@ def test_candidates_are_deterministic_and_packable():
     assert len({(candidate["nodes"], candidate["oifs"], candidate["nemo"]) for candidate in first}) == len(first)
     for ranks in first:
         packing = build_packing(config, ranks["nodes"], {name: ranks[name] for name in config.components.balanced})
-        assert packing.allocated_cores == ranks["nodes"] * 112
+        assert packing.allocated_cores == ranks["nodes"] * config.platform.cores_per_node
 
 
 def test_outlier_identity_is_qualified_by_phase_and_iteration():

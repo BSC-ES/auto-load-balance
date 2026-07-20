@@ -22,5 +22,5 @@ def test_updates_balancing_jobs_with_whole_mn5_nodes(tmp_path):
         {"nodes": 10, "oifs": 200, "nemo": 223},
     ], config)
     jobs = yaml.safe_load(path.read_text())["JOBS"]
-    assert jobs["SIM_BALANCING_0_0"]["PROCESSORS"] == 8 * 112
-    assert jobs["SIM_BALANCING_0_1"]["PROCESSORS"] == 10 * 112
+    assert jobs["SIM_BALANCING_0_0"]["PROCESSORS"] == 8 * config.platform.cores_per_node
+    assert jobs["SIM_BALANCING_0_1"]["PROCESSORS"] == 10 * config.platform.cores_per_node
