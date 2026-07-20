@@ -249,7 +249,7 @@ def random_candidate_space(config, models, samples: int):
         evaluated.append((allocation, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
     return evaluated
 
-def write_diagnostics(workflow: Path, rows: list[dict[str, int]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True) -> None:
+def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True) -> None:
     """Write fit curves, complete random-search Pareto space, and measured workflow scores."""
     import matplotlib.pyplot as plt
     from matplotlib.gridspec import GridSpec
