@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_current_configuration_derives_ets_and_node_counts():
     config = ConfigManager.load_config(ROOT / "config.yml")
-    assert config.ets == pytest.approx(0.6)
+    assert config.ets == pytest.approx(0.5)
     assert scalability_node_counts(4, 20, 5) == [4, 8, 12, 16, 20]
 
 
@@ -41,7 +41,7 @@ def test_rejects_non_balanced_candidate_change():
 
 
 def test_rejects_inconsistent_ets(tmp_path):
-    invalid = (ROOT / "config.yml").read_text().replace("ets: auto", "ets: 0.5")
+    invalid = (ROOT / "config.yml").read_text().replace("ets: auto", "ets: 0.4")
     path = tmp_path / "config.yml"
     path.write_text(invalid)
     with pytest.raises(ConfigError, match="ets"):

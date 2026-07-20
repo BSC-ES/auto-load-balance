@@ -88,6 +88,8 @@ class BalancingConfig(BaseModel):
     ets: float | Literal["auto"] = "auto"
     optimizer_samples: int = Field(gt=0)
     optimizer_random_seed: int
+    extrapolation_margin: float = Field(default=.25, ge=0, le=.5)
+    fast_component_sypd_ratio: float = Field(default=1.1, ge=1)
 
     @model_validator(mode="after")
     def derive_ets(self) -> "BalancingConfig":
