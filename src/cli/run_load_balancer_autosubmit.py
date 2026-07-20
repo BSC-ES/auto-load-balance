@@ -379,7 +379,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
         label = " · WINNER" if winner else flag
-        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"score {score:.2f}{label}", plt.cm.RdYlGn(score), "#3b82f6" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
+        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"score {score:.3f}{label}", plt.cm.RdYlGn(score), "#3b82f6" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
         measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}
