@@ -52,6 +52,12 @@ for ((chunk=1; chunk<=NCHUNKS; chunk++)); do
         --table "${target}/lucia_lite_results/table.csv" \
         --dataset "${AUTOLBWORKFLOWDIR}/out/measurements.csv" \
         --phase "${PHASE}" --iteration "${ITERATION}" --member "${INSTANCE}" --chunk "${chunk}"
+    if [[ "${PHASE}" == "balancing" ]]; then
+        python -m src.cli.validate_predictions_autosubmit \
+            --candidates "${AUTOLBWORKFLOWDIR}/out/candidates_${ITERATION}.yml" \
+            --dataset "${AUTOLBWORKFLOWDIR}/out/measurements.csv" \
+            --output "${AUTOLBWORKFLOWDIR}/out/prediction_validation_${ITERATION}.yml"
+    fi
 done
 
 echo "POST_LUCIA done"

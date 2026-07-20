@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from ..config.config_manager import ConfigManager
+from ..metrics.prediction_validation import validate_predictions
 from .run_load_balancer_autosubmit import (
     fit_models,
     outlier_members,
@@ -59,10 +60,28 @@ def main() -> None:
         excluded, final_iteration, config, selected=sample_key(best),
         output_index=config.balancing.iterations,
     )
+    prediction_validation = []
+    for candidate_path in sorted((workflow / "out").glob("candidates_*.yml")):
+        with candidate_path.open(encoding="utf8") as stream:
+            candidate_data = yaml.safe_load(stream) or {}
+        candidate_rows = candidate_data.get("candidates", [])
+        if not candidate_rows or "predictions" not in candidate_rows[0]:
+            continue
+        for candidate in candidate_rows:
+            candidate["iteration"] = candidate_data["iteration"]
+        validation = validate_predictions(candidate_rows, rows)
+        validation_path = workflow / "out" / f"prediction_validation_{candidate_data['iteration']}.yml"
+        validation_path.write_text(yaml.safe_dump(validation, sort_keys=False), encoding="utf8")
+        prediction_validation.append({
+            "iteration": candidate_data["iteration"],
+            "path": str(validation_path),
+            "summary": validation["summary"],
+        })
     report = {
         "best_measured": best,
         "candidates": coupled,
         "diagnostics": str(workflow / "out" / f"diagnostics_{config.balancing.iterations}.png"),
+        "prediction_validation": prediction_validation,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(yaml.safe_dump(report, sort_keys=False), encoding="utf8")

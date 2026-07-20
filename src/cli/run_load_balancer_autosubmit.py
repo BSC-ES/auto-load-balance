@@ -365,7 +365,20 @@ def main() -> None:
         path.write_text(yaml.safe_dump(packing.as_dict(), sort_keys=False), encoding="utf8")
         materialize_remote_groups(packing, f"SIM_BALANCING_{args.iteration}_{member}", args.hpc_user, args.hpc_host, args.hpc_root, packing_dir)
         predicted_sypd, predicted_chsy, predicted_cpl_cost = coupled_surrogate(rows, models, ranks)
-        result.append({"member": member, "ranks": ranks, "packing": str(path), "predicted_coupled_sypd": predicted_sypd, "predicted_coupled_chsy": predicted_chsy, "predicted_cpl_cost": predicted_cpl_cost})
+        predictions = {
+            name: {
+                "sypd": float(amdahl(ranks[name], *models[name][0])),
+                "chsy": float(exponential(ranks[name], *models[name][1])),
+                "cpl_cost": None,
+            }
+            for name in config.components.balanced
+        }
+        predictions["coupled"] = {
+            "sypd": predicted_sypd,
+            "chsy": predicted_chsy,
+            "cpl_cost": predicted_cpl_cost,
+        }
+        result.append({"member": member, "ranks": ranks, "packing": str(path), "predictions": predictions, "predicted_coupled_sypd": predicted_sypd, "predicted_coupled_chsy": predicted_chsy, "predicted_cpl_cost": predicted_cpl_cost})
     output = workflow / "out" / f"candidates_{args.iteration}.yml"
     output.write_text(yaml.safe_dump({"iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
     audit = {
