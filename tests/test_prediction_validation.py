@@ -3,8 +3,8 @@ from src.metrics.prediction_validation import validate_predictions
 
 def test_prediction_validation_retains_component_and_coupled_metrics():
     candidates = [{
-        "iteration": 0,
-        "member": 0,
+        "iteration": 1,
+        "member": 1,
         "nodes": 4,
         "ranks": {"oifs": 10, "nemo": 20},
         "packing": "packing.yml",
@@ -15,9 +15,9 @@ def test_prediction_validation_retains_component_and_coupled_metrics():
         },
     }]
     rows = [
-        {"phase": "balancing", "iteration": "0", "member": "0", "component_name": "oifs", "sypd": "12", "chsy": "110", "cpl_cost": "1"},
-        {"phase": "balancing", "iteration": "0", "member": "0", "component_name": "nemo", "sypd": "18", "chsy": "190", "cpl_cost": "2"},
-        {"phase": "balancing", "iteration": "0", "member": "0", "component_name": "coupled", "sypd": "8", "chsy": "330", "cpl_cost": "5"},
+        {"phase": "balancing", "iteration": "1", "member": "1", "component_name": "oifs", "sypd": "12", "chsy": "110", "cpl_cost": "1"},
+        {"phase": "balancing", "iteration": "1", "member": "1", "component_name": "nemo", "sypd": "18", "chsy": "190", "cpl_cost": "2"},
+        {"phase": "balancing", "iteration": "1", "member": "1", "component_name": "coupled", "sypd": "8", "chsy": "330", "cpl_cost": "5"},
     ]
 
     result = validate_predictions(candidates, rows)

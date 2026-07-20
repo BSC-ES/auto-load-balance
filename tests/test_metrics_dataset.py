@@ -15,7 +15,7 @@ def write_table(path: Path, sypd: str = "1.0") -> None:
 def test_append_replaces_same_measurement_identity(tmp_path):
     table = tmp_path / "table.csv"
     dataset = tmp_path / "measurements.csv"
-    metadata = {"phase": "scalability", "iteration": 0, "member": 0, "chunk": 1, "packing": "packing.yml"}
+    metadata = {"phase": "scalability", "iteration": 1, "member": 1, "chunk": 1, "packing": "packing.yml"}
     write_table(table, "1.0")
     assert append_table(table, dataset, metadata) == 2
     write_table(table, "2.0")

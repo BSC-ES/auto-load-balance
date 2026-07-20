@@ -129,7 +129,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         config.scalability.min_nodes, config.scalability.max_nodes, config.scalability.members
     )
     post_names: list[str] = []
-    for member, nodes in enumerate(scalability_nodes):
+    for member, nodes in enumerate(scalability_nodes, start=1):
         task = f"SIM_SCALABILITY_{member}"
         packing = build_packing(config, nodes)
         packing_path = packing_dir / f"scalability_{member}.yml"
@@ -156,6 +156,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         manifest["instances"].append({
             "task": task,
             "phase": "scalability",
+            "iteration": 1,
             "member": member,
             "nodes": nodes,
             "packing": str(packing_path),
@@ -165,10 +166,10 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
 
     load_balance_dependencies = " ".join(post_names)
     balancing_processors = config.scalability.max_nodes * config.platform.cores_per_node
-    for iteration in range(config.balancing.iterations):
+    for iteration in range(1, config.balancing.iterations + 1):
         load_balance = f"LOAD_BALANCE_{iteration}"
-        dependencies = load_balance_dependencies if iteration == 0 else " ".join(
-            f"POST_LUCIA_BALANCING_{iteration - 1}_{member}" for member in range(config.balancing.members)
+        dependencies = load_balance_dependencies if iteration == 1 else " ".join(
+            f"POST_LUCIA_BALANCING_{iteration - 1}_{member}" for member in range(1, config.balancing.members + 1)
         )
         jobs[load_balance] = merge_job(existing_jobs.get(load_balance), {
             "FILE": "../../auto_lb_workflow/scripts/load_balance_launch_as4.sh",
@@ -176,7 +177,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
             "RUNNING": "once",
             "PLATFORM": "LOCAL",
         })
-        for member in range(config.balancing.members):
+        for member in range(1, config.balancing.members + 1):
             task = f"SIM_BALANCING_{iteration}_{member}"
             packing_path = packing_dir / f"balancing_{iteration}_{member}.yml"
             template_path = template_dir / f"{task.lower()}.tmpl.sh"
@@ -207,8 +208,8 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
             })
 
     final_dependencies = " ".join(
-        f"POST_LUCIA_BALANCING_{config.balancing.iterations - 1}_{member}"
-        for member in range(config.balancing.members)
+        f"POST_LUCIA_BALANCING_{config.balancing.iterations}_{member}"
+        for member in range(1, config.balancing.members + 1)
     )
     jobs["FINAL_REPORT"] = merge_job(existing_jobs.get("FINAL_REPORT"), {
         "FILE": "../../auto_lb_workflow/scripts/final_report_as4.sh",

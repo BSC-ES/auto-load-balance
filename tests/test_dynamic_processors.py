@@ -14,13 +14,13 @@ def test_updates_balancing_jobs_with_whole_mn5_nodes(tmp_path):
     conf.mkdir()
     (conf / "expdef_test.yml").write_text("DEFAULT:\n  EXPID: test\n")
     (conf / "jobs_test.yml").write_text(yaml.safe_dump({"JOBS": {
-        "SIM_BALANCING_0_0": {"PROCESSORS": 2240},
-        "SIM_BALANCING_0_1": {"PROCESSORS": 2240},
+        "SIM_BALANCING_1_1": {"PROCESSORS": 2240},
+        "SIM_BALANCING_1_2": {"PROCESSORS": 2240},
     }}))
-    path = update_balancing_processors(tmp_path, 0, [
+    path = update_balancing_processors(tmp_path, 1, [
         {"nodes": 8, "oifs": 150, "nemo": 223},
         {"nodes": 10, "oifs": 200, "nemo": 223},
     ], config)
     jobs = yaml.safe_load(path.read_text())["JOBS"]
-    assert jobs["SIM_BALANCING_0_0"]["PROCESSORS"] == 8 * config.platform.cores_per_node
-    assert jobs["SIM_BALANCING_0_1"]["PROCESSORS"] == 10 * config.platform.cores_per_node
+    assert jobs["SIM_BALANCING_1_1"]["PROCESSORS"] == 8 * config.platform.cores_per_node
+    assert jobs["SIM_BALANCING_1_2"]["PROCESSORS"] == 10 * config.platform.cores_per_node

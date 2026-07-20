@@ -15,7 +15,7 @@ cd "${AUTOLBWORKFLOWDIR}"
 
 if [[ "${TASKTYPE}" =~ ^POST_LUCIA_SCALABILITY_([0-9]+)$ ]]; then
     PHASE=scalability
-    ITERATION=0
+    ITERATION=1
     INSTANCE=${BASH_REMATCH[1]}
 elif [[ "${TASKTYPE}" =~ ^POST_LUCIA_BALANCING_([0-9]+)_([0-9]+)$ ]]; then
     PHASE=balancing

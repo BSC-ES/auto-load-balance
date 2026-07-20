@@ -258,7 +258,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     components = ["oifs", "nemo"]
     winner_rows = {row["component_name"]: row for row in rows if selected is not None and sample_key(row) == selected and row["component_name"] in components}
     observed_iterations = [int(row["iteration"]) for row in rows if row["phase"] == "balancing"]
-    workflow_rows = 1 + max([iteration, *observed_iterations], default=0) + 1
+    balancing_iterations = list(range(1, max([iteration, *observed_iterations], default=1) + 1))
+    workflow_rows = 1 + len(balancing_iterations)
     fig = plt.figure(figsize=(15, 9 + workflow_rows * 1.65), constrained_layout=True)
     fig.suptitle("AutoLB Performance and Resource Dashboard", fontsize=18, fontweight="bold")
     fig.set_constrained_layout_pads(w_pad=.08, h_pad=.14, hspace=.10, wspace=.08)
@@ -317,7 +318,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         values = [float(row[key]) for row in metrics]; span = max(values) - min(values)
         score = .5 if not span else (value - min(values)) / span
         return score if high else 1 - score
-    phase_rows = [("Scalability", "scalability", 0)] + [(f"Balancing {index}", "balancing", index) for index in range(workflow_rows - 1)]
+    phase_rows = [("Scalability", "scalability", 1)] + [(f"Balancing {index}", "balancing", index) for index in balancing_iterations]
     width = max([len(candidates), *[sum(row["phase"] == phase and int(row["iteration"]) == phase_iteration for row in coupled.values()) for _, phase, phase_iteration in phase_rows]])
     workflow_axis.set(title="Simulations workflow and measured performance", xlim=(-.32, width + .42), ylim=(0, workflow_rows)); workflow_axis.axis("off")
     def job_box(x, y, title, detail, footer, color, edge="none", linewidth=2):
@@ -340,13 +341,13 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}
         row_width = max(len(measured), len(candidates) if phase == "balancing" and phase_iteration == iteration else 0)
         offset = (width - row_width) / 2
-        for member in range(row_width):
-            x = offset + member
+        for member in range(1, row_width + 1):
+            x = offset + member - 1
             if member in measured:
                 key, row = measured[member]
                 measured_box(x, y, key, row, f"SIM_{phase.upper()}_{phase_iteration}_{member}" if phase == "balancing" else f"SIM_SCALABILITY_{member}")
-            elif phase == "balancing" and phase_iteration == iteration and member < len(candidates):
-                candidate = candidates[member]
+            elif phase == "balancing" and phase_iteration == iteration and member <= len(candidates):
+                candidate = candidates[member - 1]
                 ranks = {name: candidate[name] for name in config.components.balanced}
                 packing = build_packing(config, candidate["nodes"], ranks)
                 predicted_sypd, predicted_chsy, _ = coupled_surrogate(rows, models, ranks)
@@ -370,7 +371,7 @@ def update_balancing_processors(root: Path, iteration: int, candidates: list[dic
     expid = yaml.safe_load(expdefs[0].read_text(encoding="utf8"))["DEFAULT"]["EXPID"]
     jobs_path = root / "conf" / f"jobs_{expid}.yml"
     jobs = yaml.safe_load(jobs_path.read_text(encoding="utf8"))
-    for member, candidate in enumerate(candidates):
+    for member, candidate in enumerate(candidates, start=1):
         processors = candidate["nodes"] * config.platform.cores_per_node
         if processors % config.platform.cores_per_node:
             raise ValueError(f"candidate {member} does not request whole MN5 nodes")
@@ -400,8 +401,8 @@ def main() -> None:
     root = args.rootdir.resolve()
     workflow = root / "auto_lb_workflow"
     config = ConfigManager.load_config(workflow / "config.yml")
-    if args.iteration < 0 or args.iteration >= config.balancing.iterations:
-        raise ValueError(f"iteration must be in [0, {config.balancing.iterations})")
+    if args.iteration < 1 or args.iteration > config.balancing.iterations:
+        raise ValueError(f"iteration must be in [1, {config.balancing.iterations}]")
     dataset = workflow / "out" / "measurements.csv"
     with dataset.open(newline="", encoding="utf8") as stream:
         rows = list(csv.DictReader(stream))
@@ -413,7 +414,7 @@ def main() -> None:
     write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), regressions, args.iteration, config)
     packing_dir = workflow / "out" / "autosubmit" / "packings"
     result = []
-    for member, candidate in enumerate(candidates):
+    for member, candidate in enumerate(candidates, start=1):
         nodes = candidate["nodes"]
         ranks = {name: candidate[name] for name in config.components.balanced}
         packing = build_packing(config, nodes, ranks)

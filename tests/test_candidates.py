@@ -28,14 +28,14 @@ def test_outlier_identity_is_qualified_by_phase_and_iteration():
 
     rows = []
     for member, oifs_sypd, nemo_sypd, oifs_chsy, nemo_chsy in (
-        (0, 20, 40, 100, 100), (1, 30, 60, 90, 90), (2, 40, 80, 80, 80),
-        (3, 10, 20, 200, 200),
+        (1, 20, 40, 100, 100), (2, 30, 60, 90, 90), (3, 40, 80, 80, 80),
+        (4, 10, 20, 200, 200),
     ):
         for component, sypd, chsy in (("oifs", oifs_sypd, oifs_chsy), ("nemo", nemo_sypd, nemo_chsy)):
-            rows.append({"phase": "scalability", "iteration": "0", "member": str(member), "chunk": "1", "component_name": component, "sypd": str(sypd), "chsy": str(chsy)})
-    # Balancing member 3 is a separate run, not the scaling outlier.
+            rows.append({"phase": "scalability", "iteration": "1", "member": str(member), "chunk": "1", "component_name": component, "sypd": str(sypd), "chsy": str(chsy)})
+    # Balancing member 4 is a separate run, not the scaling outlier.
     for component in ("oifs", "nemo"):
-        rows.append({"phase": "balancing", "iteration": "0", "member": "3", "chunk": "1", "component_name": component, "sypd": "50", "chsy": "50"})
+        rows.append({"phase": "balancing", "iteration": "1", "member": "4", "chunk": "1", "component_name": component, "sypd": "50", "chsy": "50"})
 
     excluded = outlier_members(rows, ["oifs", "nemo"])
     assert sample_key(rows[6]) in excluded
