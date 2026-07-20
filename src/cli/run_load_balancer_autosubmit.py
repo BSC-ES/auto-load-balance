@@ -138,12 +138,12 @@ def coupled_surrogate(rows: list[dict[str, str]], models, allocation: dict[str, 
     return float(base_sypd * sypd_factor), float(base_chsy * chsy_factor), float(cpl_cost)
 
 
-def component_rank_bounds(config, rows, models, nodes: int) -> dict[str, tuple[int, int]]:
-    """Return interpolation bounds with cautious downward exploration for fast components."""
+def component_rank_bounds(config, rows, models) -> dict[str, tuple[int, int]]:
+    """Return rank interpolation bounds independently of a node count."""
     components = config.components.balanced
     if not rows:
-        maximum = build_packing(config, nodes)
-        return {name: (nodes, maximum.ranks[name]) for name in components}
+        maximum = build_packing(config, config.scalability.max_nodes)
+        return {name: (config.scalability.min_nodes, maximum.ranks[name]) for name in components}
     observed = {
         name: (min(int(row["nproc"]) for row in rows if row["component_name"] == name), max(int(row["nproc"]) for row in rows if row["component_name"] == name))
         for name in components
@@ -154,38 +154,83 @@ def component_rank_bounds(config, rows, models, nodes: int) -> dict[str, tuple[i
     for name, (lower, upper) in observed.items():
         fast = lower_sypd[name] >= bottleneck * config.balancing.fast_component_sypd_ratio
         exploratory_lower = math.floor(lower * (1 - config.balancing.extrapolation_margin)) if fast else lower
-        bounds[name] = (max(nodes, exploratory_lower), upper)
+        bounds[name] = (max(config.scalability.min_nodes, exploratory_lower), upper)
     return bounds
 
 
+def minimum_packing(config, ranks: dict[str, int]):
+    """Return the smallest whole-node packing feasible for predicted ranks."""
+    component_cores = lambda component, count: count * (config.configuration.oifs.omp_num_threads if component == "oifs" else 1)
+    fixed_per_node = sum(
+        component_cores(component, count)
+        for component, count in config.packing_rules.per_node.items()
+        if component != "idle"
+    ) + config.packing_rules.per_node.get("idle", 0)
+    fixed_once = sum(
+        component_cores(component, count)
+        for component, count in config.packing_rules.once.items()
+    )
+    required = fixed_once + sum(component_cores(component, count) for component, count in ranks.items())
+    lower_nodes = max(config.scalability.min_nodes, math.ceil(required / (config.platform.cores_per_node - fixed_per_node)))
+    for nodes in range(lower_nodes, config.scalability.max_nodes + 1):
+        try:
+            return build_packing(config, nodes, ranks)
+        except PackingError:
+            continue
+    raise PackingError(f"no feasible packing for {ranks}")
+
+
+def saturate_packing(config, models, ranks: dict[str, int]):
+    """Use residual cores of the minimum packing for the predicted bottleneck."""
+    packing = minimum_packing(config, ranks)
+    upper = component_rank_bounds(config, [], models)
+    reserved_per_node = config.packing_rules.per_node.get("idle", 0)
+    while True:
+        spare_cores = packing.idle_cores - packing.nodes * reserved_per_node
+        if spare_cores <= 0:
+            return ranks, packing
+        ordered = sorted(
+            config.components.balanced,
+            key=lambda component: amdahl(ranks[component], *models[component][0]),
+        )
+        for component in ordered:
+            cost = config.configuration.oifs.omp_num_threads if component == "oifs" else 1
+            maximum = min(upper[component][1] - ranks[component], spare_cores // cost)
+            if maximum <= 0:
+                continue
+            low, high, best = 1, maximum, 0
+            while low <= high:
+                increase = (low + high) // 2
+                trial = {**ranks, component: ranks[component] + increase}
+                try:
+                    trial_packing = build_packing(config, packing.nodes, trial)
+                except PackingError:
+                    high = increase - 1
+                else:
+                    best, best_packing = increase, trial_packing
+                    low = increase + 1
+            if best:
+                ranks, packing = {**ranks, component: ranks[component] + best}, best_packing
+                break
+        else:
+            return ranks, packing
+
 def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None) -> list[dict[str, int]]:
-    """Select packable rank and node-count candidates without forcing maximum capacity."""
+    """Predict ranks first, then use their smallest feasible whole-node packing."""
     if set(config.components.balanced) != {"oifs", "nemo"}:
         raise ValueError("the MN5 function_fit candidate generator currently supports balanced oifs and nemo")
     rng = random.Random(config.balancing.optimizer_random_seed)
+    bounds = component_rank_bounds(config, rows or [], models)
     evaluated = []
     for _ in range(samples):
-        nodes = rng.randint(config.scalability.min_nodes, config.scalability.max_nodes)
-        capacity = build_packing(config, nodes)
-        available = sum(capacity.cores.get(component, 0) for component in config.components.balanced)
-        bounds = component_rank_bounds(config, rows or [], models, nodes)
-        oifs_lower, oifs_upper = bounds["oifs"]
-        nemo_lower, nemo_upper = bounds["nemo"]
-        oifs_upper = min(oifs_upper, (available - nemo_lower) // config.configuration.oifs.omp_num_threads)
-        if oifs_lower > oifs_upper:
-            continue
-        oifs_ranks = rng.randint(oifs_lower, oifs_upper)
-        nemo_upper = min(nemo_upper, available - oifs_ranks * config.configuration.oifs.omp_num_threads)
-        if nemo_lower > nemo_upper:
-            continue
-        allocation = {"nodes": nodes, "oifs": oifs_ranks, "nemo": rng.randint(nemo_lower, nemo_upper)}
-        ranks = {name: allocation[name] for name in config.components.balanced}
+        ranks = {component: rng.randint(*bounds[component]) for component in config.components.balanced}
         try:
-            build_packing(config, nodes, ranks)
+            ranks, packing = saturate_packing(config, models, ranks)
         except PackingError:
             continue
+        allocation = {"nodes": packing.nodes, **ranks}
         coupled_sypd, coupled_chsy, _ = coupled_surrogate(rows or [], models, ranks)
-        imbalance = abs(math.log(amdahl(oifs_ranks, *models["oifs"][0]) / amdahl(allocation["nemo"], *models["nemo"][0])))
+        imbalance = abs(math.log(amdahl(ranks["oifs"], *models["oifs"][0]) / amdahl(ranks["nemo"], *models["nemo"][0])))
         evaluated.append((allocation, coupled_sypd, coupled_chsy, imbalance))
     if not evaluated:
         raise ValueError("no packable optimizer candidates were generated")
@@ -207,6 +252,21 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
             return selected
     raise ValueError("optimizer did not produce enough distinct candidates")
 
+
+def random_candidate_space(config, models, samples: int):
+    """Sample rank-first, minimum-node layouts for Pareto observability."""
+    rng = random.Random(config.balancing.optimizer_random_seed)
+    maximum = build_packing(config, config.scalability.max_nodes)
+    evaluated = []
+    for _ in range(samples):
+        allocation = {name: rng.randint(config.scalability.min_nodes, maximum.ranks[name]) for name in config.components.balanced}
+        try:
+            packing = minimum_packing(config, allocation)
+        except PackingError:
+            continue
+        evaluated.append(({"nodes": packing.nodes, **allocation}, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
+    return evaluated
+
 def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[str, int]]:
     """Directly transfer cores from the faster component to the observed bottleneck."""
     components = config.components.balanced
@@ -219,7 +279,7 @@ def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[
     ranks = {component: build_packing(config, config.scalability.max_nodes).ranks[component] for component in components}
     bottleneck_cost = config.configuration.oifs.omp_num_threads if bottleneck == "oifs" else 1
     donor_cost = config.configuration.oifs.omp_num_threads if donor == "oifs" else 1
-    step = 112
+    step = config.platform.cores_per_node
     candidates = []
     for multiplier in range(1, config.balancing.members + 1):
         moved = multiplier * step
@@ -231,23 +291,6 @@ def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[
     return candidates
 
 
-def random_candidate_space(config, models, samples: int):
-    """Sample valid allocations over the full node range for Pareto observability."""
-    rng = random.Random(config.balancing.optimizer_random_seed)
-    evaluated = []
-    for _ in range(samples):
-        nodes = rng.randint(config.scalability.min_nodes, config.scalability.max_nodes)
-        capacity = build_packing(config, nodes)
-        available = sum(capacity.cores.get(component, 0) for component in config.components.balanced)
-        oifs = rng.randrange(nodes, available // config.configuration.oifs.omp_num_threads)
-        nemo = available - oifs * config.configuration.oifs.omp_num_threads
-        allocation = {"oifs": oifs, "nemo": nemo}
-        try:
-            build_packing(config, nodes, allocation)
-        except PackingError:
-            continue
-        evaluated.append((allocation, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
-    return evaluated
 
 def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True, output_stem: str | None = None) -> None:
     """Write fit curves, complete random-search Pareto space, and measured workflow scores."""

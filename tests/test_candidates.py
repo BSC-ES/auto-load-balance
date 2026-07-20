@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from src.cli.run_load_balancer_autosubmit import candidate_ranks
+from src.cli.run_load_balancer_autosubmit import candidate_ranks, minimum_packing
 from src.config.config_manager import ConfigManager
 from src.packing import build_packing
 
@@ -40,3 +40,11 @@ def test_outlier_identity_is_qualified_by_phase_and_iteration():
     excluded = outlier_members(rows, ["oifs", "nemo"])
     assert sample_key(rows[6]) in excluded
     assert sample_key(rows[-1]) not in excluded
+
+
+def test_predicted_ranks_use_the_minimum_feasible_node_count():
+    config = ConfigManager.load_config(ROOT / "config.yml")
+    packing = minimum_packing(config, {"oifs": 202, "nemo": 152})
+    assert packing.nodes == 9
+    assert packing.ranks["oifs"] == 202
+    assert packing.ranks["nemo"] == 152
