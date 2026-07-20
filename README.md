@@ -1,234 +1,155 @@
-# Table of contents <!-- omit in toc -->
-[TOC]
+# AutoLB
 
-# Useful links
-General wiki porting auto-ecearth3:
-- [Running on MeluXina](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-in-MeluXina)
-- [Running on hpc2020](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-on-ECMWF-HPC2020)
+**AutoLB** automatically finds and validates MPI-rank allocations for concurrently coupled EC-Earth components. It uses measured performance data—not only model predictions—to recommend a load distribution.
 
-Work done for MareNostrum 5:
-- [mn5_cores](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/mn5_cores)
+The currently supported integration is **EC-Earth 4 + auto-ecearth4 + Autosubmit 4 on MareNostrum 5**.
 
-Work done for MareNostrum 4:
-- [MN4_cores](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/mn4_cores)
-- [MN4_scalability](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Scalability%20study%20for%20EC%20Earth%20components)
-- [Old method to solve the load-balance](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Balancing-EC-Earth-components)
+## What it does
 
+1. Runs a scalability set using valid MN5 process layouts.
+2. Extracts SYPD, CHSY, and coupling cost with [Lucia Lite](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/lucia-alternative).
+3. Fits component performance models and proposes load distributions.
+4. Runs balancing simulations to validate those proposals.
+5. Repeats the optimisation for the configured number of iterations.
+6. Selects the best **measured** coupled configuration and produces diagnostics.
 
-Additional resources:
-- [Autosubmit GUI](https://earth.bsc.es/autosubmitapp/)
-- [Auto-lb-workflow](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow)
-- [Lucia-alternative](https://earth.bsc.es/gitlab/es/lucia-lite)
-- [Prediction-script](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_prediction_script)
-- [Toy Model](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model)
-- [Coupling workshop presentation (Auto-lb)](https://docs.google.com/presentation/d/1-ntfqM1j_omgDtvXoXupXXEpHZJnckdjeXRO-b0vk98/edit?usp=sharing)
+Only components listed under `components.balanced` in `config.yml` are optimised. AutoLB accounts for OpenIFS threads, fixed auxiliary ranks, reserved cores, and node boundaries when generating layouts.
 
-# Auto-Load Balance
+## Quick start: Autosubmit 4 test
 
-## Overview
+> **Reference experiment: `abdi`**
+>
+> `abdi` is the working Autosubmit 4 / auto-ecearth4 MN5 example to copy. It is a test template, not a production experiment.
 
-Auro Load-Balance Workflow is a Python tool designed to optimize processor allocation across multiple components on a coupled Earth System Model. The script implements a load balancing algorithm to optimize the coupled simulation performance metrics: maximize Simulated Years Per Day (SYPD) while  energy-related  Core Hours per Simulated Year (CHSY), minimizing coupling cost among the components, according to the user-defined time-to-solution or energy-to-solution requirements.
+On the Autosubmit host, create a test experiment by copying `abdi`:
 
-Compatible with Autosubmit 3 and 4, can be interfaced with other workflow managers.
-
-AMIP Toy Model available for test and debug.
-
-### Optimizers
-
-As of now, two optimizers are available for use:
-- Function Fit
-- Min-Max
-
-### Key Metrics
-
-From Lucia:
-
-- **SYPD**: Measures simulation speed, optimized to be uniform across components.
-- **CHSY**: Represents energy efficiency.
-- **Cpl_cost**: Coupling cost, reduced by balancing processor allocation.
-
-## Instructions
-
-These steps assume you are using Autosubmit 4 as the workflow manager, MareNostrum 5 as the HPC platform, and EC-Earth 4 as the model to be balanced.
-
-### Copy the experiment
-
-Choose an already existing experiment that you want to balance and create a copy:
-
-```sh
-ssh bsceshub03
-module load autosubmit/4.1.15-conda
-autosubmit expid --copy a8oo --HPC marenostrum5 --description "Test Auto-EC-Earth MN5"
+```bash
+module load autosubmit/4.1.16-conda
+autosubmit expid --copy abdi --HPC marenostrum5 --description "AutoLB EC-Earth 4 test"
+# Save the returned experiment ID as EXPID.
 ```
 
-### Clone Auto Load-Balance Workflow
+Clone AutoLB into that experiment and initialise its dependencies:
 
-We got `a9bb`. Save your **EXPID**.
-
-Go to the experiment rootdir and clone the **auto_lb_workflow** repo with submodules.
-
-```sh
-cd /esarchive/autosubmit/<EXPID>
-git clone --recurse-submodules https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
+```bash
+cd /esarchive/autosubmit/$EXPID
+git clone --recurse-submodules \
+  --branch dev/auto-ecearth4-integration \
+  https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
+cd auto_lb_workflow
 ```
 
-Inside this repo you will find:
+Adapt `config.yml` to the copied EC-Earth configuration, then generate and inspect the AutoLB graph:
 
-- **assets/**: images and other assets for documentation.
-- **deps/**: dependencies required by the program, imported as git submodules.
-- **scripts/**: any script needed at any part of the execution, such as creating the job structure or launching the whole Auto-LB Workflow from the workflow manager.
-- **src/**: source code (Python).
-- **test/**: test scripts and sample data for testing specific parts, such as a balancer.
-- **config.yml**: user-defined general configuration parameters for the balancer.
+```bash
+python scripts/generate_autosubmit_workflow.py --write
+autosubmit inspect -f $EXPID
+```
 
-### Configure the experiment
+Run it:
 
-Set the proper configuration parameters for the Auto-Scalability experiment on `auto_lb_workflow/config.yml`:
+```bash
+autosubmit run $EXPID
+```
 
+Autosubmit executes the graph autonomously. Monitor it with `autosubmit monitor $EXPID` or the Autosubmit GUI.
 
-As an example:
+## Configuration
 
-```yml
-# Global parameters
-global:
-  modules: ESMValTool pydantic NCO
+`config.yml` is the authoritative AutoLB configuration. At minimum, review:
 
-toy-model:
-  status: false
-  job_id: 26543688
-
-# List of components
+```yaml
 components:
-  - COMP1
-  - COMP2
-  - COMP3
+  balanced: [oifs, nemo]
+  unbalanced: [rnfm, xios]
 
-# Define components with initial scalability configuration
+configuration:
+  oifs:
+    omp_num_threads: 4
+
+platform:
+  cores_per_node: 112
+
+packing_rules:
+  layout: heterogeneous
+  per_node: {xios: 1, idle: 1}
+  once: {rnfm: 1}
+
 scalability:
-  COMP1:
-    - 224
-    - 448
-    - 672
-    - 896
-    - 1120
-  COMP2:
-    - 224
-    - 448
-    - 672
-    - 896
-    - 1120
-  COMP3:
-    - 224
-    - 448
-    - 672
-    - 896
-    - 1120
+  members: 5
+  min_nodes: 4
+  max_nodes: 20
 
-# Auto Load-Balance configuration
-auto_lb:
-  # related_expid: a90u
-  num_samples: 5
-  max_lb_iterations: 15
-  lb_method: function_fit
-  min_nproc: 112
-  max_nproc: 3360
-  show_plots: true
-  tts: 0.6
-  min_step: 28
-  default_step: 112
-  step_fraction: 0.05
-  sypd_variance_threshold: 0.01
+balancing:
+  members: 3
+  iterations: 2
+  method: function_fit
+  tts: 0.75
+  ets: auto
 ```
 
-### If using the Toy Model, decide the number of components
+`tts` weights time-to-solution and `ets` weights energy-to-solution (`ets = 1 - tts` when set to `auto`). `optimizer_samples` controls internal candidate exploration; it does **not** submit that many simulations.
 
-Generate the component data and communication template for the number of components that you need.
+The Autosubmit graph generator preserves the copied experiment’s `SYNCHRONIZE`, `CONFIG_SETUP`, and `REMOTE_SETUP` jobs and adds only AutoLB-managed jobs.
 
-[Instructions](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/toy-model#usage)
+## Results
 
-Set `config.yml` accordingly.
+All generated results are under `out/`:
 
-### If using the Toy Model, parameterize the individual components with real simulation conditions
+| Path | Contents |
+| --- | --- |
+| `measurements.csv` | Unified Lucia Lite measurements for every simulation and component. |
+| `candidates_<N>.yml` | Predicted allocations proposed at balancing iteration `N`. |
+| `lb_audit_<N>.yml` | Fit parameters, outlier decisions, candidates, and predicted coupled metrics. |
+| `diagnostics_<N>.png` / `.svg` | Scalability, fitting, Pareto, allocation, and workflow diagnostics. |
+| `final_report.yml` | Best measured configuration and final report provenance. |
 
-To simulate the Toy Model with less-deterministic conditions similar to that of a real coupled model, change the value of `noise`, `irregular_ts_freq`, and `parallel_fraction`.
+The final report also creates the last `diagnostics_<N>` image. It includes all real scalability and balancing observations; each workflow box reports MPI ranks, SYPD, CHSY, coupling cost, and objective score. The selected allocation is marked **WINNER**.
 
-| Parameter           | Description                                                                                              | Range                 | Default value that deactivates condition | Recommended value |
-|---------------------|----------------------------------------------------------------------------------------------------------|-----------------------|------------------------------------------|-------------------|
-| `noise`             | Simulates variability by adding a ± random noise limit to the SYPD obtained from the scalability curve.    | `[0.0, 1.0]`          | `0.0`                                    | `0.1`             |
-| `irregular_ts_freq` | Simulates synchronizations by adding the frequency at which a timestep will take x5 longer than usual.   | `[0, run_length_sec]` | `0`                                      | `5`               |
-| `parallel_fraction` | Simulates Amdahl's Law by defining a parallel fraction to scale slower as number of processors increase. | `[0.0, 1.0]`          | `1.0`                                    | `0.9999`          |
+## Metrics
 
-Set these values for each component on `proj/toy-model/sources/ece3-toy-model/COMP*_toy_model.yaml`.
+Lucia Lite is the source of performance accounting. Each post-processing job analyses the simulation timelines and appends component and coupled rows to `out/measurements.csv`.
 
-### Create the jobs
+The current Autosubmit 4 invocation uses:
 
-Run the script to create the jobs and dependencies for the auto-scalability workflow in MareNostrum 5.
-
-```sh
-chmod +x auto_lb_workflow/scripts/create_lb_jobs_mn5.py 
-./auto_lb_workflow/scripts/create_lb_jobs_mn5.py 
+```text
+average 30 30 128
 ```
 
-### Set your model configuration
+That is, it excludes 30 coupling steps at the beginning and end of each chunk and prints 128 individual steps. See `scripts/post_lucia_as4.sh` to change this policy deliberately.
 
-#### In `conf/expdef_*.conf`
+## Execution modes
 
-- CHUNKS = 2
-- PROJECT_BRANCH = 1991-Porting_to_MN5
+| Mode | Status | Notes |
+| --- | --- | --- |
+| Autosubmit 4 + auto-ecearth4 | Implemented | MN5 integration; the supported production path. |
+| Balancer standalone | Placeholder | Optimise an existing metrics CSV without orchestration. |
+| Autosubmit 3 + auto-ecearth3 | Placeholder | EC-Earth 3 orchestration integration. |
+| ScriptEngine | Placeholder | Direct EC-Earth 4 orchestration without Autosubmit. |
 
-...
+All modes will share the same optimisation and metric-processing core.
 
-#### In `conf/proj_*.conf`
+## Development
 
-- NEM_NUMPROC = ${MY_NEM_NPROC}
-- IFS_NUMPROC = ${MY_IFS_NPROC}
-- XIO_NUMPROC = 10
+Run the test suite from the repository root in an environment that provides the configured Python dependencies:
 
-...
-
-### Clone the sources
-
-```sh
-autosubmit create <EXPID>
+```bash
+pytest -q
 ```
 
-At this point, you should see something like this in the Autosubmit GUI (the status of all jobs being WAITING):
+Do not modify auto-ecearth4, EC-Earth sources, ScriptEngine installations, or compiled model binaries from this repository. Implement orchestration changes through AutoLB configuration, templates, and source code.
 
-https://earth.bsc.es/autosubmittest/experiment/a8oo/graph
+## Project layout
 
-### Run and monitor the experiment
-
-```sh
-nohup autosubmit run <EXPID> &
-tail -f nohup.out
+```text
+config.yml   Authoritative workflow, platform, and optimisation settings
+scripts/     Autosubmit graph generation and job entrypoints
+src/         Shared configuration, packing, metrics, and optimisation code
+deps/        Versioned external dependencies, including lucia-lite
+tests/       Unit and integration-oriented tests
+out/         Generated measurements, audits, candidates, reports, and figures
 ```
 
-Additional info:
+## License
 
-**Meluxina**
-
-If you [followed the wiki](https://www.google.com/url?q=https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-in-MeluXina%231st-login-to-meluxina&sa=D&source=editors&ust=1690458722794288&usg=AOvVaw2CC__vF5iMqTY5Md-NBSo9), you already have access to Meluxina passwordless and you should be able to run the experiment as usual.
-
-**hpc2020**
-
-You must follow what descrived in [the wiki](https://earth.bsc.es/gitlab/es/auto-ecearth3/-/wikis/Running-on-ECMWF-HPC2020). Then run normally.
-
-### Check the results
-
-When the experiment is finished, you will find the results in `auto_lb_workflow/out/`:
-
-- `logs/` contains the fetched metrics from HPC scratch
-- `{chsy, cp_cost, sypd}_results_N.yml` metrics
-- `fitness_results_N.yml` computed fitness (optimality metric)
-- `nproc_config_N.yml` process configuration tested at each iteration
-- `current_iteration.yml` current LB iteration
-- Graphs: depending on the chosen optimizer
-
-![](assets/graph_lb_example.png)
-![](assets/graph_metrics_example.png)
-
-# Auto-Scalability
-
-A particular case of Auto Load-Balance.
-
-TODO
+See [LICENSE.txt](LICENSE.txt).
