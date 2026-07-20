@@ -249,7 +249,7 @@ def random_candidate_space(config, models, samples: int):
         evaluated.append((allocation, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
     return evaluated
 
-def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None) -> None:
+def write_diagnostics(workflow: Path, rows: list[dict[str, int]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True) -> None:
     """Write fit curves, complete random-search Pareto space, and measured workflow scores."""
     import matplotlib.pyplot as plt
     from matplotlib.gridspec import GridSpec
@@ -280,14 +280,15 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
             axis.scatter(x, values, color="#111111", label="measured")
             if outliers: axis.scatter([float(row["nproc"]) for row in outliers], [float(row["sypd"] if ylabel == "SYPD" else row["chsy"]) for row in outliers], color="#c1121f", marker="x", s=85, linewidths=2.5, label="excluded outlier")
             axis.plot(curve_x, fitted, color=color, label="fit")
-            for index, candidate in enumerate(candidates):
-                value = amdahl(candidate[component], *models[component][0]) if ylabel == "SYPD" else exponential(candidate[component], *models[component][1])
-                axis.scatter(candidate[component], value, marker="x", s=60, color="#1f4e79", linewidths=1.8, label="candidate" if index == 0 else None)
+            if show_candidates:
+                for index, candidate in enumerate(candidates):
+                    value = amdahl(candidate[component], *models[component][0]) if ylabel == "SYPD" else exponential(candidate[component], *models[component][1])
+                    axis.scatter(candidate[component], value, marker="x", s=60, color="#1f4e79", linewidths=1.8, label="candidate" if index == 0 else None)
             if component in winner_rows:
                 winner = winner_rows[component]
-                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color="#ff9f1c", edgecolors="#7f1d1d", linewidths=1.4, zorder=5, label="final winner")
+                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color="#22c55e", edgecolors="#166534", linewidths=1.4, zorder=5, label="final winner")
             axis.set(title=f"{component.upper()} {title}", xlabel="MPI ranks", ylabel=ylabel)
-            axis.legend(frameon=False)
+            axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9)
             axis.grid(alpha=.2)
     for candidate in candidates:
         predicted.append((min(amdahl(candidate[name], *models[name][0]) for name in components), sum(exponential(candidate[name], *models[name][1]) for name in components)))
@@ -298,15 +299,16 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         if chsy < best_chsy:
             frontier.append((sypd, chsy)); best_chsy = chsy
     pareto_axis.plot(*zip(*frontier), color="#343a40", lw=2, label="Pareto frontier")
-    for index, point in enumerate(predicted):
-        pareto_axis.scatter(*point, marker="X", s=70, color="#1f4e79", label="validation candidate" if index == 0 else None)
-        pareto_axis.annotate(f"C{index}", point, xytext=(4, 4), textcoords="offset points")
+    if show_candidates:
+        for index, point in enumerate(predicted):
+            pareto_axis.scatter(*point, marker="X", s=70, color="#1f4e79", label="validation candidate" if index == 0 else None)
+            pareto_axis.annotate(f"C{index}", point, xytext=(4, 4), textcoords="offset points")
     pareto_axis.set(title="Random-search Pareto space", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
-    pareto_axis.legend(frameon=False); pareto_axis.grid(alpha=.2)
-    labels, oifs_cores = [f"C{i}" for i in range(len(candidates))], [candidate["oifs"] * 4 for candidate in candidates]
+    pareto_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); pareto_axis.grid(alpha=.2)
+    labels, oifs_cores = [f"{'C' if show_candidates else 'M'}{i}" for i in range(len(candidates))], [candidate["oifs"] * 4 for candidate in candidates]
     allocation_axis.bar(labels, oifs_cores, label="OIFS cores", color="#2878b5")
     allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
-    allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=False); allocation_axis.grid(alpha=.2)
+    allocation_axis.set(title="Candidate allocations" if show_candidates else "Measured allocations", ylabel="cores"); allocation_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); allocation_axis.grid(alpha=.2)
     coupled = {sample_key(row): row for row in rows if row["component_name"] == "coupled"}
     metrics = list(coupled.values())
     component_rows = {(sample_key(row), row["component_name"]): row for row in rows}
@@ -331,7 +333,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
         label = " · WINNER" if winner else flag
-        job_box(x, y, f"{title} · N={nodes}", f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"score {score:.2f}{label}", plt.cm.RdYlGn(score), "#ff9f1c" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
+        job_box(x, y, f"{title} · N={nodes}", f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"score {score:.2f}{label}", plt.cm.RdYlGn(score), "#22c55e" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
         measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}

@@ -59,6 +59,7 @@ def main() -> None:
         random_candidate_space(config, models, config.balancing.optimizer_samples),
         excluded, final_iteration, config, selected=sample_key(best),
         output_index=config.balancing.iterations,
+        show_candidates=False,
     )
     prediction_validation = []
     for candidate_path in sorted((workflow / "out").glob("candidates_*.yml")):
