@@ -60,6 +60,7 @@ def main() -> None:
         excluded, final_iteration, config, selected=sample_key(best),
         output_index=config.balancing.iterations,
         show_candidates=False,
+        output_stem="final_report",
     )
     prediction_validation = []
     for candidate_path in sorted((workflow / "out").glob("candidates_*.yml")):
@@ -81,7 +82,7 @@ def main() -> None:
     report = {
         "best_measured": best,
         "candidates": coupled,
-        "diagnostics": str(workflow / "out" / f"diagnostics_{config.balancing.iterations}.png"),
+        "diagnostics": str(workflow / "out" / "final_report.png"),
         "prediction_validation": prediction_validation,
         "prediction_quality": [{
             "iteration": item["iteration"],

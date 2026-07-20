@@ -249,7 +249,7 @@ def random_candidate_space(config, models, samples: int):
         evaluated.append((allocation, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
     return evaluated
 
-def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True) -> None:
+def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True, output_stem: str | None = None) -> None:
     """Write fit curves, complete random-search Pareto space, and measured workflow scores."""
     import matplotlib.pyplot as plt
     from matplotlib.gridspec import GridSpec
@@ -262,10 +262,11 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     fig = plt.figure(figsize=(15, 9 + workflow_rows * 1.65), constrained_layout=True)
     fig.suptitle("AutoLB Performance and Resource Dashboard", fontsize=18, fontweight="bold")
     fig.set_constrained_layout_pads(w_pad=.08, h_pad=.14, hspace=.10, wspace=.08)
-    grid = GridSpec(2 + workflow_rows, 3, figure=fig, height_ratios=[1, 1] + [.85] * workflow_rows)
+    columns = 3 if show_candidates else 2
+    grid = GridSpec(2 + workflow_rows, columns, figure=fig, height_ratios=[1, 1] + [.85] * workflow_rows)
     fit_axes = [[fig.add_subplot(grid[row, column]) for column in range(2)] for row in range(2)]
-    pareto_axis = fig.add_subplot(grid[0, 2])
-    allocation_axis = fig.add_subplot(grid[1, 2])
+    pareto_axis = fig.add_subplot(grid[0, 2]) if show_candidates else None
+    allocation_axis = fig.add_subplot(grid[1, 2]) if show_candidates else None
     workflow_axis = fig.add_subplot(grid[2:, :])
     predicted = []
     for column, component in enumerate(components):
@@ -286,29 +287,29 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                     axis.scatter(candidate[component], value, marker="x", s=60, color="#1f4e79", linewidths=1.8, label="candidate" if index == 0 else None)
             if component in winner_rows:
                 winner = winner_rows[component]
-                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color="#22c55e", edgecolors="#166534", linewidths=1.4, zorder=5, label="final winner")
+                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color="#3b82f6", edgecolors="#1e3a8a", linewidths=1.4, zorder=5, label="final winner")
             axis.set(title=f"{component.upper()} {title}", xlabel="MPI ranks", ylabel=ylabel)
             axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9)
             axis.grid(alpha=.2)
-    for candidate in candidates:
-        predicted.append((min(amdahl(candidate[name], *models[name][0]) for name in components), sum(exponential(candidate[name], *models[name][1]) for name in components)))
-    cloud_x, cloud_y = [item[1] for item in random_space], [item[2] for item in random_space]
-    pareto_axis.scatter(cloud_x, cloud_y, s=7, alpha=.12, color="#6c757d", label="random search")
-    frontier, best_chsy = [], float("inf")
-    for _, sypd, chsy in sorted(random_space, key=lambda item: item[1], reverse=True):
-        if chsy < best_chsy:
-            frontier.append((sypd, chsy)); best_chsy = chsy
-    pareto_axis.plot(*zip(*frontier), color="#343a40", lw=2, label="Pareto frontier")
     if show_candidates:
+        for candidate in candidates:
+            predicted.append((min(amdahl(candidate[name], *models[name][0]) for name in components), sum(exponential(candidate[name], *models[name][1]) for name in components)))
+        cloud_x, cloud_y = [item[1] for item in random_space], [item[2] for item in random_space]
+        pareto_axis.scatter(cloud_x, cloud_y, s=7, alpha=.12, color="#6c757d", label="random search")
+        frontier, best_chsy = [], float("inf")
+        for _, sypd, chsy in sorted(random_space, key=lambda item: item[1], reverse=True):
+            if chsy < best_chsy:
+                frontier.append((sypd, chsy)); best_chsy = chsy
+        pareto_axis.plot(*zip(*frontier), color="#343a40", lw=2, label="Pareto frontier")
         for index, point in enumerate(predicted):
             pareto_axis.scatter(*point, marker="X", s=70, color="#1f4e79", label="validation candidate" if index == 0 else None)
             pareto_axis.annotate(f"C{index}", point, xytext=(4, 4), textcoords="offset points")
-    pareto_axis.set(title="Random-search Pareto space", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
-    pareto_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); pareto_axis.grid(alpha=.2)
-    labels, oifs_cores = [f"{'C' if show_candidates else 'M'}{i}" for i in range(len(candidates))], [candidate["oifs"] * 4 for candidate in candidates]
-    allocation_axis.bar(labels, oifs_cores, label="OIFS cores", color="#2878b5")
-    allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
-    allocation_axis.set(title="Candidate allocations" if show_candidates else "Measured allocations", ylabel="cores"); allocation_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); allocation_axis.grid(alpha=.2)
+        pareto_axis.set(title="Random-search Pareto space", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
+        pareto_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); pareto_axis.grid(alpha=.2)
+        labels, oifs_cores = [f"C{i}" for i in range(len(candidates))], [candidate["oifs"] * 4 for candidate in candidates]
+        allocation_axis.bar(labels, oifs_cores, label="OIFS cores", color="#2878b5")
+        allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
+        allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); allocation_axis.grid(alpha=.2)
     coupled = {sample_key(row): row for row in rows if row["component_name"] == "coupled"}
     metrics = list(coupled.values())
     component_rows = {(sample_key(row), row["component_name"]): row for row in rows}
@@ -333,7 +334,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
         label = " · WINNER" if winner else flag
-        job_box(x, y, f"{title} · N={nodes}", f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"score {score:.2f}{label}", plt.cm.RdYlGn(score), "#22c55e" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
+        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"score {score:.2f}{label}", plt.cm.RdYlGn(score), "#3b82f6" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
         measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}
@@ -349,15 +350,16 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 ranks = {name: candidate[name] for name in config.components.balanced}
                 packing = build_packing(config, candidate["nodes"], ranks)
                 predicted_sypd, predicted_chsy, _ = coupled_surrogate(rows, models, ranks)
-                job_box(x, y, f"SIM_BALANCING_{iteration}_{member} · N={candidate['nodes']}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f} · CPL measured after validation", "planned", "#d9e7f5")
+                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f} · CPL measured after validation", "planned", "#d9e7f5")
         workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
     arrow_x = width + .16
     workflow_axis.annotate("", xy=(arrow_x, .12), xytext=(arrow_x, workflow_rows - .12), arrowprops={"arrowstyle": "->", "color": "#6c757d", "lw": 1.2, "alpha": .7})
     workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Simulations workflow", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
-    for axis in [*fit_axes[0], *fit_axes[1], pareto_axis, allocation_axis]: axis.spines[["top", "right"]].set_visible(False)
+    for axis in [*fit_axes[0], *fit_axes[1], *([pareto_axis, allocation_axis] if show_candidates else [])]: axis.spines[["top", "right"]].set_visible(False)
     output_index = iteration if output_index is None else output_index
-    fig.savefig(workflow / "out" / f"diagnostics_{output_index}.png", dpi=180)
-    fig.savefig(workflow / "out" / f"diagnostics_{output_index}.svg")
+    output_stem = output_stem or f"diagnostics_{output_index}"
+    fig.savefig(workflow / "out" / f"{output_stem}.png", dpi=180)
+    fig.savefig(workflow / "out" / f"{output_stem}.svg")
     plt.close(fig)
 
 def update_balancing_processors(root: Path, iteration: int, candidates: list[dict[str, int]], config) -> Path:
