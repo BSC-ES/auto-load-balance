@@ -217,6 +217,8 @@ def saturate_packing(config, models, ranks: dict[str, int]):
 
 def score_rank_allocations(config, models, allocations: list[dict[str, int]]) -> list[tuple[float, dict[str, int]]]:
     """Score rank-only allocations using component Amdahl and exponential fits."""
+    if not allocations:
+        return []
     metrics = []
     for allocation in allocations:
         ranks = {name: allocation[name] for name in config.components.balanced}
