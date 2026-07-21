@@ -231,7 +231,7 @@ def score_rank_allocations(config, models, allocations: list[dict[str, int]]) ->
         low, upper = bounds
         return 1 if upper == low else (value - low) / (upper - low)
     return sorted((
-        (config.balancing.tts * (.7 * high(sypd, ranges[0]) + .3 * (1 - high(imbalance, ranges[2]))) + config.ets * (1 - high(chsy, ranges[1])), allocation)
+        (.5 * (config.balancing.tts * high(sypd, ranges[0]) + config.ets * (1 - high(chsy, ranges[1]))) + .5 * (1 - high(imbalance, ranges[2])), allocation)
         for allocation, sypd, chsy, imbalance in metrics
     ), reverse=True, key=lambda item: item[0])
 
