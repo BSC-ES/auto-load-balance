@@ -275,34 +275,6 @@ def fill_proportionally(config, requested: dict[str, int]):
     return ranks, packing
 
 
-def annotate_predicted_scores(config, models, candidates: list[dict[str, int]]) -> list[dict[str, int]]:
-    """Attach comparable 50/50 performance-cost and balance scores for YAML reporting."""
-    if not candidates:
-        return candidates
-    metrics = []
-    for candidate in candidates:
-        oifs = amdahl(candidate["oifs"], *models["oifs"][0])
-        nemo = amdahl(candidate["nemo"], *models["nemo"][0])
-        metrics.append((candidate, min(oifs, nemo), sum(exponential(candidate[name], *models[name][1]) for name in config.components.balanced), abs(math.log(oifs / nemo))))
-    sypd = [item[1] for item in metrics]
-    chsy = [item[2] for item in metrics]
-    imbalance = [item[3] for item in metrics]
-    def high(value, values):
-        low, upper = min(values), max(values)
-        return 1 if upper == low else (value - low) / (upper - low)
-    annotated = []
-    for candidate, throughput, cost, spread in metrics:
-        base = config.balancing.tts * high(throughput, sypd) + config.ets * (1 - high(cost, chsy))
-        balance = 1 - high(spread, imbalance)
-        annotated.append({**candidate,
-            "predicted_score": float(.5 * base + .5 * balance),
-            "predicted_base_score": float(base),
-            "predicted_balance_score": float(balance),
-            "predicted_imbalance": float(spread),
-        })
-    return annotated
-
-
 def pack_rank_candidates(config, models, requested: list[dict[str, int]]) -> list[dict[str, int]]:
     """ScriptEngine adapter: pack rank-only candidates, then re-evaluate final effective ranks."""
     packed = []
@@ -373,22 +345,17 @@ def local_refinement_candidates(config, rows: list[dict[str, str]], models, excl
     return candidates
 
 def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey]) -> list[dict[str, int]]:
-    """Combine measured local bracket with rank-only global search, then apply packing adapter."""
-    local = local_refinement_candidates(config, rows, models, excluded)
-    global_candidates = candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4))
-    packed_local = pack_rank_candidates(config, models, local)
-    packed_global = pack_rank_candidates(config, models, global_candidates)
+    """Pack all local/global proposals, then select by one common rank-only score."""
+    requested = local_refinement_candidates(config, rows, models, excluded)
+    requested += candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4))
+    packed = pack_rank_candidates(config, models, requested)
     selected = []
-    for _, candidate in score_rank_allocations(config, models, packed_local):
-        selected.append(candidate)
-    for _, candidate in score_rank_allocations(config, models, packed_global):
-        if len(selected) == config.balancing.members:
-            break
+    for score, candidate in score_rank_allocations(config, models, packed):
         if all((candidate["nodes"], candidate["oifs"], candidate["nemo"]) != (item["nodes"], item["oifs"], item["nemo"]) for item in selected):
-            selected.append(candidate)
-    if len(selected) < config.balancing.members:
-        raise ValueError("packing adapter did not produce enough distinct candidates")
-    return annotate_predicted_scores(config, models, selected[:config.balancing.members])
+            selected.append({**candidate, "predicted_score": float(score)})
+        if len(selected) == config.balancing.members:
+            return selected
+    raise ValueError("packing adapter did not produce enough distinct candidates")
 
 def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[str, int]]:
     """Directly transfer cores from the faster component to the observed bottleneck."""
@@ -608,9 +575,6 @@ def main() -> None:
         predictions["coupled"] = {"sypd": float(predicted_sypd), "chsy": float(predicted_chsy), "cpl_cost": None}
         result.append({"member": member, "strategy": candidate.get("strategy", "global_search"),
                        "predicted_score": candidate["predicted_score"],
-                       "predicted_base_score": candidate["predicted_base_score"],
-                       "predicted_balance_score": candidate["predicted_balance_score"],
-                       "predicted_imbalance": candidate["predicted_imbalance"],
                        "nodes": nodes, "ranks": ranks, "packing": str(path), "predictions": predictions, "predicted_coupled_sypd": float(predicted_sypd), "predicted_coupled_chsy": float(predicted_chsy), "predicted_cpl_cost": None})
     output = workflow / "out" / f"candidates_{args.iteration}.yml"
     output.write_text(yaml.safe_dump({"iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
