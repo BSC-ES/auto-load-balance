@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from src.cli.run_load_balancer_autosubmit import candidate_ranks, local_refinement_candidates, minimum_packing
+from src.cli.run_load_balancer_autosubmit import candidate_ranks, local_refinement_candidates, minimum_packing, pack_rank_candidates
 from src.config.config_manager import ConfigManager
 from src.packing import build_packing
 
@@ -17,10 +17,11 @@ def test_candidates_are_deterministic_and_packable():
     second = candidate_ranks(config, models, 100)
     assert first == second
     assert len(first) == config.balancing.members
-    assert len({(candidate["nodes"], candidate["oifs"], candidate["nemo"]) for candidate in first}) == len(first)
-    for ranks in first:
-        packing = build_packing(config, ranks["nodes"], {name: ranks[name] for name in config.components.balanced})
-        assert packing.allocated_cores == ranks["nodes"] * config.platform.cores_per_node
+    assert len({(candidate["oifs"], candidate["nemo"]) for candidate in first}) == len(first)
+    assert all("nodes" not in candidate for candidate in first)
+    for candidate in pack_rank_candidates(config, models, first):
+        packing = build_packing(config, candidate["nodes"], {name: candidate[name] for name in config.components.balanced})
+        assert packing.allocated_cores == candidate["nodes"] * config.platform.cores_per_node
 
 
 def test_outlier_identity_is_qualified_by_phase_and_iteration():
@@ -63,5 +64,5 @@ def test_local_refinement_transfers_oifs_core_quanta_from_nemo(tmp_path):
     models = {"oifs": ((100., .9, 1e-5), (1., 1e-4)), "nemo": ((200., .9, 1e-5), (1., 1e-4))}
     candidates = local_refinement_candidates(config, rows, models, set())
     assert candidates[0]["strategy"] == "local_refinement"
-    assert candidates[0]["nodes"] == 9
+    assert "nodes" not in candidates[0]
     assert (candidates[0]["oifs"], candidates[0]["nemo"]) == (205, 169)

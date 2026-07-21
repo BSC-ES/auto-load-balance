@@ -90,7 +90,7 @@ class BalancingConfig(BaseModel):
     optimizer_random_seed: int
     extrapolation_margin: float = Field(default=.25, ge=0, le=.5)
     fast_component_sypd_ratio: float = Field(default=1.1, ge=1)
-    local_refinement_steps: int = Field(default=2, gt=0)
+    local_refinement_steps: int = Field(default=5, gt=0)
 
     @model_validator(mode="after")
     def derive_ets(self) -> "BalancingConfig":

@@ -215,44 +215,78 @@ def saturate_packing(config, models, ranks: dict[str, int]):
         else:
             return ranks, packing
 
-def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None, count: int | None = None) -> list[dict[str, int]]:
-    """Predict ranks first, then use their smallest feasible whole-node packing."""
-    if set(config.components.balanced) != {"oifs", "nemo"}:
-        raise ValueError("the MN5 function_fit candidate generator currently supports balanced oifs and nemo")
-    count = count or config.balancing.members
-    rng = random.Random(config.balancing.optimizer_random_seed)
-    bounds = component_rank_bounds(config, rows or [], models)
-    evaluated = []
-    for _ in range(samples):
-        ranks = {component: rng.randint(*bounds[component]) for component in config.components.balanced}
-        try:
-            ranks, packing = saturate_packing(config, models, ranks)
-        except PackingError:
-            continue
-        allocation = {"nodes": packing.nodes, **ranks}
-        coupled_sypd, coupled_chsy, _ = coupled_surrogate(rows or [], models, ranks)
+def score_rank_allocations(config, models, allocations: list[dict[str, int]]) -> list[tuple[float, dict[str, int]]]:
+    """Score rank-only allocations using component Amdahl and exponential fits."""
+    metrics = []
+    for allocation in allocations:
+        ranks = {name: allocation[name] for name in config.components.balanced}
+        sypd = min(amdahl(ranks[name], *models[name][0]) for name in ranks)
+        chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
         imbalance = abs(math.log(amdahl(ranks["oifs"], *models["oifs"][0]) / amdahl(ranks["nemo"], *models["nemo"][0])))
-        evaluated.append((allocation, coupled_sypd, coupled_chsy, imbalance))
-    if not evaluated:
-        raise ValueError("no packable optimizer candidates were generated")
-    ranges = [(min(item[index] for item in evaluated), max(item[index] for item in evaluated)) for index in range(1, 4)]
-    node_range = (config.scalability.min_nodes, config.scalability.max_nodes)
+        metrics.append((allocation, sypd, chsy, imbalance))
+    ranges = [(min(item[index] for item in metrics), max(item[index] for item in metrics)) for index in range(1, 4)]
     def high(value, bounds):
         low, upper = bounds
         return 1 if upper == low else (value - low) / (upper - low)
-    scored = []
-    for allocation, sypd, chsy, imbalance in evaluated:
-        score = config.balancing.tts * (.7 * high(sypd, ranges[0]) + .3 * (1 - high(imbalance, ranges[2]))) + config.ets * (.7 * (1 - high(chsy, ranges[1])) + .3 * (1 - high(allocation["nodes"], node_range)))
-        scored.append((score, allocation))
+    return sorted((
+        (config.balancing.tts * (.7 * high(sypd, ranges[0]) + .3 * (1 - high(imbalance, ranges[2]))) + config.ets * (1 - high(chsy, ranges[1])), allocation)
+        for allocation, sypd, chsy, imbalance in metrics
+    ), reverse=True, key=lambda item: item[0])
+
+
+def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None, count: int | None = None) -> list[dict[str, int]]:
+    """Return rank-only global candidates; no node or packing data enters this search."""
+    if set(config.components.balanced) != {"oifs", "nemo"}:
+        raise ValueError("the function-fit candidate generator currently supports oifs and nemo")
+    count = count or config.balancing.members
+    rng = random.Random(config.balancing.optimizer_random_seed)
+    bounds = component_rank_bounds(config, rows or [], models)
+    raw = [{component: rng.randint(*bounds[component]) for component in config.components.balanced} for _ in range(samples)]
     selected = []
-    minimum_separation = max(16, max(item["oifs"] for _, item in scored) // (config.balancing.members * 20))
-    for _, allocation in sorted(scored, reverse=True, key=lambda item: item[0]):
-        if all(abs(allocation["oifs"] - candidate["oifs"]) >= minimum_separation or allocation["nodes"] != candidate["nodes"] for candidate in selected):
-            selected.append(allocation)
+    minimum_separation = max(16, max(item["oifs"] for item in raw) // (config.balancing.members * 20))
+    for _, allocation in score_rank_allocations(config, models, raw):
+        if all(abs(allocation["oifs"] - candidate["oifs"]) >= minimum_separation for candidate in selected):
+            selected.append({**allocation, "strategy": "global_search"})
         if len(selected) == count:
             return selected
     raise ValueError("optimizer did not produce enough distinct candidates")
 
+
+def fill_proportionally(config, requested: dict[str, int]):
+    """Map a rank pair to its minimum-node ScriptEngine packing and fill usable cores proportionally."""
+    ranks = {name: requested[name] for name in config.components.balanced}
+    original = ranks.copy()
+    packing = minimum_packing(config, ranks)
+    reserved = config.packing_rules.per_node.get("idle", 0)
+    while packing.idle_cores > packing.nodes * reserved:
+        choices = []
+        for component in config.components.balanced:
+            trial = {**ranks, component: ranks[component] + 1}
+            try:
+                trial_packing = build_packing(config, packing.nodes, trial)
+            except PackingError:
+                continue
+            choices.append((trial[component] / original[component], component, trial, trial_packing))
+        if not choices:
+            break
+        _, _, ranks, packing = min(choices, key=lambda item: (item[0], item[1]))
+    return ranks, packing
+
+
+def pack_rank_candidates(config, models, requested: list[dict[str, int]]) -> list[dict[str, int]]:
+    """ScriptEngine adapter: pack rank-only candidates, then re-evaluate final effective ranks."""
+    packed = []
+    seen = set()
+    for candidate in requested:
+        try:
+            ranks, packing = fill_proportionally(config, candidate)
+        except PackingError:
+            continue
+        key = (packing.nodes, ranks["oifs"], ranks["nemo"])
+        if key not in seen:
+            seen.add(key)
+            packed.append({"nodes": packing.nodes, **ranks, "strategy": candidate.get("strategy", "global_search")})
+    return packed
 
 def random_candidate_space(config, models, samples: int):
     """Sample rank-first, minimum-node layouts for Pareto observability."""
@@ -283,52 +317,48 @@ def measured_objective(config, coupled_rows: list[dict[str, str]]) -> dict[Sampl
 
 
 def local_refinement_candidates(config, rows: list[dict[str, str]], models, excluded: set[SampleKey]) -> list[dict[str, int]]:
-    """Transfer bounded core quanta from the measured faster component to the bottleneck."""
+    """Return spaced rank-only transfers from measured faster to bottleneck component."""
     components = config.components.balanced
     by_key = {(sample_key(row), row["component_name"]): row for row in rows}
     coupled = [row for row in rows if row["component_name"] == "coupled" and row["phase"] == "balancing" and sample_key(row) not in excluded]
     if not coupled:
         return []
-    incumbent_key = max(measured_objective(config, coupled), key=measured_objective(config, coupled).get)
-    incumbent = by_key[(incumbent_key, "coupled")]
+    scores = measured_objective(config, coupled)
+    incumbent_key = max(scores, key=scores.get)
     component_rows = {component: by_key[(incumbent_key, component)] for component in components}
     bottleneck = max(components, key=lambda component: float(component_rows[component]["exec_time"]))
     donor = next(component for component in components if component != bottleneck)
     ranks = {component: int(component_rows[component]["nproc"]) for component in components}
-    nodes = yaml.safe_load(Path(incumbent["packing"]).read_text(encoding="utf8"))["nodes"]
     bounds = component_rank_bounds(config, rows, models)
     cost = {component: config.configuration.oifs.omp_num_threads if component == "oifs" else 1 for component in components}
     quantum = math.lcm(cost[bottleneck], cost[donor])
     increase, decrease = quantum // cost[bottleneck], quantum // cost[donor]
+    steps = sorted({1, config.balancing.local_refinement_steps})
     candidates = []
-    for step in range(1, config.balancing.local_refinement_steps + 1):
+    for step in steps:
         trial = {**ranks, bottleneck: ranks[bottleneck] + step * increase, donor: ranks[donor] - step * decrease}
         if trial[donor] < bounds[donor][0]:
-            break
-        try:
-            packing = build_packing(config, nodes, trial)
-        except PackingError:
-            break
-        candidates.append({"nodes": packing.nodes, **trial, "strategy": "local_refinement"})
+            continue
+        candidates.append({**trial, "strategy": "local_refinement"})
     return candidates
 
-
 def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey]) -> list[dict[str, int]]:
-    """Keep global exploration while reserving bounded measurements for local refinement."""
+    """Combine measured local bracket with rank-only global search, then apply packing adapter."""
     local = local_refinement_candidates(config, rows, models, excluded)
-    global_candidates = candidate_ranks(
-        config, models, config.balancing.optimizer_samples, rows,
-        count=config.balancing.members,
-    )
-    selected = local[:config.balancing.members]
-    for candidate in global_candidates:
+    global_candidates = candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4))
+    packed_local = pack_rank_candidates(config, models, local)
+    packed_global = pack_rank_candidates(config, models, global_candidates)
+    selected = []
+    for _, candidate in score_rank_allocations(config, models, packed_local):
+        selected.append(candidate)
+    for _, candidate in score_rank_allocations(config, models, packed_global):
         if len(selected) == config.balancing.members:
             break
-        if all((candidate["nodes"], candidate["oifs"], candidate["nemo"]) != (existing["nodes"], existing["oifs"], existing["nemo"]) for existing in selected):
+        if all((candidate["nodes"], candidate["oifs"], candidate["nemo"]) != (item["nodes"], item["oifs"], item["nemo"]) for item in selected):
             selected.append(candidate)
     if len(selected) < config.balancing.members:
-        raise ValueError("local refinement and global search did not produce enough distinct candidates")
-    return selected
+        raise ValueError("packing adapter did not produce enough distinct candidates")
+    return selected[:config.balancing.members]
 
 def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[str, int]]:
     """Directly transfer cores from the faster component to the observed bottleneck."""
@@ -457,7 +487,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 candidate = candidates[member - 1]
                 ranks = {name: candidate[name] for name in config.components.balanced}
                 packing = build_packing(config, candidate["nodes"], ranks)
-                predicted_sypd, predicted_chsy, _ = coupled_surrogate(rows, models, ranks)
+                predicted_sypd = min(amdahl(ranks[name], *models[name][0]) for name in ranks)
+                predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
                 job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f}", "planned", "#d9e7f5")
             elif phase == "balancing" and show_candidates:
                 job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", "OIFS - · NEMO -\ntotal - MPI\n- nodes · - cores\nSYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
@@ -533,7 +564,9 @@ def main() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         write_packing(path, packing)
         materialize_remote_groups(packing, f"SIM_BALANCING_{args.iteration}_{member}", args.hpc_user, args.hpc_host, args.hpc_root, packing_dir)
-        predicted_sypd, predicted_chsy, predicted_cpl_cost = coupled_surrogate(rows, models, ranks)
+        predicted_sypd = min(amdahl(ranks[name], *models[name][0]) for name in ranks)
+        predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
+        predicted_cpl_cost = None
         predictions = {
             name: {
                 "sypd": float(amdahl(ranks[name], *models[name][0])),
