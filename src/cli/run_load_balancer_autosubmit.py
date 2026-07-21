@@ -577,8 +577,8 @@ def main() -> None:
             }
             for name in config.components.balanced
         }
-        predictions["coupled"] = {"sypd": predicted_sypd, "chsy": predicted_chsy, "cpl_cost": None}
-        result.append({"member": member, "strategy": candidate.get("strategy", "global_search"), "nodes": nodes, "ranks": ranks, "packing": str(path), "predictions": predictions, "predicted_coupled_sypd": predicted_sypd, "predicted_coupled_chsy": predicted_chsy, "predicted_cpl_cost": None})
+        predictions["coupled"] = {"sypd": float(predicted_sypd), "chsy": float(predicted_chsy), "cpl_cost": None}
+        result.append({"member": member, "strategy": candidate.get("strategy", "global_search"), "nodes": nodes, "ranks": ranks, "packing": str(path), "predictions": predictions, "predicted_coupled_sypd": float(predicted_sypd), "predicted_coupled_chsy": float(predicted_chsy), "predicted_cpl_cost": None})
     output = workflow / "out" / f"candidates_{args.iteration}.yml"
     output.write_text(yaml.safe_dump({"iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
     jobs_path = update_balancing_processors(root, args.iteration, candidates, config)
