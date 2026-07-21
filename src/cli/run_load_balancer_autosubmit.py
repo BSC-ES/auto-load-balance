@@ -464,7 +464,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         return score if high else 1 - score
     phase_rows = [("Scalability", "scalability", 1)] + [(f"Balancing {index}", "balancing", index) for index in balancing_iterations]
     width = max([len(candidates), *[sum(row["phase"] == phase and int(row["iteration"]) == phase_iteration for row in coupled.values()) for _, phase, phase_iteration in phase_rows]])
-    workflow_axis.set(title="Simulations workflow and measured performance", xlim=(-.32, width + .42), ylim=(0, workflow_rows)); workflow_axis.axis("off")
+    workflow_axis.set(title="Simulations workflow and measured performance", xlim=(-.32, width + .42), ylim=(-.55, workflow_rows)); workflow_axis.axis("off")
     positions = {}
     lineage = []
     def job_box(x, y, title, geometry, state, metric_line, footer, color, edge="none", linewidth=2):
@@ -522,8 +522,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Workflow direction", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
     for axis in [*fit_axes[0], *fit_axes[1], *([pareto_axis, allocation_axis] if show_candidates else [])]: axis.spines[["top", "right"]].set_visible(False)
     if footnote:
-        fig.text(.5, .026, "Prediction-quality confidence", ha="center", va="bottom", fontsize=10, fontweight="bold", color="#1f2937")
-        fig.text(.5, .010, footnote.replace("Prediction quality — ", ""), ha="center", va="bottom", fontsize=9, color="#4b5563")
+        workflow_axis.text(width / 2, -.25, "Prediction-quality confidence", ha="center", va="center", fontsize=10, fontweight="bold", color="#1f2937")
+        workflow_axis.text(width / 2, -.43, footnote.replace("Prediction quality — ", ""), ha="center", va="center", fontsize=9, color="#4b5563")
     output_index = iteration if output_index is None else output_index
     output_stem = output_stem or f"diagnostics_{output_index}"
     fig.savefig(workflow / "out" / f"{output_stem}.png", dpi=180)
