@@ -394,7 +394,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     last_iteration = config.balancing.iterations if show_candidates else max([iteration, *observed_iterations], default=1)
     balancing_iterations = list(range(1, last_iteration + 1))
     workflow_rows = 1 + len(balancing_iterations)
-    fig = plt.figure(figsize=(15, 9 + workflow_rows * 1.65), constrained_layout=True)
+    fig = plt.figure(figsize=(15, 9.5 + workflow_rows * 1.85), constrained_layout=True)
     fig.suptitle("AutoLB Performance and Resource Dashboard", fontsize=18, fontweight="bold")
     fig.set_constrained_layout_pads(w_pad=.08, h_pad=.14, hspace=.10, wspace=.08)
     columns = 3 if show_candidates else 2
@@ -422,7 +422,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                     axis.scatter(candidate[component], value, marker="x", s=60, color="#1f4e79", linewidths=1.8, label="candidate" if index == 0 else None)
             if component in winner_rows:
                 winner = winner_rows[component]
-                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color="#3b82f6", edgecolors="#1e3a8a", linewidths=1.4, zorder=5, label="final winner")
+                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color="#12355b", edgecolors="#061a2f", linewidths=1.4, zorder=5, label="final winner")
             axis.set(title=f"{component.upper()} {title}", xlabel="MPI ranks", ylabel=ylabel)
             axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9)
             axis.grid(alpha=.2)
@@ -449,6 +449,11 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     for candidate_path in (workflow / "out").glob("candidates_*.yml"):
         data = yaml.safe_load(candidate_path.read_text(encoding="utf8")) or {}
         for candidate in data.get("candidates", []):
+            if candidate.get("strategy") == "local_refinement" and not candidate.get("refinement_source"):
+                earlier = [row for row in rows if row["component_name"] == "coupled" and row["phase"] == "balancing" and int(row["iteration"]) < int(data.get("iteration"))]
+                if earlier:
+                    source = max(measured_objective(config, earlier), key=measured_objective(config, earlier).get)
+                    candidate = {**candidate, "refinement_source": {"iteration": source[1], "member": source[2]}}
             candidate_metadata[(str(data.get("iteration")), str(candidate.get("member")))] = candidate
     coupled = {sample_key(row): row for row in rows if row["component_name"] == "coupled"}
     metrics = list(coupled.values())
@@ -467,8 +472,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         workflow_axis.add_patch(box)
         workflow_axis.text(x + .5, y + .74, title, ha="center", va="center", fontsize=7.3, fontweight="bold")
         workflow_axis.text(x + .5, y + .54, geometry, ha="center", va="center", fontsize=6.4)
-        workflow_axis.text(x + .5, y + .35, state, ha="center", va="center", fontsize=6.0, color="#4b5563", fontweight="bold")
-        workflow_axis.text(x + .5, y + .26, metric_line, ha="center", va="center", fontsize=6.3)
+        workflow_axis.text(x + .5, y + .31, state, ha="center", va="center", fontsize=6.0, color="#000000", fontweight="bold")
+        workflow_axis.text(x + .5, y + .23, metric_line, ha="center", va="center", fontsize=6.3)
         workflow_axis.text(x + .5, y + .12, footer, ha="center", va="center", fontsize=6.3, fontweight=("bold" if edge != "none" else "normal"))
     def measured_box(x, y, key, row, title, metadata):
         oifs, nemo = int(component_rows[(key, "oifs")]["nproc"]), int(component_rows[(key, "nemo")]["nproc"])
@@ -481,7 +486,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
         label = " · WINNER" if winner else flag
-        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#3b82f6" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
+        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#12355b" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
         return source
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
@@ -517,7 +522,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Workflow direction", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
     for axis in [*fit_axes[0], *fit_axes[1], *([pareto_axis, allocation_axis] if show_candidates else [])]: axis.spines[["top", "right"]].set_visible(False)
     if footnote:
-        fig.text(.5, .006, footnote, ha="center", va="bottom", fontsize=8, color="#4b5563")
+        fig.text(.5, .026, "Prediction-quality confidence", ha="center", va="bottom", fontsize=10, fontweight="bold", color="#1f2937")
+        fig.text(.5, .010, footnote.replace("Prediction quality — ", ""), ha="center", va="bottom", fontsize=9, color="#4b5563")
     output_index = iteration if output_index is None else output_index
     output_stem = output_stem or f"diagnostics_{output_index}"
     fig.savefig(workflow / "out" / f"{output_stem}.png", dpi=180)
