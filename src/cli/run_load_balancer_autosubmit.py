@@ -341,7 +341,7 @@ def local_refinement_candidates(config, rows: list[dict[str, str]], models, excl
         trial = {**ranks, bottleneck: ranks[bottleneck] + step * increase, donor: ranks[donor] - step * decrease}
         if trial[donor] < bounds[donor][0]:
             continue
-        candidates.append({**trial, "strategy": "local_refinement"})
+        candidates.append({**trial, "strategy": "local_refinement", "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]}})
     return candidates
 
 def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey]) -> list[dict[str, int]]:
@@ -445,6 +445,11 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         allocation_axis.bar(labels, oifs_cores, label="OIFS cores", color="#2878b5")
         allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
         allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); allocation_axis.grid(alpha=.2)
+    candidate_metadata = {}
+    for candidate_path in (workflow / "out").glob("candidates_*.yml"):
+        data = yaml.safe_load(candidate_path.read_text(encoding="utf8")) or {}
+        for candidate in data.get("candidates", []):
+            candidate_metadata[(str(data.get("iteration")), str(candidate.get("member")))] = candidate
     coupled = {sample_key(row): row for row in rows if row["component_name"] == "coupled"}
     metrics = list(coupled.values())
     component_rows = {(sample_key(row), row["component_name"]): row for row in rows}
@@ -455,21 +460,29 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     phase_rows = [("Scalability", "scalability", 1)] + [(f"Balancing {index}", "balancing", index) for index in balancing_iterations]
     width = max([len(candidates), *[sum(row["phase"] == phase and int(row["iteration"]) == phase_iteration for row in coupled.values()) for _, phase, phase_iteration in phase_rows]])
     workflow_axis.set(title="Simulations workflow and measured performance", xlim=(-.32, width + .42), ylim=(0, workflow_rows)); workflow_axis.axis("off")
-    def job_box(x, y, title, detail, footer, color, edge="none", linewidth=2):
+    positions = {}
+    lineage = []
+    def job_box(x, y, title, geometry, state, metric_line, footer, color, edge="none", linewidth=2):
         box = FancyBboxPatch((x + .06, y + .06), .88, .84, boxstyle="round,pad=.03", facecolor=color, edgecolor=edge, linewidth=linewidth)
         workflow_axis.add_patch(box)
-        workflow_axis.text(x + .5, y + .72, title, ha="center", va="center", fontsize=7.5, fontweight="bold")
-        workflow_axis.text(x + .5, y + .46, detail, ha="center", va="center", fontsize=6.8)
-        workflow_axis.text(x + .5, y + .16, footer, ha="center", va="center", fontsize=6.6, fontweight=("bold" if edge != "none" else "normal"))
-    def measured_box(x, y, key, row, title):
-        oifs = int(component_rows[(key, "oifs")]["nproc"])
-        nemo = int(component_rows[(key, "nemo")]["nproc"])
+        workflow_axis.text(x + .5, y + .74, title, ha="center", va="center", fontsize=7.3, fontweight="bold")
+        workflow_axis.text(x + .5, y + .54, geometry, ha="center", va="center", fontsize=6.4)
+        workflow_axis.text(x + .5, y + .35, state, ha="center", va="center", fontsize=6.0, color="#4b5563", fontweight="bold")
+        workflow_axis.text(x + .5, y + .26, metric_line, ha="center", va="center", fontsize=6.3)
+        workflow_axis.text(x + .5, y + .12, footer, ha="center", va="center", fontsize=6.3, fontweight=("bold" if edge != "none" else "normal"))
+    def measured_box(x, y, key, row, title, metadata):
+        oifs, nemo = int(component_rows[(key, "oifs")]["nproc"]), int(component_rows[(key, "nemo")]["nproc"])
         nodes = yaml.safe_load(Path(row["packing"]).read_text(encoding="utf8"))["nodes"]
         score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
+        strategy = metadata.get("strategy", "scalability")
+        source = metadata.get("refinement_source")
+        provenance = "local refinement" if strategy == "local_refinement" else strategy.replace("_", " ")
+        if source: provenance += f" of {source['iteration']}_{source['member']}"
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
         label = " · WINNER" if winner else flag
-        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores\nSYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"score {score:.3f}{label}", plt.cm.RdYlGn(score), "#3b82f6" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
+        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#3b82f6" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
+        return source
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
         measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}
@@ -477,19 +490,28 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         offset = (width - row_width) / 2
         for member in range(1, row_width + 1):
             x = offset + member - 1
+            box_key = (phase, str(phase_iteration), str(member))
+            positions[box_key] = (x, y)
             if member in measured:
                 key, row = measured[member]
-                measured_box(x, y, key, row, f"SIM_{phase.upper()}_{phase_iteration}_{member}" if phase == "balancing" else f"SIM_SCALABILITY_{member}")
+                metadata = candidate_metadata.get((str(phase_iteration), str(member)), {}) if phase == "balancing" else {"strategy": "scalability"}
+                source = measured_box(x, y, key, row, f"SIM_{phase.upper()}_{phase_iteration}_{member}" if phase == "balancing" else f"SIM_SCALABILITY_{member}", metadata)
+                if source: lineage.append((box_key, ("balancing", str(source["iteration"]), str(source["member"]))))
             elif phase == "balancing" and phase_iteration == iteration and member <= len(candidates):
                 candidate = candidates[member - 1]
                 ranks = {name: candidate[name] for name in config.components.balanced}
                 packing = build_packing(config, candidate["nodes"], ranks)
                 predicted_sypd = min(amdahl(ranks[name], *models[name][0]) for name in ranks)
                 predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
-                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores\nSYPD ~{predicted_sypd:.2f} · CHSY ~{predicted_chsy:.1f}", "planned", "#d9e7f5")
+                strategy = candidate.get("strategy", "global_search").replace("_", " ")
+                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f}", strategy, "#d9e7f5")
             elif phase == "balancing" and show_candidates:
-                job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", "OIFS - · NEMO -\ntotal - MPI\n- nodes · - cores\nSYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
+                job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", "OIFS - · NEMO -\ntotal - MPI\n- nodes · - cores", "Awaiting prediction", "SYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
         workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
+    for target, source in lineage:
+        if source in positions:
+            tx, ty = positions[target]; sx, sy = positions[source]
+            workflow_axis.annotate("", xy=(tx + .5, ty + .88), xytext=(sx + .5, sy + .08), arrowprops={"arrowstyle": "->", "color": "#64748b", "lw": 1, "linestyle": "--", "alpha": .75})
     arrow_x = width + .16
     workflow_axis.annotate("", xy=(arrow_x, .12), xytext=(arrow_x, workflow_rows - .12), arrowprops={"arrowstyle": "->", "color": "#6c757d", "lw": 1.2, "alpha": .7})
     workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Workflow direction", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
@@ -575,6 +597,7 @@ def main() -> None:
         predictions["coupled"] = {"sypd": float(predicted_sypd), "chsy": float(predicted_chsy), "cpl_cost": None}
         result.append({"member": member, "strategy": candidate.get("strategy", "global_search"),
                        "predicted_score": candidate["predicted_score"],
+                       "refinement_source": candidate.get("refinement_source"),
                        "nodes": nodes, "ranks": ranks, "packing": str(path), "predictions": predictions, "predicted_coupled_sypd": float(predicted_sypd), "predicted_coupled_chsy": float(predicted_chsy), "predicted_cpl_cost": None})
     output = workflow / "out" / f"candidates_{args.iteration}.yml"
     output.write_text(yaml.safe_dump({"iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
