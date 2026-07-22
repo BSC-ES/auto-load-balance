@@ -1,0 +1,90 @@
+"""Replace one failed Autosubmit 3 balancing layout deterministically."""
+from __future__ import annotations
+
+import argparse
+import csv
+from pathlib import Path
+
+import yaml
+
+from ..config.config_manager import ConfigManager
+from ..metrics.dataset import canonical_component
+from ..packing import build_packing, write_packing
+from .run_load_balancer_autosubmit import (
+    amdahl, exponential, fit_models, outlier_members, ranked_candidates,
+    residual_outliers, update_balancing_processors,
+)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rootdir", required=True, type=Path)
+    parser.add_argument("--iteration", required=True, type=int)
+    parser.add_argument("--member", required=True, type=int)
+    return parser.parse_args()
+
+
+def key(candidate: dict) -> tuple[int, int, int]:
+    ranks = candidate.get("ranks", candidate)
+    return int(candidate["nodes"]), int(ranks["oifs"]), int(ranks["nemo"])
+
+
+def record(candidate: dict, score: float, models: dict, iteration: int, member: int, path: Path) -> dict:
+    ranks = {name: int(candidate[name]) for name in ("oifs", "nemo")}
+    packing = build_packing(candidate["config"], int(candidate["nodes"]), ranks)
+    write_packing(path, packing)
+    predictions = {name: {"sypd": float(amdahl(ranks[name], *models[name][0])), "chsy": float(exponential(ranks[name], *models[name][1])), "cpl_cost": None} for name in ranks}
+    predictions["coupled"] = {"sypd": min(item["sypd"] for item in predictions.values()), "chsy": sum(item["chsy"] for item in predictions.values()), "cpl_cost": None}
+    return {"member": member, "strategy": "recovery_global_search", "predicted_score": float(score),
+            "refinement_source": {"iteration": iteration, "member": member}, "nodes": int(candidate["nodes"]),
+            "ranks": ranks, "packing": str(path), "predictions": predictions,
+            "predicted_coupled_sypd": predictions["coupled"]["sypd"],
+            "predicted_coupled_chsy": predictions["coupled"]["chsy"], "predicted_cpl_cost": None}
+
+
+def main() -> None:
+    args = parse_args()
+    root = args.rootdir.resolve()
+    workflow = root / "auto_lb_workflow"
+    config = ConfigManager.load_config(workflow / "config.yml")
+    if config.execution.backend != "autosubmit3":
+        raise ValueError("recovery is only available for autosubmit3")
+    candidates_path = workflow / "out" / f"candidates_{args.iteration}.yml"
+    document = yaml.safe_load(candidates_path.read_text(encoding="utf8"))
+    candidates = document["candidates"]
+    if not 1 <= args.member <= len(candidates):
+        raise ValueError("member is outside the candidate list")
+    failed = candidates[args.member - 1]
+    registry_path = workflow / "out" / "infeasible_layouts.yml"
+    registry = yaml.safe_load(registry_path.read_text(encoding="utf8")) if registry_path.exists() else {"layouts": []}
+    registry.setdefault("layouts", []).append({"iteration": args.iteration, "member": args.member,
+                                                  "nodes": key(failed)[0], "oifs": key(failed)[1], "nemo": key(failed)[2],
+                                                  "reason": "model_initialization_failure"})
+    infeasible = {(int(item["nodes"]), int(item["oifs"]), int(item["nemo"])) for item in registry["layouts"]}
+    with (workflow / "out" / "measurements.csv").open(newline="", encoding="utf8") as stream:
+        rows = [{**row, "component_name": canonical_component(row["component_name"])} for row in csv.DictReader(stream)]
+    regressions = outlier_members(rows, config.components.balanced)
+    preliminary = fit_models(rows, config.components.balanced)
+    excluded = residual_outliers(rows, config.components.balanced, preliminary)
+    models = fit_models(rows, config.components.balanced, excluded)
+    used = {key(candidate) for index, candidate in enumerate(candidates) if index != args.member - 1}
+    replacement = None
+    for score, candidate in ranked_candidates(config, models, rows, excluded):
+        candidate_key = (candidate["nodes"], candidate["oifs"], candidate["nemo"])
+        if candidate_key not in infeasible and candidate_key not in used:
+            replacement = {**candidate, "config": config}
+            replacement_score = score
+            break
+    if replacement is None:
+        raise ValueError("no feasible replacement candidate remains")
+    packing_path = workflow / "out" / "as3" / "packings" / f"balancing_{args.iteration}_{args.member}.yml"
+    candidates[args.member - 1] = record(replacement, replacement_score, models, args.iteration, args.member, packing_path)
+    candidates_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf8")
+    registry_path.write_text(yaml.safe_dump(registry, sort_keys=False), encoding="utf8")
+    raw = [{"nodes": candidate["nodes"], "oifs": candidate["ranks"]["oifs"], "nemo": candidate["ranks"]["nemo"]} for candidate in candidates]
+    update_balancing_processors(root, args.iteration, raw, config)
+    print(f"Replaced {key(failed)} with {key(candidates[args.member - 1])}")
+
+
+if __name__ == "__main__":
+    main()

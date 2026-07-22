@@ -353,18 +353,26 @@ def local_refinement_candidates(config, rows: list[dict[str, str]], models, excl
         candidates.append({**trial, "strategy": "local_refinement", "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]}})
     return candidates
 
-def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey]) -> list[dict[str, int]]:
-    """Pack all local/global proposals, then select by one common rank-only score."""
+def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey]):
+    """Return all distinct packed proposals in deterministic score order."""
     requested = local_refinement_candidates(config, rows, models, excluded)
     requested += candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4))
-    packed = pack_rank_candidates(config, models, requested)
+    return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested))
+
+
+def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
+                      infeasible: set[tuple[int, int, int]] | None = None) -> list[dict[str, int]]:
+    """Select distinct, feasible candidates by the common rank-only score."""
+    infeasible = infeasible or set()
     selected = []
-    for score, candidate in score_rank_allocations(config, models, packed):
-        if all((candidate["nodes"], candidate["oifs"], candidate["nemo"]) != (item["nodes"], item["oifs"], item["nemo"]) for item in selected):
-            selected.append({**candidate, "predicted_score": float(score)})
+    for score, candidate in ranked_candidates(config, models, rows, excluded):
+        key = (candidate["nodes"], candidate["oifs"], candidate["nemo"])
+        if key in infeasible or any(key == (item["nodes"], item["oifs"], item["nemo"]) for item in selected):
+            continue
+        selected.append({**candidate, "predicted_score": float(score)})
         if len(selected) == config.balancing.members:
             return selected
-    raise ValueError("packing adapter did not produce enough distinct candidates")
+    raise ValueError("packing adapter did not produce enough distinct feasible candidates")
 
 def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[str, int]]:
     """Directly transfer cores from the faster component to the observed bottleneck."""
