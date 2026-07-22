@@ -71,7 +71,7 @@ def generate(root: Path, config_path: Path) -> str:
     section(lines, "LOCAL_SETUP", FILE=str(local_setup), PLATFORM="LOCAL", CHECK="true", NOTIFY_ON="FAILED")
     section(lines, "SYNCHRONIZE", FILE="templates/synchronize.tmpl.sh", PLATFORM="mn5_transfer_node", DEPENDENCIES="LOCAL_SETUP", CHECK="true", NOTIFY_ON="FAILED", WALLCLOCK="0:30")
     section(lines, "REMOTE_SETUP", FILE="sources/runtime/autosubmit/compilation.sh", DEPENDENCIES="SYNCHRONIZE", WALLCLOCK="2:00", PROCESSORS="48", QUEUE="gp_debug", CHECK="true", NOTIFY_ON="FAILED")
-    section(lines, "INI", FILE="templates/ini.tmpl.sh", DEPENDENCIES="REMOTE_SETUP", RUNNING="member", WALLCLOCK="00:30", CHECK="true", NOTIFY_ON="FAILED")
+    section(lines, "INI", FILE="templates/ini.tmpl.sh", DEPENDENCIES="REMOTE_SETUP", RUNNING="member", WALLCLOCK="00:30", QUEUE="gp_debug", CHECK="true", NOTIFY_ON="FAILED")
     post_scalability=[]
     for member, nodes in enumerate(scalability_node_counts(config.scalability.min_nodes, config.scalability.max_nodes, config.scalability.members), 1):
         ifs, nemo, processors = sim_values(nodes, config)
