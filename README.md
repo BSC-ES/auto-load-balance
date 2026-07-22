@@ -1,6 +1,6 @@
 # AutoLB
 
-**AutoLB** automatically finds and validates MPI-rank allocations for concurrently coupled EC-Earth components. It uses measured performance data—not only model predictions—to recommend a load distribution.
+**AutoLB** automatically finds and validates process allocations for concurrently coupled EC-Earth components. It uses measured performance data—not only model predictions—to recommend a load distribution.
 
 The currently supported integration is **EC-Earth 4 + auto-ecearth4 + Autosubmit 4 on MareNostrum 5**.
 
@@ -33,9 +33,7 @@ Clone AutoLB into that experiment and initialise its dependencies:
 
 ```bash
 cd /esarchive/autosubmit/$EXPID
-git clone --recurse-submodules \
-  --branch dev/auto-ecearth4-integration \
-  https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
+git clone --recurse-submodules --branch dev/auto-ecearth4-integration https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
 cd auto_lb_workflow
 ```
 
@@ -123,9 +121,9 @@ That is, it excludes 30 coupling steps at the beginning and end of each chunk an
 | Mode | Status | Notes |
 | --- | --- | --- |
 | Autosubmit 4 + auto-ecearth4 | Implemented | MN5 integration; the supported production path. |
-| Balancer standalone | Placeholder | Optimise an existing metrics CSV without orchestration. |
 | Autosubmit 3 + auto-ecearth3 | Placeholder | EC-Earth 3 orchestration integration. |
 | ScriptEngine | Placeholder | Direct EC-Earth 4 orchestration without Autosubmit. |
+| Balancer standalone | Placeholder | Optimise an existing metrics CSV without orchestration. |
 
 All modes will share the same optimisation and metric-processing core.
 

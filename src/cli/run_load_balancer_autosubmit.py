@@ -422,7 +422,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                     axis.scatter(candidate[component], value, marker="x", s=60, color="#1f4e79", linewidths=1.8, label="candidate" if index == 0 else None)
             if component in winner_rows:
                 winner = winner_rows[component]
-                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color="#12355b", edgecolors="#061a2f", linewidths=1.4, zorder=5, label="final winner")
+                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color="#60a5fa", edgecolors="#1e3a8a", linewidths=1.4, zorder=5, label="final winner")
             axis.set(title=f"{component.upper()} {title}", xlabel="MPI ranks", ylabel=ylabel)
             axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9)
             axis.grid(alpha=.2)
@@ -464,7 +464,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         return score if high else 1 - score
     phase_rows = [("Scalability", "scalability", 1)] + [(f"Balancing {index}", "balancing", index) for index in balancing_iterations]
     width = max([len(candidates), *[sum(row["phase"] == phase and int(row["iteration"]) == phase_iteration for row in coupled.values()) for _, phase, phase_iteration in phase_rows]])
-    workflow_axis.set(title="Simulations workflow and measured performance", xlim=(-.32, width + .42), ylim=(-.55, workflow_rows)); workflow_axis.axis("off")
+    workflow_axis.set(xlim=(-.32, width + .42), ylim=(-.55, workflow_rows)); workflow_axis.axis("off")
+    workflow_axis.set_title("Simulations workflow and measured performance", fontsize=12, fontweight="bold", pad=16)
     positions = {}
     lineage = []
     def job_box(x, y, title, geometry, state, metric_line, footer, color, edge="none", linewidth=2):
@@ -474,7 +475,9 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         workflow_axis.text(x + .5, y + .54, geometry, ha="center", va="center", fontsize=6.4)
         workflow_axis.text(x + .5, y + .31, state, ha="center", va="center", fontsize=6.0, color="#000000", fontweight="bold")
         workflow_axis.text(x + .5, y + .23, metric_line, ha="center", va="center", fontsize=6.3)
-        workflow_axis.text(x + .5, y + .12, footer, ha="center", va="center", fontsize=6.3, fontweight=("bold" if edge != "none" else "normal"))
+        strategy, separator, score = footer.partition(" · score ")
+        workflow_axis.text(x + .5, y + .15, strategy, ha="center", va="center", fontsize=6.2)
+        workflow_axis.text(x + .5, y + .08, f"score {score}" if separator else footer, ha="center", va="center", fontsize=6.2, fontweight=("bold" if edge != "none" else "normal"))
     def measured_box(x, y, key, row, title, metadata):
         oifs, nemo = int(component_rows[(key, "oifs")]["nproc"]), int(component_rows[(key, "nemo")]["nproc"])
         nodes = yaml.safe_load(Path(row["packing"]).read_text(encoding="utf8"))["nodes"]
@@ -516,13 +519,14 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     for target, source in lineage:
         if source in positions:
             tx, ty = positions[target]; sx, sy = positions[source]
-            workflow_axis.annotate("", xy=(tx + .5, ty + .88), xytext=(sx + .5, sy + .08), arrowprops={"arrowstyle": "->", "color": "#64748b", "lw": 1, "linestyle": "--", "alpha": .75})
+            workflow_axis.annotate("", xy=(tx + .5, ty + .90), xytext=(sx + .5, sy + .04), arrowprops={"arrowstyle": "-|>", "connectionstyle": "arc3,rad=.18", "color": "#1d4ed8", "lw": 2.1, "linestyle": "--"}, zorder=8)
+            workflow_axis.text((sx + tx) / 2 + .03, (sy + ty) / 2 + .47, "local refinement", ha="center", va="center", fontsize=6.5, color="#1d4ed8", fontweight="bold", bbox={"boxstyle": "round,pad=.15", "facecolor": "white", "edgecolor": "none", "alpha": .9}, zorder=9)
     arrow_x = width + .16
     workflow_axis.annotate("", xy=(arrow_x, .12), xytext=(arrow_x, workflow_rows - .12), arrowprops={"arrowstyle": "->", "color": "#6c757d", "lw": 1.2, "alpha": .7})
     workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Workflow direction", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
     for axis in [*fit_axes[0], *fit_axes[1], *([pareto_axis, allocation_axis] if show_candidates else [])]: axis.spines[["top", "right"]].set_visible(False)
     if footnote:
-        workflow_axis.text(width / 2, -.25, "Prediction-quality confidence", ha="center", va="center", fontsize=10, fontweight="bold", color="#1f2937")
+        workflow_axis.text(width / 2, -.25, "Prediction-quality confidence", ha="center", va="center", fontsize=12, fontweight="bold", color="#1f2937")
         workflow_axis.text(width / 2, -.43, footnote.replace("Prediction quality — ", ""), ha="center", va="center", fontsize=9, color="#4b5563")
     output_index = iteration if output_index is None else output_index
     output_stem = output_stem or f"diagnostics_{output_index}"

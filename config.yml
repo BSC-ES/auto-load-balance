@@ -40,7 +40,7 @@ balancing:
   method: function_fit
   tts: 0.5
   ets: auto
-  optimizer_samples: 5000
+  optimizer_samples: 3000
   optimizer_random_seed: 42
   extrapolation_margin: 0.25
   fast_component_sypd_ratio: 1.1
