@@ -32,9 +32,9 @@ execution:
 
 # Scalability phase
 scalability:
-  members: 5
+  members: 4
   min_nodes: 4
-  max_nodes: 12
+  max_nodes: 10
 
 # Balancing phase
 balancing:
