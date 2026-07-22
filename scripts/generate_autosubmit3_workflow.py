@@ -48,10 +48,12 @@ def generate(root: Path, config_path: Path) -> str:
     members = expdef["experiment"]["MEMBERS"].split()
     if len(members) != 1:
         raise ValueError("AutoLB AS3 requires one Autosubmit member; set MEMBERS = fc00")
-    # LOCAL_SETUP resolves Auto-EC-Earth3's ece-esm.sh.tmpl.  Generated
-    # AutoLB templates must source that resolved runtime script, not copy its
-    # unresolved [[[...]]] placeholders.
-    template_body = "#!/usr/bin/env bash\nsource %CURRENT_ROOTDIR%/%PROJECT_DESTINATION%/sources/runtime/autosubmit/ece-esm.sh\n"
+    runtime_script = root / "proj" / "auto-ecearth3" / "sources/runtime/autosubmit/ece-esm.sh"
+    if not runtime_script.exists():
+        raise FileNotFoundError("LOCAL_SETUP must generate Auto-EC-Earth3 ece-esm.sh before AutoLB SIM templates")
+    # Copy the resolved Auto-EC-Earth3 script into the outer AS template so
+    # Autosubmit expands its remaining %...% job placeholders on submission.
+    template_body = runtime_script.read_text(encoding="utf8")
     output_dir = root / "auto_lb_workflow" / "out" / "as3"
     template_dir = output_dir / "templates"; template_dir.mkdir(parents=True, exist_ok=True)
     packing_dir = output_dir / "packings"; packing_dir.mkdir(parents=True, exist_ok=True)
@@ -61,6 +63,8 @@ def generate(root: Path, config_path: Path) -> str:
     replacement = """function config_validator() {
   set +xuve
   echo "Skipping config validator for AutoLB Autosubmit 3 integration"
+  module load ESMValTool pydantic NCO
+  python "${ROOTDIR}/auto_lb_workflow/scripts/generate_autosubmit3_workflow.py" --experiment-root "${ROOTDIR}" --write
   set -xuve
 }"""
     body, substitutions = re.subn(r"function config_validator\(\) \{.*?^\}", replacement, body, count=1, flags=re.MULTILINE | re.DOTALL)

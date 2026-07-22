@@ -552,7 +552,7 @@ def update_balancing_processors(root: Path, iteration: int, candidates: list[dic
         source = root / "proj" / "auto-ecearth3" / "sources/runtime/autosubmit/ece-esm.sh"
         if not source.exists():
             raise FileNotFoundError(f"Auto-EC-Earth3 runtime script is unavailable: {source}")
-        template_body = "#!/usr/bin/env bash\nsource %CURRENT_ROOTDIR%/%PROJECT_DESTINATION%/sources/runtime/autosubmit/ece-esm.sh\n"
+        template_body = source.read_text(encoding="utf8")
         template_dir = root / "auto_lb_workflow/out/as3/templates"; template_dir.mkdir(parents=True, exist_ok=True)
         for member, candidate in enumerate(candidates, start=1):
             task = f"SIM_BALANCING_{iteration}_{member}"
