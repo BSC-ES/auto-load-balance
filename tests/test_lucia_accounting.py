@@ -28,3 +28,19 @@ def test_lucia_table_uses_oifs_threads_once(tmp_path):
         writer.writerow({"component_name": "Coupled", "nproc": sum(packing.ranks.values()), "nthreads": 1,
                          "ncores": sum(packing.cores.values()), "sypd": 1, "chsy": sum(packing.cores.values()) * 24, "cpl_cost": 1})
     validate_table(table, packing_path, ROOT / "config.yml")
+
+
+def test_autosubmit3_reconciles_elpin_nemo_ranks(tmp_path):
+    config = ConfigManager.load_config(ROOT / "config.yml")
+    packing = {"ranks": {"oifs": 448, "nemo": 437}, "cores": {"oifs": 448, "nemo": 437},
+               "allocated_cores": 896, "idle_cores": 11}
+    packing_path = tmp_path / "packing.yml"
+    packing_path.write_text(yaml.safe_dump(packing, sort_keys=False))
+    table = tmp_path / "table.csv"
+    table.write_text("component_name,nproc,nthreads,ncores\natmifs,448,1,448\noceanx,433,1,433\n")
+    validate_table(table, packing_path, ROOT / "config.yml")
+    reconciled = yaml.safe_load(packing_path.read_text())
+    assert reconciled["requested_ranks"]["nemo"] == 437
+    assert reconciled["ranks"]["nemo"] == 433
+    assert reconciled["cores"]["nemo"] == 433
+    assert reconciled["idle_cores"] == 15
