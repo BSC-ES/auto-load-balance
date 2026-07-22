@@ -48,10 +48,10 @@ def generate(root: Path, config_path: Path) -> str:
     members = expdef["experiment"]["MEMBERS"].split()
     if len(members) != 1:
         raise ValueError("AutoLB AS3 requires one Autosubmit member; set MEMBERS = fc00")
-    source_template = root / "proj" / "auto-ecearth3" / "sources/runtime/autosubmit/ece-esm.sh.tmpl"
-    if not source_template.exists():
-        raise FileNotFoundError("run autosubmit create once before generating AS3 SIM templates")
-    template_body = source_template.read_text(encoding="utf8")
+    # LOCAL_SETUP resolves Auto-EC-Earth3's ece-esm.sh.tmpl.  Generated
+    # AutoLB templates must source that resolved runtime script, not copy its
+    # unresolved [[[...]]] placeholders.
+    template_body = "#!/usr/bin/env bash\nsource %CURRENT_ROOTDIR%/%PROJECT_DESTINATION%/sources/runtime/autosubmit/ece-esm.sh\n"
     output_dir = root / "auto_lb_workflow" / "out" / "as3"
     template_dir = output_dir / "templates"; template_dir.mkdir(parents=True, exist_ok=True)
     packing_dir = output_dir / "packings"; packing_dir.mkdir(parents=True, exist_ok=True)

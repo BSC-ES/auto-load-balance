@@ -549,10 +549,10 @@ def update_balancing_processors(root: Path, iteration: int, candidates: list[dic
         jobs_path = root / "conf" / f"jobs_{expid}.conf"
         parser = configparser.RawConfigParser(); parser.optionxform = str
         parser.read(jobs_path)
-        source = root / "proj" / "auto-ecearth3" / "sources/runtime/autosubmit/ece-esm.sh.tmpl"
+        source = root / "proj" / "auto-ecearth3" / "sources/runtime/autosubmit/ece-esm.sh"
         if not source.exists():
-            raise FileNotFoundError(f"Auto-EC-Earth3 template is unavailable: {source}")
-        template_body = source.read_text(encoding="utf8")
+            raise FileNotFoundError(f"Auto-EC-Earth3 runtime script is unavailable: {source}")
+        template_body = "#!/usr/bin/env bash\nsource %CURRENT_ROOTDIR%/%PROJECT_DESTINATION%/sources/runtime/autosubmit/ece-esm.sh\n"
         template_dir = root / "auto_lb_workflow/out/as3/templates"; template_dir.mkdir(parents=True, exist_ok=True)
         for member, candidate in enumerate(candidates, start=1):
             task = f"SIM_BALANCING_{iteration}_{member}"
