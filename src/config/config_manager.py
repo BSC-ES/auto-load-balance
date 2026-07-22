@@ -1,25 +1,25 @@
 from pathlib import Path
+
 import yaml
-from .models import Config, ToyModelConfig
+from pydantic import ValidationError
+
+from .models import WorkflowConfig
 from ..core.exceptions import ConfigError
 
+
 class ConfigManager:
-    """Manages configuration loading and validation for the load balancer."""
-    
+    """Loads and validates the authoritative AutoLB configuration."""
+
     @staticmethod
-    def load_config(config_path: str | Path) -> tuple[Config, ToyModelConfig]:
-        """Load configuration from a YAML file using Pydantic models."""
+    def load_config(config_path: str | Path) -> WorkflowConfig:
         config_path = Path(config_path)
-        if not config_path.exists():
+        if not config_path.is_file():
             raise ConfigError(f"Configuration file not found: {config_path}")
-        
-        with config_path.open("r", encoding="utf8") as f:
-            config_data = yaml.safe_load(f)
-        
         try:
-            config = Config(**config_data.get("auto_lb", {}))
-            toy_model = ToyModelConfig(**config_data.get("toy_model", {}))
-        except ValueError as e:
-            raise ConfigError(f"Invalid configuration format: {e}") from e
-        
-        return config, toy_model
+            with config_path.open(encoding="utf8") as stream:
+                data = yaml.safe_load(stream)
+            if not isinstance(data, dict):
+                raise ConfigError("Configuration root must be a mapping")
+            return WorkflowConfig.model_validate(data)
+        except (OSError, ValidationError, yaml.YAMLError) as exc:
+            raise ConfigError(f"Invalid configuration {config_path}: {exc}") from exc

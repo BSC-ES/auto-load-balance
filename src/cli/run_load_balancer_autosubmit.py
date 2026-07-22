@@ -1,199 +1,632 @@
-import argparse
-from pathlib import Path
-import yaml
-import os
-import subprocess
-import configparser
-import glob
-import pandas as pd
-from ..main import LoadBalancer
-from ..config.config_manager import ConfigManager
-from ..core.exceptions import ConfigError
-from ..jobs.job_manager import JobManager
-import sys
+"""Generate valid measured-data-driven AutoLB candidates for one Autosubmit iteration."""
+from __future__ import annotations
 
-def parse_args():
-    """Parse command-line arguments for the load balancer."""
-    parser = argparse.ArgumentParser(
-        description="Auto Load-Balancer: A tool developed at BSC to balance coupled EC-Earth experiments"
-    )
-    parser.add_argument('--expid', type=str, default='', help='Autosubmit EXPID')
-    parser.add_argument('--nchunks', type=str, default='', help='Autosubmit NCHUNKS')
-    parser.add_argument('--nsamples', type=str, default='', help='NSAMPLES (ex-members)')
-    parser.add_argument('--sdate', type=str, default='', help='Autosubmit SDATE')
-    parser.add_argument('--hpcuser', type=str, default='', help='Autosubmit HPCUSER')
-    parser.add_argument('--hpchost', type=str, default='', help='Autosubmit HPCHOST')
-    parser.add_argument('--hpcrootdir', type=str, default='', help='Autosubmit HPCROOTDIR')
-    parser.add_argument('--rootdir', type=str, default='', help='Autosubmit ROOTDIR')
-    parser.add_argument('--model', type=str, default='', help='Autosubmit MODEL')
+import argparse
+import base64
+import subprocess
+import csv
+import math
+
+import numpy as np
+from pathlib import Path
+import random
+
+import yaml
+
+from ..config.config_manager import ConfigManager
+from ..packing import PackingError, build_packing, write_packing
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rootdir", required=True, type=Path)
+    parser.add_argument("--hpc-user", default="")
+    parser.add_argument("--hpc-host", default="")
+    parser.add_argument("--hpc-root", default="")
+    parser.add_argument("--iteration", required=True, type=int)
+    parser.add_argument("--expid", default="")
     return parser.parse_args()
 
-def validate_args(args):
-    """Validate command-line arguments."""
-    if not args.expid:
-        raise ValueError("EXPID is required")
-    if not Path(args.rootdir).exists():
-        raise ValueError(f"Root directory {args.rootdir} does not exist")
-    try:
-        int(args.nsamples)
-        int(args.nchunks)
-    except ValueError:
-        raise ValueError("NSAMPLES and NCHUNKS must be integers")
-    return args
 
-def get_autosubmit_version(expid: str) -> int:
-        """Detect Autosubmit version from configuration files."""
-        absolute_path = f"/esarchive/autosubmit/{expid}/"
-        version_3 = None
-        version_4 = None
+def amdahl(n: float, ymax: float, parallel: float, contention: float) -> float:
+    return ymax / ((1 - parallel) + parallel / n + contention * (n - 1))
 
-        try:
-            autosubmit_config = configparser.ConfigParser()
-            autosubmit_config.optionxform = str.lower
-            autosubmit_config.read(f"{absolute_path}/conf/autosubmit_{expid}.conf")
-            print(autosubmit_config)
-            version_3 = autosubmit_config['config']['autosubmit_version']
-        except:
-            version_3 = False
 
-        try:
-            with open(f"{absolute_path}/conf/version.yml", "r") as f:
-                version_yaml = yaml.safe_load(f)
-            version_4 = version_yaml.get("CONFIG", {}).get("AUTOSUBMIT_VERSION", None)
-        except:
-            version_4 = False
+def exponential(n: float, coefficient: float, exponent: float) -> float:
+    return coefficient * np.exp(exponent * n)
 
-        if version_3 is False and version_4 is False:
-            raise ConfigError("Autosubmit version not found. Please check the configuration files.")
 
-        version_str = version_3 if version_3 is not False else version_4
-        version_tuple = tuple(x for x in version_str.split('.'))
-        return int(version_tuple[0])
+SampleKey = tuple[str, str, str, str]
 
-def extract_data_from_lucia_logs(dataset, target_variables, log_pattern: str, config_fn: Path):
-    # Load config to get components mapping
-    with config_fn.open("r", encoding="utf8") as f:
-        config = yaml.safe_load(f)
-    components = config.get("components", [])
-    name_to_comp_label = {}
-    for comp_entry in components:
-        if isinstance(comp_entry, dict) and len(comp_entry) == 1:
-            comp_label, comp_name = next(iter(comp_entry.items()))
-            name_to_comp_label[comp_name.lower()] = comp_label.lower()  # e.g., 'openifs' -> 'comp1'
 
-    print(components)
-    print(name_to_comp_label)
-    
-    # Find all table.csv files
-    csv_files = glob.glob(log_pattern)
-    
-    all_data = []
+def sample_key(row: dict[str, str]) -> SampleKey:
+    """Identity of one measured run; member numbers repeat across phases."""
+    return tuple(str(row[name]) for name in ("phase", "iteration", "member", "chunk"))  # type: ignore[return-value]
 
-    for file_path in csv_files:
-        try:
-            # Read the CSV file
-            df = pd.read_csv(file_path)
-            
-            # Get rows for components (exclude 'Coupled') - use mapping instead of 'COMP' prefix
-            comp_df = df[df['component_name'] != 'Coupled']
-            coupled_df = df[df['component_name'] == 'Coupled']
-            
-            if comp_df.empty or coupled_df.empty:
-                continue
-                
-           # Extract data for all component rows using mapping
-            row_data = {}
-            for _, row in comp_df.iterrows():
-                comp_name_lower = row['component_name'].lower()
-                if comp_name_lower in name_to_comp_label:
-                    comp_label = name_to_comp_label[comp_name_lower]
-                    row_data[f"nproc_{comp_label}"] = row['nproc']
-                    row_data[f"sypd_{comp_label}"] = row['sypd']
-                    row_data[f"chsy_{comp_label}"] = row['chsy']
-                    row_data[f"cpl_cost_{comp_label}"] = row['cpl_cost']
-                else:
-                    print(f"Warning: Component '{comp_name_lower}' not found in config mapping")
-            
-            # Add target variables from Coupled row
-            for target in target_variables:
-                row_data[target] = coupled_df[target].iloc[0]
-            
-            all_data.append(row_data)
 
-        except Exception as e: # TODO: Improve error handling
-            print(f"Error processing {file_path}: {e}")
+def outlier_members(rows: list[dict[str, str]], components: list[str]) -> set[SampleKey]:
+    """Exclude only whole scalability samples where all components regress."""
+    grouped: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+    for row in rows:
+        if row["phase"] == "scalability" and row["component_name"] in components:
+            grouped.setdefault((row["phase"], row["iteration"], row["chunk"]), []).append(row)
+    excluded: set[SampleKey] = set()
+    for group in grouped.values():
+        members = sorted({row["member"] for row in group}, key=int)
+        if len(members) < 4:
             continue
-    
-    # Create final dataframe
-    result_df = pd.DataFrame(all_data)
-    result_df.to_csv(dataset, index=False)
+        for member in members[3:]:
+            previous = {item for item in members if int(item) < int(member)}
+            regressed = []
+            for component in components:
+                current = next(row for row in group if row["member"] == member and row["component_name"] == component)
+                history = [row for row in group if row["member"] in previous and row["component_name"] == component]
+                regressed.append(float(current["sypd"]) < .85 * max(float(row["sypd"]) for row in history) and float(current["chsy"]) > 1.25 * min(float(row["chsy"]) for row in history))
+            if all(regressed):
+                excluded.add(sample_key(current))
+    return excluded
 
-def remove_runtime_directories(hpcuser, hpchost, hpcrootdir, sdate, nsamples):
-    """
-    Remove HPC runtime directories for all members
-    """
-    for mem in range(nsamples):
-        subprocess.run(
-            f"""ssh {hpcuser}@{hpchost} "rm -rf {hpcrootdir}/{sdate}/fc{int(mem):02d}/runtime" """,
-            shell=True, check=True, capture_output=True
+def fit_models(rows: list[dict[str, str]], components: list[str], excluded: set[SampleKey] | None = None):
+    """Fit bounded Amdahl+contention and exponential component models."""
+    excluded = excluded or set()
+    try:
+        from scipy.optimize import curve_fit
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("function_fit requires scipy in the AutoLB execution environment") from exc
+    models = {}
+    for component in components:
+        data = [row for row in rows if row["component_name"].lower() == component and sample_key(row) not in excluded]
+        if len({row["nproc"] for row in data}) < 3:
+            raise ValueError(f"function_fit needs at least three distinct measurements for {component}")
+        nproc = [float(row["nproc"]) for row in data]
+        sypd = [float(row["sypd"]) for row in data]
+        chsy = [float(row["chsy"]) for row in data]
+        # p and contention are physical fractions. In particular, negative
+        # contention creates an unphysical pole and was causing the OIFS fit.
+        sypd_parameters, _ = curve_fit(
+            amdahl, nproc, sypd, p0=[max(sypd), .9, 1e-7],
+            bounds=([1e-12, 0.0, 0.0], [np.inf, 1.0, 1e-5]), maxfev=20000,
         )
+        chsy_parameters, _ = curve_fit(exponential, nproc, chsy, p0=[max(min(chsy), 1e-6), 1e-6], maxfev=20000)
+        models[component] = (sypd_parameters, chsy_parameters)
+    return models
 
-def main():
-    args = validate_args(parse_args())
-    autosubmit_version_major = get_autosubmit_version(args.expid)
-    print(f"Current working directory: {os.getcwd()}")
-    print(f"Creating jobs for autosubmit version: {autosubmit_version_major}")
 
-    current_lb_fn = Path(args.rootdir) / "auto_lb_workflow/out/current_iteration.yml"
-    with current_lb_fn.open("r", encoding="utf8") as f:
-        ci = yaml.safe_load(f)['ci']
-    print(f"Current load balancer iteration: {ci}")
+def residual_outliers(rows: list[dict[str, str]], components: list[str], preliminary_models) -> set[SampleKey]:
+    """Classic AutoLB IQR residual filter, promoted to whole-run identities."""
+    excluded: set[SampleKey] = set()
+    for component in components:
+        data = [row for row in rows if row["component_name"] == component]
+        nproc = np.array([float(row["nproc"]) for row in data])
+        sypd = np.array([float(row["sypd"]) for row in data])
+        chsy = np.array([float(row["chsy"]) for row in data])
+        expected_sypd = amdahl(nproc, *preliminary_models[component][0])
+        expected_chsy = exponential(nproc, *preliminary_models[component][1])
+        sypd_q1, sypd_q3 = np.percentile(sypd - expected_sypd, [25, 75])
+        chsy_q1, chsy_q3 = np.percentile(chsy - expected_chsy, [25, 75])
+        tolerance = 1.0 + .001 * nproc
+        low_sypd = expected_sypd + sypd_q1 - tolerance * (sypd_q3 - sypd_q1)
+        high_chsy = expected_chsy + chsy_q3 + tolerance * (chsy_q3 - chsy_q1)
+        for row, bad in zip(data, (sypd < low_sypd) | (chsy > high_chsy)):
+            if bad:
+                excluded.add(sample_key(row))
+    return excluded
 
-    lb = LoadBalancer(
-        nsamples=int(args.nsamples),
-        nchunks=int(args.nchunks),
-        root_dir=args.rootdir,
-        ci=ci,
-        autosubmit_version_major=autosubmit_version_major
+def coupled_surrogate(rows: list[dict[str, str]], models, allocation: dict[str, int]) -> tuple[float, float, float]:
+    """Predict coupled metrics from component fits plus measured coupling overhead."""
+    by_sample: dict[SampleKey, dict[str, dict[str, str]]] = {}
+    for row in rows:
+        by_sample.setdefault(sample_key(row), {})[row["component_name"]] = row
+    observations = []
+    for sample in by_sample.values():
+        if not {"oifs", "nemo", "coupled"}.issubset(sample):
+            continue
+        oifs, nemo, coupled = sample["oifs"], sample["nemo"], sample["coupled"]
+        bottleneck = min(float(oifs["sypd"]), float(nemo["sypd"]))
+        component_chsy = float(oifs["chsy"]) + float(nemo["chsy"])
+        if bottleneck > 0 and component_chsy > 0:
+            observations.append((float(oifs["nproc"]), float(coupled["sypd"]) / bottleneck, float(coupled["chsy"]) / component_chsy, float(coupled["cpl_cost"])))
+    base_sypd = min(amdahl(allocation[name], *models[name][0]) for name in models)
+    base_chsy = sum(exponential(allocation[name], *models[name][1]) for name in models)
+    if not observations:
+        return base_sypd, base_chsy, 0.0
+    observations.sort()
+    x = [item[0] for item in observations]
+    sypd_factor = float(np.interp(allocation["oifs"], x, [item[1] for item in observations]))
+    chsy_factor = float(np.interp(allocation["oifs"], x, [item[2] for item in observations]))
+    cpl_cost = float(np.interp(allocation["oifs"], x, [item[3] for item in observations]))
+    return float(base_sypd * sypd_factor), float(base_chsy * chsy_factor), float(cpl_cost)
+
+
+def component_rank_bounds(config, rows, models) -> dict[str, tuple[int, int]]:
+    """Return rank interpolation bounds independently of a node count."""
+    components = config.components.balanced
+    if not rows:
+        maximum = build_packing(config, config.scalability.max_nodes)
+        return {name: (config.scalability.min_nodes, maximum.ranks[name]) for name in components}
+    observed = {
+        name: (min(int(row["nproc"]) for row in rows if row["component_name"] == name), max(int(row["nproc"]) for row in rows if row["component_name"] == name))
+        for name in components
+    }
+    lower_sypd = {name: float(amdahl(observed[name][0], *models[name][0])) for name in components}
+    bottleneck = min(lower_sypd.values())
+    bounds = {}
+    for name, (lower, upper) in observed.items():
+        fast = lower_sypd[name] >= bottleneck * config.balancing.fast_component_sypd_ratio
+        exploratory_lower = math.floor(lower * (1 - config.balancing.extrapolation_margin)) if fast else lower
+        bounds[name] = (max(config.scalability.min_nodes, exploratory_lower), upper)
+    return bounds
+
+
+def minimum_packing(config, ranks: dict[str, int]):
+    """Return the smallest whole-node packing feasible for predicted ranks."""
+    component_cores = lambda component, count: count * (config.configuration.oifs.omp_num_threads if component == "oifs" else 1)
+    fixed_per_node = sum(
+        component_cores(component, count)
+        for component, count in config.packing_rules.per_node.items()
+        if component != "idle"
+    ) + config.packing_rules.per_node.get("idle", 0)
+    fixed_once = sum(
+        component_cores(component, count)
+        for component, count in config.packing_rules.once.items()
+    )
+    required = fixed_once + sum(component_cores(component, count) for component, count in ranks.items())
+    lower_nodes = max(config.scalability.min_nodes, math.ceil(required / (config.platform.cores_per_node - fixed_per_node)))
+    for nodes in range(lower_nodes, config.scalability.max_nodes + 1):
+        try:
+            return build_packing(config, nodes, ranks)
+        except PackingError:
+            continue
+    raise PackingError(f"no feasible packing for {ranks}")
+
+
+def saturate_packing(config, models, ranks: dict[str, int]):
+    """Use residual cores of the minimum packing for the predicted bottleneck."""
+    packing = minimum_packing(config, ranks)
+    upper = component_rank_bounds(config, [], models)
+    reserved_per_node = config.packing_rules.per_node.get("idle", 0)
+    while True:
+        spare_cores = packing.idle_cores - packing.nodes * reserved_per_node
+        if spare_cores <= 0:
+            return ranks, packing
+        ordered = sorted(
+            config.components.balanced,
+            key=lambda component: amdahl(ranks[component], *models[component][0]),
         )
-    
-    config_fn = Path(args.rootdir) / "auto_lb_workflow/config.yml"
-    config, toy_model = ConfigManager.load_config(config_fn)
+        for component in ordered:
+            cost = config.configuration.oifs.omp_num_threads if component == "oifs" else 1
+            maximum = min(upper[component][1] - ranks[component], spare_cores // cost)
+            if maximum <= 0:
+                continue
+            low, high, best = 1, maximum, 0
+            while low <= high:
+                increase = (low + high) // 2
+                trial = {**ranks, component: ranks[component] + increase}
+                try:
+                    trial_packing = build_packing(config, packing.nodes, trial)
+                except PackingError:
+                    high = increase - 1
+                else:
+                    best, best_packing = increase, trial_packing
+                    low = increase + 1
+            if best:
+                ranks, packing = {**ranks, component: ranks[component] + best}, best_packing
+                break
+        else:
+            return ranks, packing
 
-    # TODO: move logic to load_balancer.py (suspend, ...?)
-    lb.load_metrics()
-    extract_data_from_lucia_logs(
-        dataset = Path(args.rootdir) / "auto_lb_workflow/out/simulation_data.csv",
-        target_variables = ["sypd", "chsy", "cpl_cost"],
-        log_pattern = str(Path(args.rootdir) / "auto_lb_workflow/out/logs/load_balance/lucia_logs_*_*_*/lucia_lite_results/table.csv"), # Posix -> str for glob compatibility
-        config_fn = config_fn  # Pass config path for mapping
-        )
-    
-    balanced = lb.run(
-        sdate=args.sdate,
-        expid=args.expid,
-        config=config,
-        toy_model=toy_model,
-        method=config.lb_method
-        )
+def score_rank_allocations(config, models, allocations: list[dict[str, int]]) -> list[tuple[float, dict[str, int]]]:
+    """Score rank-only allocations using component Amdahl and exponential fits."""
+    if not allocations:
+        return []
+    metrics = []
+    for allocation in allocations:
+        ranks = {name: allocation[name] for name in config.components.balanced}
+        sypd = min(amdahl(ranks[name], *models[name][0]) for name in ranks)
+        chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
+        imbalance = abs(math.log(amdahl(ranks["oifs"], *models["oifs"][0]) / amdahl(ranks["nemo"], *models["nemo"][0])))
+        metrics.append((allocation, sypd, chsy, imbalance))
+    ranges = [(min(item[index] for item in metrics), max(item[index] for item in metrics)) for index in range(1, 4)]
+    def high(value, bounds):
+        low, upper = bounds
+        return 1 if upper == low else (value - low) / (upper - low)
+    return sorted((
+        (.5 * (config.balancing.tts * high(sypd, ranges[0]) + config.ets * (1 - high(chsy, ranges[1]))) + .5 * (1 - high(imbalance, ranges[2])), allocation)
+        for allocation, sypd, chsy, imbalance in metrics
+    ), reverse=True, key=lambda item: item[0])
 
-    job_manager = JobManager(autosubmit_version_major, lb.root_dir, lb.nsamples, lb.nchunks, lb.metrics, lb.component_names, ci)
 
-    print("balanced:", balanced)
-    print(f"Current load balancer iteration: {ci}")
+def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None, count: int | None = None) -> list[dict[str, int]]:
+    """Return rank-only global candidates; no node or packing data enters this search."""
+    if set(config.components.balanced) != {"oifs", "nemo"}:
+        raise ValueError("the function-fit candidate generator currently supports oifs and nemo")
+    count = count or config.balancing.members
+    rng = random.Random(config.balancing.optimizer_random_seed)
+    bounds = component_rank_bounds(config, rows or [], models)
+    raw = [{component: rng.randint(*bounds[component]) for component in config.components.balanced} for _ in range(samples)]
+    selected = []
+    minimum_separation = max(16, max(item["oifs"] for item in raw) // (config.balancing.members * 20))
+    for _, allocation in score_rank_allocations(config, models, raw):
+        if all(abs(allocation["oifs"] - candidate["oifs"]) >= minimum_separation for candidate in selected):
+            selected.append({**allocation, "strategy": "global_search"})
+        if len(selected) == count:
+            return selected
+    raise ValueError("optimizer did not produce enough distinct candidates")
 
-    # TODO: define stopping criteria
-    if ci < 5 and balanced:
-        print("Found a new configuration")
-        job_manager.create_new_jobs(args.expid)
-        with current_lb_fn.open("w", encoding="utf8") as f:
-            yaml.dump({"ci": ci + 1}, f)
-    else:
-        print("Not possible to find new configurations in any of the members")
-        job_manager.set_jobs_as_suspended(args.sdate, args.expid)
 
-    # Remove HPC runtime directories for all members
-    remove_runtime_directories(args.hpcuser, args.hpchost, args.hpcrootdir, args.sdate, int(args.nsamples))
+def fill_proportionally(config, requested: dict[str, int]):
+    """Map a rank pair to its minimum-node ScriptEngine packing and fill usable cores proportionally."""
+    ranks = {name: requested[name] for name in config.components.balanced}
+    original = ranks.copy()
+    packing = minimum_packing(config, ranks)
+    reserved = config.packing_rules.per_node.get("idle", 0)
+    while packing.idle_cores > packing.nodes * reserved:
+        choices = []
+        for component in config.components.balanced:
+            trial = {**ranks, component: ranks[component] + 1}
+            try:
+                trial_packing = build_packing(config, packing.nodes, trial)
+            except PackingError:
+                continue
+            choices.append((trial[component] / original[component], component, trial, trial_packing))
+        if not choices:
+            break
+        _, _, ranks, packing = min(choices, key=lambda item: (item[0], item[1]))
+    return ranks, packing
+
+
+def pack_rank_candidates(config, models, requested: list[dict[str, int]]) -> list[dict[str, int]]:
+    """ScriptEngine adapter: pack rank-only candidates, then re-evaluate final effective ranks."""
+    packed = []
+    seen = set()
+    for candidate in requested:
+        try:
+            ranks, packing = fill_proportionally(config, candidate)
+        except PackingError:
+            continue
+        key = (packing.nodes, ranks["oifs"], ranks["nemo"])
+        if key not in seen:
+            seen.add(key)
+            packed.append({"nodes": packing.nodes, **ranks, "strategy": candidate.get("strategy", "global_search")})
+    return packed
+
+def random_candidate_space(config, models, samples: int):
+    """Sample rank-first, minimum-node layouts for Pareto observability."""
+    rng = random.Random(config.balancing.optimizer_random_seed)
+    maximum = build_packing(config, config.scalability.max_nodes)
+    evaluated = []
+    for _ in range(samples):
+        allocation = {name: rng.randint(config.scalability.min_nodes, maximum.ranks[name]) for name in config.components.balanced}
+        try:
+            packing = minimum_packing(config, allocation)
+        except PackingError:
+            continue
+        evaluated.append(({"nodes": packing.nodes, **allocation}, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
+    return evaluated
+
+def measured_objective(config, coupled_rows: list[dict[str, str]]) -> dict[SampleKey, float]:
+    """Score measured coupled runs with the configured final-report objective."""
+    sypd = [float(row["sypd"]) for row in coupled_rows]
+    chsy = [float(row["chsy"]) for row in coupled_rows]
+    low_sypd, high_sypd = min(sypd), max(sypd)
+    low_chsy, high_chsy = min(chsy), max(chsy)
+    scores = {}
+    for row in coupled_rows:
+        sypd_score = 1 if high_sypd == low_sypd else (float(row["sypd"]) - low_sypd) / (high_sypd - low_sypd)
+        chsy_score = 1 if high_chsy == low_chsy else 1 - (float(row["chsy"]) - low_chsy) / (high_chsy - low_chsy)
+        scores[sample_key(row)] = config.balancing.tts * sypd_score + config.ets * chsy_score
+    return scores
+
+
+def local_refinement_candidates(config, rows: list[dict[str, str]], models, excluded: set[SampleKey]) -> list[dict[str, int]]:
+    """Return spaced rank-only transfers from measured faster to bottleneck component."""
+    components = config.components.balanced
+    by_key = {(sample_key(row), row["component_name"]): row for row in rows}
+    coupled = [row for row in rows if row["component_name"] == "coupled" and row["phase"] == "balancing" and sample_key(row) not in excluded]
+    if not coupled:
+        return []
+    scores = measured_objective(config, coupled)
+    incumbent_key = max(scores, key=scores.get)
+    component_rows = {component: by_key[(incumbent_key, component)] for component in components}
+    bottleneck = max(components, key=lambda component: float(component_rows[component]["exec_time"]))
+    donor = next(component for component in components if component != bottleneck)
+    ranks = {component: int(component_rows[component]["nproc"]) for component in components}
+    bounds = component_rank_bounds(config, rows, models)
+    cost = {component: config.configuration.oifs.omp_num_threads if component == "oifs" else 1 for component in components}
+    quantum = math.lcm(cost[bottleneck], cost[donor])
+    increase, decrease = quantum // cost[bottleneck], quantum // cost[donor]
+    steps = sorted({1, config.balancing.local_refinement_steps})
+    candidates = []
+    for step in steps:
+        trial = {**ranks, bottleneck: ranks[bottleneck] + step * increase, donor: ranks[donor] - step * decrease}
+        if trial[donor] < bounds[donor][0]:
+            continue
+        candidates.append({**trial, "strategy": "local_refinement", "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]}})
+    return candidates
+
+def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey]) -> list[dict[str, int]]:
+    """Pack all local/global proposals, then select by one common rank-only score."""
+    requested = local_refinement_candidates(config, rows, models, excluded)
+    requested += candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4))
+    packed = pack_rank_candidates(config, models, requested)
+    selected = []
+    for score, candidate in score_rank_allocations(config, models, packed):
+        if all((candidate["nodes"], candidate["oifs"], candidate["nemo"]) != (item["nodes"], item["oifs"], item["nemo"]) for item in selected):
+            selected.append({**candidate, "predicted_score": float(score)})
+        if len(selected) == config.balancing.members:
+            return selected
+    raise ValueError("packing adapter did not produce enough distinct candidates")
+
+def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[str, int]]:
+    """Directly transfer cores from the faster component to the observed bottleneck."""
+    components = config.components.balanced
+    latest = {
+        component: max((row for row in rows if row["component_name"] == component), key=lambda row: int(row["nproc"]))
+        for component in components
+    }
+    bottleneck = min(components, key=lambda component: float(latest[component]["sypd"]))
+    donor = next(component for component in components if component != bottleneck)
+    ranks = {component: build_packing(config, config.scalability.max_nodes).ranks[component] for component in components}
+    bottleneck_cost = config.configuration.oifs.omp_num_threads if bottleneck == "oifs" else 1
+    donor_cost = config.configuration.oifs.omp_num_threads if donor == "oifs" else 1
+    step = config.platform.cores_per_node
+    candidates = []
+    for multiplier in range(1, config.balancing.members + 1):
+        moved = multiplier * step
+        donor_ranks = ranks[donor] - moved // donor_cost
+        bottleneck_ranks = ranks[bottleneck] + moved // bottleneck_cost
+        allocation = {**ranks, donor: donor_ranks, bottleneck: bottleneck_ranks}
+        build_packing(config, config.scalability.max_nodes, allocation)
+        candidates.append(allocation)
+    return candidates
+
+
+
+def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True, output_stem: str | None = None, footnote: str | None = None) -> None:
+    """Write fit curves, complete random-search Pareto space, and measured workflow scores."""
+    import matplotlib.pyplot as plt
+    from matplotlib.gridspec import GridSpec
+    from matplotlib.patches import FancyBboxPatch
+
+    components = ["oifs", "nemo"]
+    winner_rows = {row["component_name"]: row for row in rows if selected is not None and sample_key(row) == selected and row["component_name"] in components}
+    observed_iterations = [int(row["iteration"]) for row in rows if row["phase"] == "balancing"]
+    last_iteration = config.balancing.iterations if show_candidates else max([iteration, *observed_iterations], default=1)
+    balancing_iterations = list(range(1, last_iteration + 1))
+    workflow_rows = 1 + len(balancing_iterations)
+    fig = plt.figure(figsize=(15, 9.5 + workflow_rows * 1.85), constrained_layout=True)
+    fig.suptitle("AutoLB Performance and Resource Dashboard", fontsize=18, fontweight="bold")
+    fig.set_constrained_layout_pads(w_pad=.08, h_pad=.14, hspace=.10, wspace=.08)
+    columns = 3 if show_candidates else 2
+    grid = GridSpec(2 + workflow_rows, columns, figure=fig, height_ratios=[1, 1] + [.85] * workflow_rows)
+    fit_axes = [[fig.add_subplot(grid[row, column]) for column in range(2)] for row in range(2)]
+    pareto_axis = fig.add_subplot(grid[0, 2]) if show_candidates else None
+    allocation_axis = fig.add_subplot(grid[1, 2]) if show_candidates else None
+    workflow_axis = fig.add_subplot(grid[2:, :])
+    predicted = []
+    for column, component in enumerate(components):
+        data = [row for row in rows if row["component_name"] == component]
+        clean = [row for row in data if sample_key(row) not in excluded]
+        outliers = [row for row in data if sample_key(row) in excluded]
+        x = np.array([float(row["nproc"]) for row in clean])
+        sypd, chsy = np.array([float(row["sypd"]) for row in clean]), np.array([float(row["chsy"]) for row in clean])
+        candidate_limit = max((candidate[component] for candidate in candidates), default=0)
+        curve_x = np.linspace(max(1, x.min() * .7), max(x.max() * 1.45, candidate_limit * 1.05), 250)
+        for axis, values, fitted, title, ylabel, color in ((fit_axes[0][column], sypd, amdahl(curve_x, *models[component][0]), "throughput", "SYPD", "#343a40"), (fit_axes[1][column], chsy, exponential(curve_x, *models[component][1]), "core-hours", "CHSY", "#343a40")):
+            axis.scatter(x, values, color="#111111", label="measured")
+            if outliers: axis.scatter([float(row["nproc"]) for row in outliers], [float(row["sypd"] if ylabel == "SYPD" else row["chsy"]) for row in outliers], color="#c1121f", marker="x", s=85, linewidths=2.5, label="excluded outlier")
+            axis.plot(curve_x, fitted, color=color, label="fit")
+            if show_candidates:
+                for index, candidate in enumerate(candidates):
+                    value = amdahl(candidate[component], *models[component][0]) if ylabel == "SYPD" else exponential(candidate[component], *models[component][1])
+                    axis.scatter(candidate[component], value, marker="x", s=60, color="#1f4e79", linewidths=1.8, label="candidate" if index == 0 else None)
+            if component in winner_rows:
+                winner = winner_rows[component]
+                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color="#60a5fa", edgecolors="#1e3a8a", linewidths=1.4, zorder=5, label="final winner")
+            axis.set(title=f"{component.upper()} {title}", xlabel="MPI ranks", ylabel=ylabel)
+            axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9)
+            axis.grid(alpha=.2)
+    if show_candidates:
+        for candidate in candidates:
+            predicted.append((min(amdahl(candidate[name], *models[name][0]) for name in components), sum(exponential(candidate[name], *models[name][1]) for name in components)))
+        cloud_x, cloud_y = [item[1] for item in random_space], [item[2] for item in random_space]
+        pareto_axis.scatter(cloud_x, cloud_y, s=7, alpha=.12, color="#6c757d", label="random search")
+        frontier, best_chsy = [], float("inf")
+        for _, sypd, chsy in sorted(random_space, key=lambda item: item[1], reverse=True):
+            if chsy < best_chsy:
+                frontier.append((sypd, chsy)); best_chsy = chsy
+        pareto_axis.plot(*zip(*frontier), color="#343a40", lw=2, label="Pareto frontier")
+        for index, point in enumerate(predicted):
+            pareto_axis.scatter(*point, marker="X", s=70, color="#1f4e79", label="validation candidate" if index == 0 else None)
+            pareto_axis.annotate(f"C{index}", point, xytext=(4, -10), textcoords="offset points", va="top")
+        pareto_axis.set(title="Random-search Pareto space", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
+        pareto_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); pareto_axis.grid(alpha=.2)
+        labels, oifs_cores = [f"C{i}" for i in range(len(candidates))], [candidate["oifs"] * 4 for candidate in candidates]
+        allocation_axis.bar(labels, oifs_cores, label="OIFS cores", color="#2878b5")
+        allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
+        allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); allocation_axis.grid(alpha=.2)
+    candidate_metadata = {}
+    for candidate_path in (workflow / "out").glob("candidates_*.yml"):
+        data = yaml.safe_load(candidate_path.read_text(encoding="utf8")) or {}
+        for candidate in data.get("candidates", []):
+            if candidate.get("strategy") == "local_refinement" and not candidate.get("refinement_source"):
+                earlier = [row for row in rows if row["component_name"] == "coupled" and row["phase"] == "balancing" and int(row["iteration"]) < int(data.get("iteration"))]
+                if earlier:
+                    source = max(measured_objective(config, earlier), key=measured_objective(config, earlier).get)
+                    candidate = {**candidate, "refinement_source": {"iteration": source[1], "member": source[2]}}
+            candidate_metadata[(str(data.get("iteration")), str(candidate.get("member")))] = candidate
+    coupled = {sample_key(row): row for row in rows if row["component_name"] == "coupled"}
+    metrics = list(coupled.values())
+    component_rows = {(sample_key(row), row["component_name"]): row for row in rows}
+    def norm(value, key, high=True):
+        values = [float(row[key]) for row in metrics]; span = max(values) - min(values)
+        score = .5 if not span else (value - min(values)) / span
+        return score if high else 1 - score
+    phase_rows = [("Scalability", "scalability", 1)] + [(f"Balancing {index}", "balancing", index) for index in balancing_iterations]
+    width = max([len(candidates), *[sum(row["phase"] == phase and int(row["iteration"]) == phase_iteration for row in coupled.values()) for _, phase, phase_iteration in phase_rows]])
+    workflow_axis.set(xlim=(-.32, width + .42), ylim=(-.55, workflow_rows)); workflow_axis.axis("off")
+    workflow_axis.set_title("Simulations workflow and measured performance", fontsize=12, fontweight="bold", pad=16)
+    positions = {}
+    lineage = []
+    def job_box(x, y, title, geometry, state, metric_line, footer, color, edge="none", linewidth=2):
+        box = FancyBboxPatch((x + .06, y + .06), .88, .84, boxstyle="round,pad=.03", facecolor=color, edgecolor=edge, linewidth=linewidth)
+        workflow_axis.add_patch(box)
+        workflow_axis.text(x + .5, y + .74, title, ha="center", va="center", fontsize=7.3, fontweight="bold")
+        workflow_axis.text(x + .5, y + .54, geometry, ha="center", va="center", fontsize=6.4)
+        workflow_axis.text(x + .5, y + .31, state, ha="center", va="center", fontsize=6.0, color="#000000", fontweight="bold")
+        workflow_axis.text(x + .5, y + .23, metric_line, ha="center", va="center", fontsize=6.3)
+        strategy, separator, score = footer.partition(" · score ")
+        workflow_axis.text(x + .5, y + .15, strategy, ha="center", va="center", fontsize=6.2)
+        workflow_axis.text(x + .5, y + .08, f"score {score}" if separator else footer, ha="center", va="center", fontsize=6.2, fontweight=("bold" if edge != "none" else "normal"))
+    def measured_box(x, y, key, row, title, metadata):
+        oifs, nemo = int(component_rows[(key, "oifs")]["nproc"]), int(component_rows[(key, "nemo")]["nproc"])
+        nodes = yaml.safe_load(Path(row["packing"]).read_text(encoding="utf8"))["nodes"]
+        score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
+        strategy = metadata.get("strategy", "scalability")
+        source = metadata.get("refinement_source")
+        provenance = "local refinement" if strategy == "local_refinement" else strategy.replace("_", " ")
+        if source: provenance += f" of {source['iteration']}_{source['member']}"
+        flag = " · excluded fit outlier" if key in excluded else ""
+        winner = key == selected
+        label = " · WINNER" if winner else flag
+        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#12355b" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
+        return source
+    for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
+        y = workflow_rows - 1 - row_index
+        measured = {int(row["member"]): (key, row) for key, row in coupled.items() if row["phase"] == phase and int(row["iteration"]) == phase_iteration}
+        row_width = max(len(measured), len(candidates) if phase == "balancing" and show_candidates else 0)
+        offset = (width - row_width) / 2
+        for member in range(1, row_width + 1):
+            x = offset + member - 1
+            box_key = (phase, str(phase_iteration), str(member))
+            positions[box_key] = (x, y)
+            if member in measured:
+                key, row = measured[member]
+                metadata = candidate_metadata.get((str(phase_iteration), str(member)), {}) if phase == "balancing" else {"strategy": "scalability"}
+                source = measured_box(x, y, key, row, f"SIM_{phase.upper()}_{phase_iteration}_{member}" if phase == "balancing" else f"SIM_SCALABILITY_{member}", metadata)
+                if source: lineage.append((box_key, ("balancing", str(source["iteration"]), str(source["member"]))))
+            elif phase == "balancing" and phase_iteration == iteration and member <= len(candidates):
+                candidate = candidates[member - 1]
+                ranks = {name: candidate[name] for name in config.components.balanced}
+                packing = build_packing(config, candidate["nodes"], ranks)
+                predicted_sypd = min(amdahl(ranks[name], *models[name][0]) for name in ranks)
+                predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
+                strategy = candidate.get("strategy", "global_search").replace("_", " ")
+                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f}", strategy, "#d9e7f5")
+            elif phase == "balancing" and show_candidates:
+                job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", "OIFS - · NEMO -\ntotal - MPI\n- nodes · - cores", "Awaiting prediction", "SYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
+        workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
+    for target, source in lineage:
+        if source in positions:
+            tx, ty = positions[target]; sx, sy = positions[source]
+            workflow_axis.annotate("", xy=(tx + .5, ty + .90), xytext=(sx + .5, sy + .04), arrowprops={"arrowstyle": "-|>", "connectionstyle": "arc3,rad=.18", "color": "#1d4ed8", "lw": 2.1, "linestyle": "--"}, zorder=8)
+            workflow_axis.text((sx + tx) / 2 + .03, (sy + ty) / 2 + .47, "local refinement", ha="center", va="center", fontsize=6.5, color="#1d4ed8", fontweight="bold", bbox={"boxstyle": "round,pad=.15", "facecolor": "white", "edgecolor": "none", "alpha": .9}, zorder=9)
+    arrow_x = width + .16
+    workflow_axis.annotate("", xy=(arrow_x, .12), xytext=(arrow_x, workflow_rows - .12), arrowprops={"arrowstyle": "->", "color": "#6c757d", "lw": 1.2, "alpha": .7})
+    workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Workflow direction", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
+    for axis in [*fit_axes[0], *fit_axes[1], *([pareto_axis, allocation_axis] if show_candidates else [])]: axis.spines[["top", "right"]].set_visible(False)
+    if footnote:
+        workflow_axis.text(width / 2, -.25, "Prediction-quality confidence", ha="center", va="center", fontsize=12, fontweight="bold", color="#1f2937")
+        workflow_axis.text(width / 2, -.43, footnote.replace("Prediction quality — ", ""), ha="center", va="center", fontsize=9, color="#4b5563")
+    output_index = iteration if output_index is None else output_index
+    output_stem = output_stem or f"diagnostics_{output_index}"
+    fig.savefig(workflow / "out" / f"{output_stem}.png", dpi=180)
+    fig.savefig(workflow / "out" / f"{output_stem}.svg")
+    plt.close(fig)
+
+def update_balancing_processors(root: Path, iteration: int, candidates: list[dict[str, int]], config) -> Path:
+    """Update unsubmitted Autosubmit SIM jobs with candidate-sized MN5 allocations."""
+    expdefs = sorted((root / "conf").glob("expdef_*.yml"))
+    if len(expdefs) != 1:
+        raise ValueError("expected exactly one experiment definition")
+    expid = yaml.safe_load(expdefs[0].read_text(encoding="utf8"))["DEFAULT"]["EXPID"]
+    jobs_path = root / "conf" / f"jobs_{expid}.yml"
+    jobs = yaml.safe_load(jobs_path.read_text(encoding="utf8"))
+    for member, candidate in enumerate(candidates, start=1):
+        processors = candidate["nodes"] * config.platform.cores_per_node
+        if processors % config.platform.cores_per_node:
+            raise ValueError(f"candidate {member} does not request whole MN5 nodes")
+        jobs["JOBS"][f"SIM_BALANCING_{iteration}_{member}"]["PROCESSORS"] = processors
+    temporary = jobs_path.with_suffix(jobs_path.suffix + ".tmp")
+    temporary.write_text(yaml.safe_dump(jobs, sort_keys=False), encoding="utf8")
+    temporary.replace(jobs_path)
+    return jobs_path
+
+
+def materialize_remote_groups(packing, task: str, hpc_user: str, hpc_host: str, hpc_root: str, local_dir: Path) -> None:
+    if not (hpc_user and hpc_host and hpc_root):
+        return
+    groups = yaml.safe_dump(packing.groups, default_flow_style=True).strip()
+    encoded = base64.b64encode(groups.encode()).decode()
+    script = local_dir / f"{task}.sh"
+    script.write_text(f"AUTOLB_GROUPS=\"$(printf %s {encoded} | base64 --decode)\"\n", encoding="utf8")
+    remote_dir = f"{hpc_root}/auto_lb/packings"
+    host = f"{hpc_user}@{hpc_host}"
+    subprocess.run(["ssh", host, "mkdir", "-p", remote_dir], check=True)
+    subprocess.run(["scp", str(script), f"{host}:{remote_dir}/{script.name}"], check=True)
+
+
+
+def main() -> None:
+    args = parse_args()
+    root = args.rootdir.resolve()
+    workflow = root / "auto_lb_workflow"
+    config = ConfigManager.load_config(workflow / "config.yml")
+    if args.iteration < 1 or args.iteration > config.balancing.iterations:
+        raise ValueError(f"iteration must be in [1, {config.balancing.iterations}]")
+    dataset = workflow / "out" / "measurements.csv"
+    with dataset.open(newline="", encoding="utf8") as stream:
+        rows = list(csv.DictReader(stream))
+    regressions = outlier_members(rows, config.components.balanced)
+    preliminary_models = fit_models(rows, config.components.balanced)
+    excluded = residual_outliers(rows, config.components.balanced, preliminary_models)
+    models = fit_models(rows, config.components.balanced, excluded)
+    candidates = select_candidates(config, models, rows, excluded)
+    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), excluded, args.iteration, config)
+    packing_dir = workflow / "out" / "autosubmit" / "packings"
+    result = []
+    for member, candidate in enumerate(candidates, start=1):
+        nodes = candidate["nodes"]
+        ranks = {name: candidate[name] for name in config.components.balanced}
+        packing = build_packing(config, nodes, ranks)
+        path = packing_dir / f"balancing_{args.iteration}_{member}.yml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_packing(path, packing)
+        materialize_remote_groups(packing, f"SIM_BALANCING_{args.iteration}_{member}", args.hpc_user, args.hpc_host, args.hpc_root, packing_dir)
+        predicted_sypd = min(amdahl(ranks[name], *models[name][0]) for name in ranks)
+        predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
+        predicted_cpl_cost = None
+        predictions = {
+            name: {
+                "sypd": float(amdahl(ranks[name], *models[name][0])),
+                "chsy": float(exponential(ranks[name], *models[name][1])),
+                "cpl_cost": None,
+            }
+            for name in config.components.balanced
+        }
+        predictions["coupled"] = {"sypd": float(predicted_sypd), "chsy": float(predicted_chsy), "cpl_cost": None}
+        result.append({"member": member, "strategy": candidate.get("strategy", "global_search"),
+                       "predicted_score": candidate["predicted_score"],
+                       "refinement_source": candidate.get("refinement_source"),
+                       "nodes": nodes, "ranks": ranks, "packing": str(path), "predictions": predictions, "predicted_coupled_sypd": float(predicted_sypd), "predicted_coupled_chsy": float(predicted_chsy), "predicted_cpl_cost": None})
+    output = workflow / "out" / f"candidates_{args.iteration}.yml"
+    output.write_text(yaml.safe_dump({"iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
+    jobs_path = update_balancing_processors(root, args.iteration, candidates, config)
+    audit = {
+        "iteration": args.iteration,
+        "samples": len({sample_key(row) for row in rows}),
+        "component_rows": {name: sum(row["component_name"] == name for row in rows) for name in config.components.balanced},
+        "joint_scaling_regressions": [dict(zip(("phase", "iteration", "member", "chunk"), key)) for key in sorted(regressions)],
+        "excluded_fit_outliers": [dict(zip(("phase", "iteration", "member", "chunk"), key)) for key in sorted(excluded)],
+        "fit_parameters": {name: {"sypd_amdahl": [float(value) for value in values[0]], "chsy_exponential": [float(value) for value in values[1]]} for name, values in models.items()},
+        "candidates": result,
+        "autosubmit_jobs": str(jobs_path),
+        "note": "Coupled rows are retained for diagnostics and final ranking; component models use only their matching component rows.",
+    }
+    (workflow / "out" / f"lb_audit_{args.iteration}.yml").write_text(yaml.safe_dump(audit, sort_keys=False), encoding="utf8")
+    print(yaml.safe_dump(audit, sort_keys=False), end="")
+    print(f"Generated {len(result)} packable candidates for iteration {args.iteration}")
+
 
 if __name__ == "__main__":
     main()

@@ -1,40 +1,22 @@
 #!/usr/bin/env bash
+set -euo pipefail
 
-set -xuve
-
-# Autosubmit environment variables
-EXPID=%DEFAULT.EXPID%
-NCHUNKS=%EXPERIMENT.NUMCHUNKS%
-SDATE=%EXPERIMENT.DATELIST%
+ROOTDIR=%CURRENT_ROOTDIR%
 HPCUSER=%HPCUSER%
 HPCHOST=%HPCHOST%
 HPCROOTDIR=%HPCROOTDIR%
-ROOTDIR=%CURRENT_ROOTDIR%
-# MODEL=%MODEL%
-MODEL=ecearth
-
-# Globals
+TASKTYPE="${TASKTYPE:-%TASKTYPE%}"
 AUTOLBWORKFLOWDIR="${ROOTDIR}/auto_lb_workflow"
-
-# Load modules
-MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config.yml")
-module load $MODULE_LIST
-
-# Load number of samples (ex-members)
-NSAMPLES=$(grep -Po '(?<=num_samples: ).*' "${AUTOLBWORKFLOWDIR}/config.yml")
-
-# Load current iteration
-CI=$(grep 'ci:' "${AUTOLBWORKFLOWDIR}/out/current_iteration.yml" | awk '{print $2}')
-
-# Change to project root directory
 cd "${AUTOLBWORKFLOWDIR}"
-
-# Launch prediction
-echo "Starting Load-Balance"
-
-echo $(which python)
-
-args=" --expid ${EXPID} --nchunks ${NCHUNKS} --nsamples ${NSAMPLES} --sdate ${SDATE} --hpcuser ${HPCUSER} --hpchost ${HPCHOST} --hpcrootdir ${HPCROOTDIR} --rootdir ${ROOTDIR} --model ${MODEL}"
-python -m src.cli.run_load_balancer_autosubmit ${args} > ${AUTOLBWORKFLOWDIR}/out/lb_log_${CI}.out 2>&1
-
-echo "Ended"
+if [[ ! "${TASKTYPE}" =~ ^LOAD_BALANCE_([0-9]+)$ ]]; then
+    echo "Unsupported AutoLB load-balance task: ${TASKTYPE}" >&2
+    exit 2
+fi
+ITERATION=${BASH_REMATCH[1]}
+MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${AUTOLBWORKFLOWDIR}/config.yml")
+module load ${MODULE_LIST}
+cd "${AUTOLBWORKFLOWDIR}"
+python -m src.cli.run_load_balancer_autosubmit \
+    --rootdir "${ROOTDIR}" --iteration "${ITERATION}" \
+    --hpc-user "${HPCUSER}" --hpc-host "${HPCHOST}" --hpc-root "${HPCROOTDIR}" \
+    > "${AUTOLBWORKFLOWDIR}/out/lb_log_${ITERATION}.out" 2>&1

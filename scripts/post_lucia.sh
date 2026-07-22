@@ -98,7 +98,7 @@ function post_process_lucia_lite_logs() {
 
     # Extract values from auto_lb_workflow/config.yml
     config_file="${AUTOLBWORKFLOWDIR}/config.yml"
-    toy_model=$(grep -A 7 "toy_model:" $config_file | grep "status" | awk '{print $2}')
+    toy_model=false
     if [ "$toy_model" == "true" ] || [ "$toy_model" == "True" ]; then
         inidata_target_dir=$lucia_target_dir/../inidata_${ci}_${member_n}
         mkdir --parents "${inidata_target_dir}"
@@ -109,7 +109,7 @@ function post_process_lucia_lite_logs() {
     #check if there are Lucia logs present (either timeline_*.nc or lucia.??.000000)
     if ls "${lucia_target_dir}"/timeline_*.nc > /dev/null 2>&1 || ls "${lucia_target_dir}"/lucia.??.?????? > /dev/null 2>&1; then
         cd "${lucia_target_dir}"
-        lucia_script_file=${AUTOLBWORKFLOWDIR}/deps/lucia-alternative/lucia_lite_v2.py
+        lucia_script_file=${AUTOLBWORKFLOWDIR}/deps/lucia-lite/lucia_lite_v2.py
         lucia_log=${lucia_target_dir}/lucia_logs.out
         out_path=${lucia_target_dir}
         method="average"

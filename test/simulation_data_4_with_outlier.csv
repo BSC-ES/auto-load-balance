@@ -1,0 +1,16 @@
+phase,iteration,member,chunk,packing,component_name,nproc,nthreads,ncores,number_ts,exec_time,waiting_time,interpo_time,sending_time,sypd,chsy,cpl_cost
+scalability,0,0,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_0.yml,oifs,54,4,216,933,414.241,0.028,0.547,0.098,16.643,311.481,0.080
+scalability,0,0,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_0.yml,nemo,223,1,223,932,125.641,289.082,0.176,0.014,54.873,97.535,35.415
+scalability,0,0,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_0.yml,coupled,277,1,439,1399,414.913,289.110,0.723,0.112,16.616,634.083,35.495
+scalability,0,1,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_1.yml,oifs,109,4,436,933,264.622,0.020,0.465,0.077,26.053,401.640,0.105
+scalability,0,1,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_1.yml,nemo,443,1,443,932,65.411,199.598,0.166,0.010,105.400,100.873,37.967
+scalability,0,1,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_1.yml,coupled,552,1,879,1399,265.184,199.619,0.630,0.087,25.998,811.449,38.072
+scalability,0,2,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_2.yml,oifs,164,4,656,933,171.986,0.017,0.426,0.080,40.086,392.754,0.151
+scalability,0,2,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_2.yml,nemo,663,1,663,932,48.525,123.859,0.117,0.008,142.078,111.995,36.126
+scalability,0,2,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_2.yml,coupled,827,1,1319,1399,172.508,123.876,0.543,0.088,39.965,792.099,36.277
+scalability,0,3,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_3.yml,oifs,219,4,876,933,178.131,0.014,1.527,0.192,38.703,543.210,0.480
+scalability,0,3,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_3.yml,nemo,883,1,883,932,69.080,110.559,0.217,0.008,99.800,212.344,30.919
+scalability,0,3,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_3.yml,coupled,1102,1,1759,1399,179.864,110.573,1.744,0.200,38.330,1101.373,31.399
+scalability,0,4,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_4.yml,oifs,274,4,1096,933,139.934,0.013,0.437,0.061,49.268,533.898,0.182
+scalability,0,4,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_4.yml,nemo,1103,1,1103,932,35.564,104.781,0.095,0.006,193.856,136.555,37.458
+scalability,0,4,1,/esarchive/autosubmit/abdi/auto_lb_workflow/out/autosubmit/packings/scalability_4.yml,coupled,1377,1,2199,1399,140.446,104.794,0.532,0.068,49.088,1075.123,37.639
