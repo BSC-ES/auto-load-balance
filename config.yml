@@ -12,7 +12,7 @@ components:
 # OpenIFS OpenMP threads
 configuration:
   oifs:
-    omp_num_threads: 4
+    omp_num_threads: 1
 
 # MareNostrum 5 platform configuration
 platform:
@@ -20,12 +20,15 @@ platform:
 
 # MN5 nodepacking rules (units: nprocs)
 packing_rules:
-  layout: heterogeneous
-  per_node:
-    xios: 1
-    idle: 1
-  once:
-    rnfm: 1
+  layout: homogeneous
+  per_node: {}
+  once: {}
+
+# Autosubmit 3/EC-Earth3 executes raw MPI allocations; these ranks are fixed.
+execution:
+  backend: autosubmit3
+  fixed_processes:
+    xios: 10
 
 # Scalability phase
 scalability:

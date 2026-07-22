@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import configparser
 import subprocess
 import csv
 import math
@@ -276,18 +277,25 @@ def fill_proportionally(config, requested: dict[str, int]):
 
 
 def pack_rank_candidates(config, models, requested: list[dict[str, int]]) -> list[dict[str, int]]:
-    """ScriptEngine adapter: pack rank-only candidates, then re-evaluate final effective ranks."""
-    packed = []
-    seen = set()
+    """Backend adapter: ScriptEngine packs ranks; AS3 only derives a full-node request."""
+    packed, seen = [], set()
     for candidate in requested:
         try:
-            ranks, packing = fill_proportionally(config, candidate)
+            if config.execution.backend == "autosubmit3":
+                ranks = {name: candidate[name] for name in config.components.balanced}
+                required = sum(ranks.values()) + sum(config.execution.fixed_processes.values())
+                nodes = max(config.scalability.min_nodes, math.ceil(required / config.platform.cores_per_node))
+                if nodes > config.scalability.max_nodes:
+                    continue
+            else:
+                ranks, packing = fill_proportionally(config, candidate)
+                nodes = packing.nodes
         except PackingError:
             continue
-        key = (packing.nodes, ranks["oifs"], ranks["nemo"])
+        key = (nodes, ranks["oifs"], ranks["nemo"])
         if key not in seen:
             seen.add(key)
-            packed.append({"nodes": packing.nodes, **ranks, "strategy": candidate.get("strategy", "global_search")})
+            packed.append({"nodes": nodes, **ranks, "strategy": candidate.get("strategy", "global_search"), "refinement_source": candidate.get("refinement_source")})
     return packed
 
 def random_candidate_space(config, models, samples: int):
@@ -535,23 +543,36 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     plt.close(fig)
 
 def update_balancing_processors(root: Path, iteration: int, candidates: list[dict[str, int]], config) -> Path:
-    """Update unsubmitted Autosubmit SIM jobs with candidate-sized MN5 allocations."""
+    """Atomically refresh pending backend job resources and AS3 rendered SIM templates."""
+    if config.execution.backend == "autosubmit3":
+        expid = root.name
+        jobs_path = root / "conf" / f"jobs_{expid}.conf"
+        parser = configparser.RawConfigParser(); parser.optionxform = str
+        parser.read(jobs_path)
+        source = root / "proj" / "auto-ecearth3" / "sources/runtime/autosubmit/ece-esm.sh.tmpl"
+        if not source.exists():
+            raise FileNotFoundError(f"Auto-EC-Earth3 template is unavailable: {source}")
+        template_body = source.read_text(encoding="utf8")
+        template_dir = root / "auto_lb_workflow/out/as3/templates"; template_dir.mkdir(parents=True, exist_ok=True)
+        for member, candidate in enumerate(candidates, start=1):
+            task = f"SIM_BALANCING_{iteration}_{member}"
+            processors = candidate["nodes"] * config.platform.cores_per_node
+            rendered = template_dir / f"{task}.tmpl.sh"
+            rendered.write_text(f"export MY_IFS_NPROC={candidate['oifs']}\nexport MY_NEM_NPROC={candidate['nemo']}\n" + template_body, encoding="utf8")
+            parser.set(task, "FILE", str(rendered))
+            parser.set(task, "PROCESSORS", str(processors))
+        temporary = jobs_path.with_suffix(".conf.tmp")
+        with temporary.open("w", encoding="utf8") as stream: parser.write(stream)
+        temporary.replace(jobs_path)
+        return jobs_path
     expdefs = sorted((root / "conf").glob("expdef_*.yml"))
-    if len(expdefs) != 1:
-        raise ValueError("expected exactly one experiment definition")
+    if len(expdefs) != 1: raise ValueError("expected exactly one conf/expdef_*.yml")
     expid = yaml.safe_load(expdefs[0].read_text(encoding="utf8"))["DEFAULT"]["EXPID"]
-    jobs_path = root / "conf" / f"jobs_{expid}.yml"
-    jobs = yaml.safe_load(jobs_path.read_text(encoding="utf8"))
+    jobs_path = root / "conf" / f"jobs_{expid}.yml"; jobs = yaml.safe_load(jobs_path.read_text(encoding="utf8"))
     for member, candidate in enumerate(candidates, start=1):
-        processors = candidate["nodes"] * config.platform.cores_per_node
-        if processors % config.platform.cores_per_node:
-            raise ValueError(f"candidate {member} does not request whole MN5 nodes")
-        jobs["JOBS"][f"SIM_BALANCING_{iteration}_{member}"]["PROCESSORS"] = processors
-    temporary = jobs_path.with_suffix(jobs_path.suffix + ".tmp")
-    temporary.write_text(yaml.safe_dump(jobs, sort_keys=False), encoding="utf8")
-    temporary.replace(jobs_path)
+        jobs["JOBS"][f"SIM_BALANCING_{iteration}_{member}"]["PROCESSORS"] = candidate["nodes"] * config.platform.cores_per_node
+    temporary = jobs_path.with_suffix(jobs_path.suffix + ".tmp"); temporary.write_text(yaml.safe_dump(jobs, sort_keys=False), encoding="utf8"); temporary.replace(jobs_path)
     return jobs_path
-
 
 def materialize_remote_groups(packing, task: str, hpc_user: str, hpc_host: str, hpc_root: str, local_dir: Path) -> None:
     if not (hpc_user and hpc_host and hpc_root):
@@ -583,7 +604,7 @@ def main() -> None:
     models = fit_models(rows, config.components.balanced, excluded)
     candidates = select_candidates(config, models, rows, excluded)
     write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), excluded, args.iteration, config)
-    packing_dir = workflow / "out" / "autosubmit" / "packings"
+    packing_dir = workflow / "out" / ("as3" if config.execution.backend == "autosubmit3" else "autosubmit") / "packings"
     result = []
     for member, candidate in enumerate(candidates, start=1):
         nodes = candidate["nodes"]
