@@ -81,7 +81,7 @@ def generate(root: Path, config_path: Path) -> str:
         ifs, nemo, processors = sim_values(nodes, config)
         sim=f"SIM_SCALABILITY_{member}"; post=f"POST_LUCIA_SCALABILITY_{member}"
         template = template_dir / f"{sim}.tmpl.sh"
-        body = template_body.replace("source ./ecconf.cfg", f"source ./ecconf.cfg\nexport run_dir=\"${{CURRENT_ROOTDIR}}/${{run_start_date_as}}/${{member}}/runtime_{sim}\"", 1)
+        body = template_body.replace("source ./ecconf.cfg\n\nconfigure", f"source ./ecconf.cfg\n\nconfigure\nexport run_dir=\"${{CURRENT_ROOTDIR}}/${{run_start_date_as}}/${{member}}/runtime_{sim}\"", 1)
         template.write_text(f"export MY_IFS_NPROC={ifs}\nexport MY_NEM_NPROC={nemo}\n" + body, encoding="utf8")
         (packing_dir / f"scalability_{member}.yml").write_text(f"nodes: {nodes}\ngroups: []\nranks: {{oifs: {ifs}, nemo: {nemo}}}\ncores: {{oifs: {ifs}, nemo: {nemo}}}\nidle_cores: {processors - ifs - nemo}\nprocessors: {ifs + nemo}\nallocated_cores: {processors}\n", encoding="utf8")
         section(lines, sim, FILE=str(template), DEPENDENCIES=f"INI {sim}-1", RUNNING="chunk", WALLCLOCK="02:00", PROCESSORS=processors, CHECK="on_submission", QUEUE="gp_debug")
@@ -96,7 +96,7 @@ def generate(root: Path, config_path: Path) -> str:
         for member in range(1, config.balancing.members + 1):
             sim=f"SIM_BALANCING_{iteration}_{member}"; post=f"POST_LUCIA_BALANCING_{iteration}_{member}"
             template = template_dir / f"{sim}.tmpl.sh"
-            body = template_body.replace("source ./ecconf.cfg", f"source ./ecconf.cfg\nexport run_dir=\"${{CURRENT_ROOTDIR}}/${{run_start_date_as}}/${{member}}/runtime_{sim}\"", 1)
+            body = template_body.replace("source ./ecconf.cfg\n\nconfigure", f"source ./ecconf.cfg\n\nconfigure\nexport run_dir=\"${{CURRENT_ROOTDIR}}/${{run_start_date_as}}/${{member}}/runtime_{sim}\"", 1)
             template.write_text("export MY_IFS_NPROC=1\nexport MY_NEM_NPROC=1\n" + body, encoding="utf8")
             section(lines, sim, FILE=str(template), DEPENDENCIES=f"INI {load} {sim}-1", RUNNING="chunk", WALLCLOCK="02:00", PROCESSORS=max_processors, CHECK="on_submission", QUEUE="gp_debug")
             section(lines, post, FILE=str(root / "auto_lb_workflow/scripts/post_lucia_as3.sh"), PLATFORM="LOCAL", DEPENDENCIES=sim, RUNNING="member", WALLCLOCK="00:15", CHECK="true")
