@@ -32,7 +32,7 @@ if [[ "${PHASE}" == "scalability" ]]; then
 else
     PACKING="${AUTOLBWORKFLOWDIR}/out/as3/packings/balancing_${ITERATION}_${INSTANCE}.yml"
 fi
-MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${AUTOLBWORKFLOWDIR}/config.yml")
+MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config.yml")
 module load ${MODULE_LIST}
 
 for ((chunk=1; chunk<=NCHUNKS; chunk++)); do

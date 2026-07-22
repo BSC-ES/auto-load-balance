@@ -13,7 +13,7 @@ if [[ ! "${TASKTYPE}" =~ ^LOAD_BALANCE_([0-9]+)$ ]]; then
     exit 2
 fi
 ITERATION=${BASH_REMATCH[1]}
-MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${AUTOLBWORKFLOWDIR}/config.yml")
+MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config.yml")
 module load ${MODULE_LIST}
 cd "${AUTOLBWORKFLOWDIR}"
 python -m src.cli.run_load_balancer_autosubmit \
