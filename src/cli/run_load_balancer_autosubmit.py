@@ -15,6 +15,7 @@ import random
 import yaml
 
 from ..config.config_manager import ConfigManager
+from ..metrics.dataset import canonical_component
 from ..packing import PackingError, build_packing, write_packing
 
 
@@ -598,7 +599,7 @@ def main() -> None:
         raise ValueError(f"iteration must be in [1, {config.balancing.iterations}]")
     dataset = workflow / "out" / "measurements.csv"
     with dataset.open(newline="", encoding="utf8") as stream:
-        rows = list(csv.DictReader(stream))
+        rows = [{**row, "component_name": canonical_component(row["component_name"])} for row in csv.DictReader(stream)]
     regressions = outlier_members(rows, config.components.balanced)
     preliminary_models = fit_models(rows, config.components.balanced)
     excluded = residual_outliers(rows, config.components.balanced, preliminary_models)
