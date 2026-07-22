@@ -46,6 +46,9 @@ def generate(root: Path, config_path: Path) -> str:
     expdef.read(root / "conf" / f"expdef_{root.name}.conf")
     expid = expdef["DEFAULT"]["EXPID"]
     members = expdef["experiment"]["MEMBERS"].split()
+    nchunks = int(expdef["experiment"]["NUMCHUNKS"])
+    if nchunks < 1:
+        raise ValueError("NUMCHUNKS must be positive")
     if len(members) != 1:
         raise ValueError("AutoLB AS3 requires one Autosubmit member; set MEMBERS = fc00")
     runtime_script = root / "proj" / "auto-ecearth3" / "sources/runtime/autosubmit/ece-esm.sh"
@@ -57,6 +60,8 @@ def generate(root: Path, config_path: Path) -> str:
     output_dir = root / "auto_lb_workflow" / "out" / "as3"
     template_dir = output_dir / "templates"; template_dir.mkdir(parents=True, exist_ok=True)
     packing_dir = output_dir / "packings"; packing_dir.mkdir(parents=True, exist_ok=True)
+    post_template = template_dir / "post_lucia_as3.tmpl.sh"
+    post_template.write_text((ROOT / "scripts/post_lucia_as3.sh").read_text(encoding="utf8").replace("NCHUNKS=%EXPERIMENT.NUMCHUNKS%", f"NCHUNKS={nchunks}"), encoding="utf8")
     local_setup_source = root / "proj" / "auto-ecearth3" / "templates/localsetup.tmpl.sh"
     local_setup = template_dir / "localsetup_as3.tmpl.sh"
     body = local_setup_source.read_text(encoding="utf8")
@@ -85,7 +90,7 @@ def generate(root: Path, config_path: Path) -> str:
         template.write_text(f"export MY_IFS_NPROC={ifs}\nexport MY_NEM_NPROC={nemo}\n" + body, encoding="utf8")
         (packing_dir / f"scalability_{member}.yml").write_text(f"nodes: {nodes}\ngroups: []\nranks: {{oifs: {ifs}, nemo: {nemo}}}\ncores: {{oifs: {ifs}, nemo: {nemo}}}\nidle_cores: {processors - ifs - nemo}\nprocessors: {ifs + nemo}\nallocated_cores: {processors}\n", encoding="utf8")
         section(lines, sim, FILE=str(template), DEPENDENCIES=f"INI {sim}-1", RUNNING="chunk", WALLCLOCK="02:00", PROCESSORS=processors, CHECK="on_submission", QUEUE="gp_debug")
-        section(lines, post, FILE=str(root / "auto_lb_workflow/scripts/post_lucia_as3.sh"), PLATFORM="LOCAL", DEPENDENCIES=sim, RUNNING="member", WALLCLOCK="00:15", CHECK="true")
+        section(lines, post, FILE=str(post_template), PLATFORM="LOCAL", DEPENDENCIES=sim, RUNNING="member", WALLCLOCK="00:15", CHECK="true")
         post_scalability.append(post)
     previous=" ".join(post_scalability)
     max_processors=config.scalability.max_nodes * config.platform.cores_per_node
@@ -99,7 +104,7 @@ def generate(root: Path, config_path: Path) -> str:
             body = template_body.replace("source ./ecconf.cfg\n\nconfigure", f"source ./ecconf.cfg\n\nconfigure\nexport run_dir=\"${{CURRENT_ROOTDIR}}/${{run_start_date_as}}/${{member}}/runtime_{sim}\"", 1)
             template.write_text("export MY_IFS_NPROC=1\nexport MY_NEM_NPROC=1\n" + body, encoding="utf8")
             section(lines, sim, FILE=str(template), DEPENDENCIES=f"INI {load} {sim}-1", RUNNING="chunk", WALLCLOCK="02:00", PROCESSORS=max_processors, CHECK="on_submission", QUEUE="gp_debug")
-            section(lines, post, FILE=str(root / "auto_lb_workflow/scripts/post_lucia_as3.sh"), PLATFORM="LOCAL", DEPENDENCIES=sim, RUNNING="member", WALLCLOCK="00:15", CHECK="true")
+            section(lines, post, FILE=str(post_template), PLATFORM="LOCAL", DEPENDENCIES=sim, RUNNING="member", WALLCLOCK="00:15", CHECK="true")
             posts.append(post)
         previous=" ".join(posts)
     section(lines, "FINAL_REPORT", FILE=str(root / "auto_lb_workflow/scripts/final_report_as3.sh"), PLATFORM="LOCAL", DEPENDENCIES=previous, RUNNING="once", WALLCLOCK="00:15", CHECK="true")
