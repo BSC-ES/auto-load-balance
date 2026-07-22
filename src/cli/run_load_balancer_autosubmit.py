@@ -558,7 +558,8 @@ def update_balancing_processors(root: Path, iteration: int, candidates: list[dic
             task = f"SIM_BALANCING_{iteration}_{member}"
             processors = candidate["nodes"] * config.platform.cores_per_node
             rendered = template_dir / f"{task}.tmpl.sh"
-            rendered.write_text(f"export MY_IFS_NPROC={candidate['oifs']}\nexport MY_NEM_NPROC={candidate['nemo']}\n" + template_body, encoding="utf8")
+            body = template_body.replace("source ./ecconf.cfg", f"source ./ecconf.cfg\nexport run_dir=\"${{SCRATCH}}/${{exp_name}}/${{run_start_date_as}}/${{member}}/runtime_{task}\"", 1)
+            rendered.write_text(f"export MY_IFS_NPROC={candidate['oifs']}\nexport MY_NEM_NPROC={candidate['nemo']}\n" + body, encoding="utf8")
             parser.set(task, "FILE", str(rendered))
             parser.set(task, "PROCESSORS", str(processors))
         temporary = jobs_path.with_suffix(".conf.tmp")
