@@ -36,7 +36,7 @@ def record(candidate: dict, score: float, models: dict, iteration: int, member: 
     predictions = {name: {"sypd": float(amdahl(ranks[name], *models[name][0])), "chsy": float(exponential(ranks[name], *models[name][1])), "cpl_cost": None} for name in ranks}
     predictions["coupled"] = {"sypd": min(item["sypd"] for item in predictions.values()), "chsy": sum(item["chsy"] for item in predictions.values()), "cpl_cost": None}
     return {"member": member, "strategy": "recovery_global_search", "predicted_score": float(score),
-            "refinement_source": {"iteration": iteration, "member": member}, "nodes": int(candidate["nodes"]),
+            "replaces": {"iteration": iteration, "member": member}, "refinement_source": None, "nodes": int(candidate["nodes"]),
             "ranks": ranks, "packing": str(path), "predictions": predictions,
             "predicted_coupled_sypd": predictions["coupled"]["sypd"],
             "predicted_coupled_chsy": predictions["coupled"]["chsy"], "predicted_cpl_cost": None}

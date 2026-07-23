@@ -500,8 +500,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         nodes = yaml.safe_load(Path(row["packing"]).read_text(encoding="utf8"))["nodes"]
         score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
         strategy = metadata.get("strategy", "scalability")
-        source = metadata.get("refinement_source")
-        provenance = "local refinement" if strategy == "local_refinement" else strategy.replace("_", " ")
+        source = metadata.get("refinement_source") if strategy == "local_refinement" else None
+        provenance = "local rank-transfer refinement" if strategy == "local_refinement" else strategy.replace("_", " ")
         if source: provenance += f" of {source['iteration']}_{source['member']}"
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
@@ -521,7 +521,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 key, row = measured[member]
                 metadata = candidate_metadata.get((str(phase_iteration), str(member)), {}) if phase == "balancing" else {"strategy": "scalability"}
                 source = measured_box(x, y, key, row, f"SIM_{phase.upper()}_{phase_iteration}_{member}" if phase == "balancing" else f"SIM_SCALABILITY_{member}", metadata)
-                if source: lineage.append((box_key, ("balancing", str(source["iteration"]), str(source["member"]))))
+                if source and source != {"iteration": phase_iteration, "member": member}:
+                    lineage.append((box_key, ("balancing", str(source["iteration"]), str(source["member"]))))
             elif phase == "balancing" and phase_iteration == iteration and member <= len(candidates):
                 candidate = candidates[member - 1]
                 ranks = {name: candidate[name] for name in config.components.balanced}
@@ -537,7 +538,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         if source in positions:
             tx, ty = positions[target]; sx, sy = positions[source]
             workflow_axis.annotate("", xy=(tx + .5, ty + .90), xytext=(sx + .5, sy + .04), arrowprops={"arrowstyle": "-|>", "connectionstyle": "arc3,rad=.18", "color": "#1d4ed8", "lw": 2.1, "linestyle": "--"}, zorder=8)
-            workflow_axis.text((sx + tx) / 2 + .03, (sy + ty) / 2 + .47, "local refinement", ha="center", va="center", fontsize=6.5, color="#1d4ed8", fontweight="bold", bbox={"boxstyle": "round,pad=.15", "facecolor": "white", "edgecolor": "none", "alpha": .9}, zorder=9)
+            workflow_axis.text((sx + tx) / 2 + .03, (sy + ty) / 2 + .47, "rank-transfer refinement", ha="center", va="center", fontsize=6.5, color="#1d4ed8", fontweight="bold", bbox={"boxstyle": "round,pad=.15", "facecolor": "white", "edgecolor": "none", "alpha": .9}, zorder=9)
     arrow_x = width + .16
     workflow_axis.annotate("", xy=(arrow_x, .12), xytext=(arrow_x, workflow_rows - .12), arrowprops={"arrowstyle": "->", "color": "#6c757d", "lw": 1.2, "alpha": .7})
     workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Workflow direction", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
@@ -612,7 +613,10 @@ def main() -> None:
     preliminary_models = fit_models(rows, config.components.balanced)
     excluded = residual_outliers(rows, config.components.balanced, preliminary_models)
     models = fit_models(rows, config.components.balanced, excluded)
-    candidates = select_candidates(config, models, rows, excluded)
+    registry_path = workflow / "out" / "infeasible_layouts.yml"
+    registry = yaml.safe_load(registry_path.read_text(encoding="utf8")) if registry_path.exists() else {"layouts": []}
+    infeasible = {(int(item["nodes"]), int(item["oifs"]), int(item["nemo"])) for item in registry.get("layouts", [])}
+    candidates = select_candidates(config, models, rows, excluded, infeasible)
     write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), excluded, args.iteration, config)
     packing_dir = workflow / "out" / ("as3" if config.execution.backend == "autosubmit3" else "autosubmit") / "packings"
     result = []
