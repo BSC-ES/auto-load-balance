@@ -22,6 +22,7 @@ from ..packing import PackingError, build_packing, write_packing
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rootdir", required=True, type=Path)
+    parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--hpc-user", default="")
     parser.add_argument("--hpc-host", default="")
     parser.add_argument("--hpc-root", default="")
@@ -603,7 +604,8 @@ def main() -> None:
     args = parse_args()
     root = args.rootdir.resolve()
     workflow = root / "auto_lb_workflow"
-    config = ConfigManager.load_config(workflow / "config.yml")
+    config_path = args.config or (workflow / "config" / "ecearth4-as4.yml")
+    config = ConfigManager.load_config(config_path)
     if args.iteration < 1 or args.iteration > config.balancing.iterations:
         raise ValueError(f"iteration must be in [1, {config.balancing.iterations}]")
     dataset = workflow / "out" / "measurements.csv"

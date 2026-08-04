@@ -8,11 +8,11 @@ ROOTDIR=%CURRENT_ROOTDIR%
 AUTOLBWORKFLOWDIR="${ROOTDIR}/auto_lb_workflow"
 
 # Load modules
-MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config.yml")
+MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml")
 module load $MODULE_LIST
 
-# Extract values from auto_lb_workflow/config.yml
-config_file="${AUTOLBWORKFLOWDIR}/config.yml"
+# Extract values from the selected case configuration
+config_file="${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml"
 components=($(awk '/^components:/{f=1;next} f && /^[[:space:]]*-/{gsub("- ", ""); print; next} f{f=0}' $config_file))
 
 num_configurations=$(grep -A 7 "prediction:" $config_file | grep "num_configurations" | awk '{print $2}')

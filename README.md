@@ -2,7 +2,7 @@
 
 **AutoLB** automatically finds and validates process allocations for concurrently coupled EC-Earth components. It uses measured performance data—not only model predictions—to recommend a load distribution.
 
-The currently supported integration is **EC-Earth 4 + auto-ecearth4 + Autosubmit 4 on MareNostrum 5**.
+The supported integrations are **EC-Earth 4 + auto-ecearth4 + Autosubmit 4** and **EC-Earth 3 + auto-ecearth3 + Autosubmit 3** on MareNostrum 5.
 
 ## What it does
 
@@ -13,7 +13,7 @@ The currently supported integration is **EC-Earth 4 + auto-ecearth4 + Autosubmit
 5. Repeats the optimisation for the configured number of iterations.
 6. Selects the best **measured** coupled configuration and produces diagnostics.
 
-Only components listed under `components.balanced` in `config.yml` are optimised. AutoLB accounts for OpenIFS threads, fixed auxiliary ranks, reserved cores, and node boundaries when generating layouts.
+Only components listed under `components.balanced` in `config/ecearth4-as4.yml` or `config/ecearth3-as3.yml` are optimised. AutoLB accounts for OpenIFS threads, fixed auxiliary ranks, reserved cores, and node boundaries when generating layouts.
 
 ## Quick start: Autosubmit 4 test
 
@@ -37,7 +37,7 @@ git clone --recurse-submodules --branch dev/auto-ecearth4-integration https://ea
 cd auto_lb_workflow
 ```
 
-Adapt `config.yml` to the copied EC-Earth configuration, then generate and inspect the AutoLB graph:
+Adapt `config/ecearth4-as4.yml` or `config/ecearth3-as3.yml` to the copied EC-Earth configuration, then generate and inspect the AutoLB graph:
 
 ```bash
 python scripts/generate_autosubmit_workflow.py --write
@@ -54,7 +54,7 @@ Autosubmit executes the graph autonomously. Monitor it with `autosubmit monitor 
 
 ## Configuration
 
-`config.yml` is the authoritative AutoLB configuration. At minimum, review:
+`config/ecearth4-as4.yml` or `config/ecearth3-as3.yml` is the authoritative AutoLB configuration. At minimum, review:
 
 ```yaml
 components:
@@ -140,7 +140,7 @@ Do not modify auto-ecearth4, EC-Earth sources, ScriptEngine installations, or co
 ## Project layout
 
 ```text
-config.yml   Authoritative workflow, platform, and optimisation settings
+config/        Case-specific authoritative workflow configurations
 scripts/     Autosubmit graph generation and job entrypoints
 src/         Shared configuration, packing, metrics, and optimisation code
 deps/        Versioned external dependencies, including lucia-lite

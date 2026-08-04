@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_candidates_are_deterministic_and_packable():
-    config = ConfigManager.load_config(ROOT / "config.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
     models = {
         "oifs": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
         "nemo": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
@@ -44,7 +44,7 @@ def test_outlier_identity_is_qualified_by_phase_and_iteration():
 
 
 def test_predicted_ranks_use_the_minimum_feasible_node_count():
-    config = ConfigManager.load_config(ROOT / "config.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
     packing = minimum_packing(config, {"oifs": 202, "nemo": 152})
     assert packing.nodes == 9
     assert packing.ranks["oifs"] == 202
@@ -52,7 +52,7 @@ def test_predicted_ranks_use_the_minimum_feasible_node_count():
 
 
 def test_local_refinement_transfers_oifs_core_quanta_from_nemo(tmp_path):
-    config = ConfigManager.load_config(ROOT / "config.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
     packing_path = tmp_path / "incumbent.yml"
     from src.packing import write_packing
     write_packing(packing_path, build_packing(config, 9, {"oifs": 204, "nemo": 173}))

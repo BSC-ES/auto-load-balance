@@ -28,7 +28,7 @@ FOUNDATION_FIELDS = {
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--experiment-root", type=Path, default=REPOSITORY.parent)
-    parser.add_argument("--config", type=Path, default=REPOSITORY / "config.yml")
+    parser.add_argument("--config", type=Path, default=REPOSITORY / "config" / "ecearth4-as4.yml")
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--write", action="store_true", help="Atomically replace conf/jobs_<expid>.yml")
     return parser.parse_args()

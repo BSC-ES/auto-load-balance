@@ -18,7 +18,7 @@ from src.packing import scalability_node_counts
 def args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--experiment-root", type=Path, default=ROOT.parent)
-    parser.add_argument("--config", type=Path, default=ROOT / "config.yml")
+    parser.add_argument("--config", type=Path, default=ROOT / "config" / "ecearth3-as3.yml")
     parser.add_argument("--write", action="store_true")
     return parser.parse_args()
 

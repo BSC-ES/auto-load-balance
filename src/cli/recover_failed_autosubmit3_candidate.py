@@ -19,6 +19,7 @@ from .run_load_balancer_autosubmit import (
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rootdir", required=True, type=Path)
+    parser.add_argument("--config", type=Path, default=Path(__file__).resolve().parents[2] / "config" / "ecearth3-as3.yml")
     parser.add_argument("--iteration", required=True, type=int)
     parser.add_argument("--member", required=True, type=int)
     return parser.parse_args()
@@ -46,7 +47,7 @@ def main() -> None:
     args = parse_args()
     root = args.rootdir.resolve()
     workflow = root / "auto_lb_workflow"
-    config = ConfigManager.load_config(workflow / "config.yml")
+    config = ConfigManager.load_config(args.config)
     if config.execution.backend != "autosubmit3":
         raise ValueError("recovery is only available for autosubmit3")
     candidates_path = workflow / "out" / f"candidates_{args.iteration}.yml"

@@ -96,8 +96,8 @@ function post_process_lucia_lite_logs() {
     remote_dir=${HPCROOTDIR}/${SDATE}/$(printf 'fc%02d' "${member_n}")/runtime/log/$(printf '%03d' ${chunk})/
     rsync --archive --verbose --compress ${HPCUSER}@${HPCHOST}:"${remote_dir}" "${lucia_target_dir}"
 
-    # Extract values from auto_lb_workflow/config.yml
-    config_file="${AUTOLBWORKFLOWDIR}/config.yml"
+    # Extract values from the selected case configuration
+    config_file="${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml"
     toy_model=false
     if [ "$toy_model" == "true" ] || [ "$toy_model" == "True" ]; then
         inidata_target_dir=$lucia_target_dir/../inidata_${ci}_${member_n}
@@ -186,7 +186,7 @@ function post_process_talp_logs() {
 
 main() {
     # Load modules
-    MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config.yml")
+    MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml")
     module load $MODULE_LIST
 
     # Create output directory to contain all auto-lb generated files

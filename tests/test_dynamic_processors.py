@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_updates_balancing_jobs_with_whole_mn5_nodes(tmp_path):
-    config = ConfigManager.load_config(ROOT / "config.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
     conf = tmp_path / "conf"
     conf.mkdir()
     (conf / "expdef_test.yml").write_text("DEFAULT:\n  EXPID: test\n")
