@@ -2,14 +2,15 @@
 
 The Auto Load-Balance Workflow (**AutoLB**) automatically finds and validates **optimal process allocations** for concurrently coupled EC-Earth components. It uses **measured performance data**, not only model predictions, to recommend a load distribution for your experiment.
 
-## What the balancer does
+## What it does
 
-1. Runs a scalability set using valid process layouts.
-2. Extracts SYPD, CHSY, and coupling cost with [Lucia Lite](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/lucia-alternative).
-3. Fits component performance models and proposes load distributions.
-4. Runs balancing simulations to validate those proposals.
-5. Repeats the optimisation for the configured number of iterations.
-6. Selects the best **measured** coupled configuration and produces diagnostics.
+1. Create the workflow structure.
+2. Runs a scalability set using valid process layouts.
+3. Extracts SYPD, CHSY, and coupling cost with [Lucia Lite](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/lucia-alternative).
+4. Fits component performance models and proposes load distributions.
+5. Runs balancing simulations to validate those proposals.
+6. Repeats the optimisation for the configured number of iterations.
+7. Selects the best **measured** coupled configuration and produces diagnostics.
 
 ## Available integrations
 
@@ -46,7 +47,7 @@ Clone AutoLB into that experiment and initialise its dependencies:
 
 ```bash
 cd /esarchive/autosubmit/$EXPID
-git clone --recurse-submodules --branch main https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
+git clone --recurse-submodules https://gitlab.earth.bsc.es/ces/hpc-for-es-team/auto_lb_workflow.git
 cd auto_lb_workflow
 ```
 
