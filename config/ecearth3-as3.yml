@@ -1,0 +1,55 @@
+# Auto-LB Workflow Configuration
+
+# EC-Earth components present in this model configuration
+components:
+  balanced:
+    - oifs
+    - nemo
+  unbalanced:
+    - rnfm
+    - xios
+
+# OpenIFS OpenMP threads
+configuration:
+  oifs:
+    omp_num_threads: 1
+
+# MareNostrum 5 platform configuration
+platform:
+  cores_per_node: 112
+
+# ScriptEngine nodepacking rules (units: nprocs)
+packing_rules:
+  layout: homogeneous
+  per_node: {}
+  once: {}
+
+# Autosubmit 3/EC-Earth3 executes raw MPI allocations; these ranks are fixed.
+execution:
+  backend: autosubmit3
+  fixed_processes:
+    xios: 10
+
+# Scalability phase
+scalability:
+  members: 4
+  min_nodes: 4
+  max_nodes: 10
+
+# Balancing phase
+balancing:
+  members: 3
+  iterations: 2
+  method: function_fit
+  tts: 0.5
+  ets: auto
+  optimizer_samples: 3000
+  optimizer_random_seed: 42
+  extrapolation_margin: 0.25
+  fast_component_sypd_ratio: 1.1
+
+env:
+  modules: ESMValTool pydantic NCO
+
+dev:
+  toy_model: false

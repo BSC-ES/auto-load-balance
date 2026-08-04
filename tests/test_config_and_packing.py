@@ -11,14 +11,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_current_configuration_derives_ets_and_node_counts():
-    config = ConfigManager.load_config(ROOT / "config.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
     assert config.ets == pytest.approx(0.5)
     assert scalability_node_counts(4, 20, 5) == [4, 8, 12, 16, 20]
 
 
 @pytest.mark.parametrize("nodes", [4, 8, 12, 16, 20])
 def test_scalability_packings_conserve_all_node_cores(nodes):
-    config = ConfigManager.load_config(ROOT / "config.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
     packing = build_packing(config, nodes)
     assert packing.allocated_cores == nodes * config.platform.cores_per_node
     assert packing.ranks["oifs"] * 4 == packing.cores["oifs"]
@@ -36,13 +36,13 @@ def test_scalability_packings_conserve_all_node_cores(nodes):
 
 
 def test_rejects_non_balanced_candidate_change():
-    config = ConfigManager.load_config(ROOT / "config.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
     with pytest.raises(PackingError, match="only balanced"):
         build_packing(config, 4, {"oifs": 50, "nemo": 100, "xios": 2})
 
 
 def test_rejects_inconsistent_ets(tmp_path):
-    invalid = (ROOT / "config.yml").read_text().replace("ets: auto", "ets: 0.4")
+    invalid = (ROOT / "config" / "ecearth4-as4.yml").read_text().replace("ets: auto", "ets: 0.4")
     path = tmp_path / "config.yml"
     path.write_text(invalid)
     with pytest.raises(ConfigError, match="ets"):
@@ -51,7 +51,7 @@ def test_rejects_inconsistent_ets(tmp_path):
 
 def test_packing_groups_are_written_in_compact_taskset_format(tmp_path):
     from src.packing import write_packing
-    config = ConfigManager.load_config(ROOT / "config.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
     output = tmp_path / "packing.yml"
     write_packing(output, build_packing(config, 9, {"oifs": 202, "nemo": 152}))
     text = output.read_text()

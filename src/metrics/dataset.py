@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Mapping
 
 IDENTITY = ("phase", "iteration", "member", "chunk", "component_name")
-COMPONENT_ALIASES = {"openifs": "oifs", "oceanx": "nemo", "rnfmap": "rnfm"}
+COMPONENT_ALIASES = {"openifs": "oifs", "atmifs": "oifs", "oceanx": "nemo", "rnfmap": "rnfm"}
 
 
 def canonical_component(name: str) -> str:

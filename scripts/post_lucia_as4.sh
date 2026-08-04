@@ -27,7 +27,7 @@ else
 fi
 
 SIM_TASKTYPE="${TASKTYPE/POST_LUCIA_/SIM_}"
-MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${AUTOLBWORKFLOWDIR}/config.yml")
+MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml")
 module load ${MODULE_LIST}
 
 for ((chunk=1; chunk<=NCHUNKS; chunk++)); do
@@ -47,7 +47,7 @@ for ((chunk=1; chunk<=NCHUNKS; chunk++)); do
             > lucia_logs.out
     )
     python -m src.cli.collect_metrics_autosubmit \
-        --config "${AUTOLBWORKFLOWDIR}/config.yml" \
+        --config "${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml" \
         --packing "${PACKING}" \
         --table "${target}/lucia_lite_results/table.csv" \
         --dataset "${AUTOLBWORKFLOWDIR}/out/measurements.csv" \

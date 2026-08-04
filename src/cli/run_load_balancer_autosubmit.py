@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import configparser
 import subprocess
 import csv
 import math
@@ -14,12 +15,14 @@ import random
 import yaml
 
 from ..config.config_manager import ConfigManager
+from ..metrics.dataset import canonical_component
 from ..packing import PackingError, build_packing, write_packing
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rootdir", required=True, type=Path)
+    parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--hpc-user", default="")
     parser.add_argument("--hpc-host", default="")
     parser.add_argument("--hpc-root", default="")
@@ -276,18 +279,25 @@ def fill_proportionally(config, requested: dict[str, int]):
 
 
 def pack_rank_candidates(config, models, requested: list[dict[str, int]]) -> list[dict[str, int]]:
-    """ScriptEngine adapter: pack rank-only candidates, then re-evaluate final effective ranks."""
-    packed = []
-    seen = set()
+    """Backend adapter: ScriptEngine packs ranks; AS3 only derives a full-node request."""
+    packed, seen = [], set()
     for candidate in requested:
         try:
-            ranks, packing = fill_proportionally(config, candidate)
+            if config.execution.backend == "autosubmit3":
+                ranks = {name: candidate[name] for name in config.components.balanced}
+                required = sum(ranks.values()) + sum(config.execution.fixed_processes.values())
+                nodes = max(config.scalability.min_nodes, math.ceil(required / config.platform.cores_per_node))
+                if nodes > config.scalability.max_nodes:
+                    continue
+            else:
+                ranks, packing = fill_proportionally(config, candidate)
+                nodes = packing.nodes
         except PackingError:
             continue
-        key = (packing.nodes, ranks["oifs"], ranks["nemo"])
+        key = (nodes, ranks["oifs"], ranks["nemo"])
         if key not in seen:
             seen.add(key)
-            packed.append({"nodes": packing.nodes, **ranks, "strategy": candidate.get("strategy", "global_search")})
+            packed.append({"nodes": nodes, **ranks, "strategy": candidate.get("strategy", "global_search"), "refinement_source": candidate.get("refinement_source")})
     return packed
 
 def random_candidate_space(config, models, samples: int):
@@ -344,18 +354,26 @@ def local_refinement_candidates(config, rows: list[dict[str, str]], models, excl
         candidates.append({**trial, "strategy": "local_refinement", "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]}})
     return candidates
 
-def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey]) -> list[dict[str, int]]:
-    """Pack all local/global proposals, then select by one common rank-only score."""
+def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey]):
+    """Return all distinct packed proposals in deterministic score order."""
     requested = local_refinement_candidates(config, rows, models, excluded)
     requested += candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4))
-    packed = pack_rank_candidates(config, models, requested)
+    return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested))
+
+
+def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
+                      infeasible: set[tuple[int, int, int]] | None = None) -> list[dict[str, int]]:
+    """Select distinct, feasible candidates by the common rank-only score."""
+    infeasible = infeasible or set()
     selected = []
-    for score, candidate in score_rank_allocations(config, models, packed):
-        if all((candidate["nodes"], candidate["oifs"], candidate["nemo"]) != (item["nodes"], item["oifs"], item["nemo"]) for item in selected):
-            selected.append({**candidate, "predicted_score": float(score)})
+    for score, candidate in ranked_candidates(config, models, rows, excluded):
+        key = (candidate["nodes"], candidate["oifs"], candidate["nemo"])
+        if key in infeasible or any(key == (item["nodes"], item["oifs"], item["nemo"]) for item in selected):
+            continue
+        selected.append({**candidate, "predicted_score": float(score)})
         if len(selected) == config.balancing.members:
             return selected
-    raise ValueError("packing adapter did not produce enough distinct candidates")
+    raise ValueError("packing adapter did not produce enough distinct feasible candidates")
 
 def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[str, int]]:
     """Directly transfer cores from the faster component to the observed bottleneck."""
@@ -483,8 +501,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         nodes = yaml.safe_load(Path(row["packing"]).read_text(encoding="utf8"))["nodes"]
         score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
         strategy = metadata.get("strategy", "scalability")
-        source = metadata.get("refinement_source")
-        provenance = "local refinement" if strategy == "local_refinement" else strategy.replace("_", " ")
+        source = metadata.get("refinement_source") if strategy == "local_refinement" else None
+        provenance = "local rank-transfer refinement" if strategy == "local_refinement" else strategy.replace("_", " ")
         if source: provenance += f" of {source['iteration']}_{source['member']}"
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
@@ -504,7 +522,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 key, row = measured[member]
                 metadata = candidate_metadata.get((str(phase_iteration), str(member)), {}) if phase == "balancing" else {"strategy": "scalability"}
                 source = measured_box(x, y, key, row, f"SIM_{phase.upper()}_{phase_iteration}_{member}" if phase == "balancing" else f"SIM_SCALABILITY_{member}", metadata)
-                if source: lineage.append((box_key, ("balancing", str(source["iteration"]), str(source["member"]))))
+                if source and source != {"iteration": phase_iteration, "member": member}:
+                    lineage.append((box_key, ("balancing", str(source["iteration"]), str(source["member"]))))
             elif phase == "balancing" and phase_iteration == iteration and member <= len(candidates):
                 candidate = candidates[member - 1]
                 ranks = {name: candidate[name] for name in config.components.balanced}
@@ -520,7 +539,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         if source in positions:
             tx, ty = positions[target]; sx, sy = positions[source]
             workflow_axis.annotate("", xy=(tx + .5, ty + .90), xytext=(sx + .5, sy + .04), arrowprops={"arrowstyle": "-|>", "connectionstyle": "arc3,rad=.18", "color": "#1d4ed8", "lw": 2.1, "linestyle": "--"}, zorder=8)
-            workflow_axis.text((sx + tx) / 2 + .03, (sy + ty) / 2 + .47, "local refinement", ha="center", va="center", fontsize=6.5, color="#1d4ed8", fontweight="bold", bbox={"boxstyle": "round,pad=.15", "facecolor": "white", "edgecolor": "none", "alpha": .9}, zorder=9)
+            workflow_axis.text((sx + tx) / 2 + .03, (sy + ty) / 2 + .47, "rank-transfer refinement", ha="center", va="center", fontsize=6.5, color="#1d4ed8", fontweight="bold", bbox={"boxstyle": "round,pad=.15", "facecolor": "white", "edgecolor": "none", "alpha": .9}, zorder=9)
     arrow_x = width + .16
     workflow_axis.annotate("", xy=(arrow_x, .12), xytext=(arrow_x, workflow_rows - .12), arrowprops={"arrowstyle": "->", "color": "#6c757d", "lw": 1.2, "alpha": .7})
     workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Workflow direction", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
@@ -535,23 +554,37 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     plt.close(fig)
 
 def update_balancing_processors(root: Path, iteration: int, candidates: list[dict[str, int]], config) -> Path:
-    """Update unsubmitted Autosubmit SIM jobs with candidate-sized MN5 allocations."""
+    """Atomically refresh pending backend job resources and AS3 rendered SIM templates."""
+    if config.execution.backend == "autosubmit3":
+        expid = root.name
+        jobs_path = root / "conf" / f"jobs_{expid}.conf"
+        parser = configparser.RawConfigParser(); parser.optionxform = str
+        parser.read(jobs_path)
+        source = root / "proj" / "auto-ecearth3" / "sources/runtime/autosubmit/ece-esm.sh"
+        if not source.exists():
+            raise FileNotFoundError(f"Auto-EC-Earth3 runtime script is unavailable: {source}")
+        template_body = source.read_text(encoding="utf8")
+        template_dir = root / "auto_lb_workflow/out/as3/templates"; template_dir.mkdir(parents=True, exist_ok=True)
+        for member, candidate in enumerate(candidates, start=1):
+            task = f"SIM_BALANCING_{iteration}_{member}"
+            processors = candidate["nodes"] * config.platform.cores_per_node
+            rendered = template_dir / f"{task}.tmpl.sh"
+            body = template_body.replace("source ./ecconf.cfg\n\nconfigure", f"source ./ecconf.cfg\n\nconfigure\nexport run_dir=\"${{CURRENT_ROOTDIR}}/${{run_start_date_as}}/${{member}}/runtime_{task}\"", 1)
+            rendered.write_text(f"export MY_IFS_NPROC={candidate['oifs']}\nexport MY_NEM_NPROC={candidate['nemo']}\n" + body, encoding="utf8")
+            parser.set(task, "FILE", str(rendered))
+            parser.set(task, "PROCESSORS", str(processors))
+        temporary = jobs_path.with_suffix(".conf.tmp")
+        with temporary.open("w", encoding="utf8") as stream: parser.write(stream)
+        temporary.replace(jobs_path)
+        return jobs_path
     expdefs = sorted((root / "conf").glob("expdef_*.yml"))
-    if len(expdefs) != 1:
-        raise ValueError("expected exactly one experiment definition")
+    if len(expdefs) != 1: raise ValueError("expected exactly one conf/expdef_*.yml")
     expid = yaml.safe_load(expdefs[0].read_text(encoding="utf8"))["DEFAULT"]["EXPID"]
-    jobs_path = root / "conf" / f"jobs_{expid}.yml"
-    jobs = yaml.safe_load(jobs_path.read_text(encoding="utf8"))
+    jobs_path = root / "conf" / f"jobs_{expid}.yml"; jobs = yaml.safe_load(jobs_path.read_text(encoding="utf8"))
     for member, candidate in enumerate(candidates, start=1):
-        processors = candidate["nodes"] * config.platform.cores_per_node
-        if processors % config.platform.cores_per_node:
-            raise ValueError(f"candidate {member} does not request whole MN5 nodes")
-        jobs["JOBS"][f"SIM_BALANCING_{iteration}_{member}"]["PROCESSORS"] = processors
-    temporary = jobs_path.with_suffix(jobs_path.suffix + ".tmp")
-    temporary.write_text(yaml.safe_dump(jobs, sort_keys=False), encoding="utf8")
-    temporary.replace(jobs_path)
+        jobs["JOBS"][f"SIM_BALANCING_{iteration}_{member}"]["PROCESSORS"] = candidate["nodes"] * config.platform.cores_per_node
+    temporary = jobs_path.with_suffix(jobs_path.suffix + ".tmp"); temporary.write_text(yaml.safe_dump(jobs, sort_keys=False), encoding="utf8"); temporary.replace(jobs_path)
     return jobs_path
-
 
 def materialize_remote_groups(packing, task: str, hpc_user: str, hpc_host: str, hpc_root: str, local_dir: Path) -> None:
     if not (hpc_user and hpc_host and hpc_root):
@@ -571,19 +604,23 @@ def main() -> None:
     args = parse_args()
     root = args.rootdir.resolve()
     workflow = root / "auto_lb_workflow"
-    config = ConfigManager.load_config(workflow / "config.yml")
+    config_path = args.config or (workflow / "config" / "ecearth4-as4.yml")
+    config = ConfigManager.load_config(config_path)
     if args.iteration < 1 or args.iteration > config.balancing.iterations:
         raise ValueError(f"iteration must be in [1, {config.balancing.iterations}]")
     dataset = workflow / "out" / "measurements.csv"
     with dataset.open(newline="", encoding="utf8") as stream:
-        rows = list(csv.DictReader(stream))
+        rows = [{**row, "component_name": canonical_component(row["component_name"])} for row in csv.DictReader(stream)]
     regressions = outlier_members(rows, config.components.balanced)
     preliminary_models = fit_models(rows, config.components.balanced)
     excluded = residual_outliers(rows, config.components.balanced, preliminary_models)
     models = fit_models(rows, config.components.balanced, excluded)
-    candidates = select_candidates(config, models, rows, excluded)
+    registry_path = workflow / "out" / "infeasible_layouts.yml"
+    registry = yaml.safe_load(registry_path.read_text(encoding="utf8")) if registry_path.exists() else {"layouts": []}
+    infeasible = {(int(item["nodes"]), int(item["oifs"]), int(item["nemo"])) for item in registry.get("layouts", [])}
+    candidates = select_candidates(config, models, rows, excluded, infeasible)
     write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), excluded, args.iteration, config)
-    packing_dir = workflow / "out" / "autosubmit" / "packings"
+    packing_dir = workflow / "out" / ("as3" if config.execution.backend == "autosubmit3" else "autosubmit") / "packings"
     result = []
     for member, candidate in enumerate(candidates, start=1):
         nodes = candidate["nodes"]

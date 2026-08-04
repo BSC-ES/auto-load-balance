@@ -102,6 +102,20 @@ class BalancingConfig(BaseModel):
         return self
 
 
+class ExecutionConfig(BaseModel):
+    """Execution-specific fixed ranks; performance models remain rank-only."""
+    model_config = ConfigDict(extra="forbid")
+
+    backend: Literal["scriptengine", "autosubmit3"] = "scriptengine"
+    fixed_processes: dict[str, int] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_fixed_processes(self) -> "ExecutionConfig":
+        if any(value < 0 for value in self.fixed_processes.values()):
+            raise ValueError("execution.fixed_processes must be non-negative")
+        return self
+
+
 class EnvironmentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -123,6 +137,7 @@ class WorkflowConfig(BaseModel):
     packing_rules: PackingRules
     scalability: ScalabilityConfig
     balancing: BalancingConfig
+    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
     env: EnvironmentConfig
     dev: DevelopmentConfig = Field(default_factory=DevelopmentConfig)
 
