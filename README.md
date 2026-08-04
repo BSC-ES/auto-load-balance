@@ -1,21 +1,30 @@
 # AutoLB
 
-**AutoLB** automatically finds and validates process allocations for concurrently coupled EC-Earth components. It uses measured performance data—not only model predictions—to recommend a load distribution.
+**AutoLB** automatically finds and validates **optimal process allocations** for concurrently coupled EC-Earth components. It uses measured performance data—not only model predictions—to recommend a load distribution for your experiment.
 
-The supported integrations are **EC-Earth 4 + auto-ecearth4 + Autosubmit 4** and **EC-Earth 3 + auto-ecearth3 + Autosubmit 3** on MareNostrum 5.
+The available case selectors are:
 
-## What it does
+| Integration | Workflow | Status | Case selection |
+| --- | --- | --- | --- |
+| EC-Earth 4 + Autosubmit 4 (`auto-ecearth4`) | Yes | Implemented | `ece4-as4` |
+| EC-Earth 3 + Autosubmit 3 (`auto-ecearth3`) | Yes | Implemented | `ece3-as3` |
+| EC-Earth 4 + ScriptEngine-only | Yes | Placeholder | `ece4-scriptengine` |
+| Balancer standalone | No | Placeholder | `balancer` |
 
-1. Runs a scalability set using valid MN5 process layouts.
+Only implemented cases can be run today. Use `--config` to override the profile selected by `--case`.
+
+## What the balancer does
+
+1. Runs a scalability set using valid process layouts.
 2. Extracts SYPD, CHSY, and coupling cost with [Lucia Lite](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/lucia-alternative).
 3. Fits component performance models and proposes load distributions.
 4. Runs balancing simulations to validate those proposals.
 5. Repeats the optimisation for the configured number of iterations.
 6. Selects the best **measured** coupled configuration and produces diagnostics.
 
-Only components listed under `components.balanced` in `config/ecearth4-as4.yml` or `config/ecearth3-as3.yml` are optimised. AutoLB accounts for OpenIFS threads, fixed auxiliary ranks, reserved cores, and node boundaries when generating layouts.
+## Quick start
 
-## Quick start: Autosubmit 4 test
+### EC-Earth 4 + Autosubmit 4
 
 > **Reference experiment: `abdi`**
 >
@@ -33,11 +42,11 @@ Clone AutoLB into that experiment and initialise its dependencies:
 
 ```bash
 cd /esarchive/autosubmit/$EXPID
-git clone --recurse-submodules --branch dev/auto-ecearth4-integration https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
+git clone --recurse-submodules --branch main https://earth.bsc.es/gitlab/ces/hpc-for-es-team/auto_lb_workflow.git
 cd auto_lb_workflow
 ```
 
-Adapt `config/ecearth4-as4.yml` or `config/ecearth3-as3.yml` to the copied EC-Earth configuration, then generate and inspect the AutoLB graph:
+Adapt `config/ecearth4-as4.yml` to the copied EC-Earth configuration, then generate and inspect the AutoLB graph:
 
 ```bash
 python scripts/generate_autosubmit_workflow.py --write
@@ -52,54 +61,35 @@ autosubmit run $EXPID
 
 Autosubmit executes the graph autonomously. Monitor it with `autosubmit monitor $EXPID` or the Autosubmit GUI.
 
-## Case selection
+### EC-Earth 3 + Autosubmit 3
 
-Execution semantics are selected explicitly at the CLI, not inferred from YAML:
+> **Reference experiment: `abfc`**
+
+Copy `abfc`, clone AutoLB, and adapt `config/ecearth3-as3.yml`. Generate the graph and run it:
 
 ```bash
---case ece3-as3       # raw MPI ranks, Autosubmit 3
---case ece4-as4       # ScriptEngine packing, Autosubmit 4
---case ece4-scriptengine  # reserved; not implemented yet
---case balancer       # reserved; not implemented yet
+python scripts/generate_autosubmit3_workflow.py \
+  --experiment-root /esarchive/autosubmit/$EXPID --write
+autosubmit run $EXPID
 ```
 
-The first two cases resolve `config/ecearth3-as3.yml` and `config/ecearth4-as4.yml`, respectively.
+### EC-Earth 4 + ScriptEngine-only
+
+Placeholder: this case is reserved but not implemented yet. Its profile is `config/ecearth4-scriptengine.yml`.
+
+### Balancer standalone
+
+Placeholder: standalone balancer execution is reserved but not implemented yet.
 
 ## Configuration
 
-`config/ecearth4-as4.yml` or `config/ecearth3-as3.yml` is the authoritative AutoLB configuration. At minimum, review:
+`config/*.yml` are the authoritative AutoLB profiles. Use the profile matching `--case`:
 
-```yaml
-components:
-  balanced: [oifs, nemo]
-  unbalanced: [rnfm, xios]
-
-configuration:
-  oifs:
-    omp_num_threads: 4
-
-platform:
-  cores_per_node: 112
-
-packing_rules:
-  layout: heterogeneous
-  per_node: {xios: 1, idle: 1}
-  once: {rnfm: 1}
-
-scalability:
-  members: 5
-  min_nodes: 4
-  max_nodes: 20
-
-balancing:
-  members: 3
-  iterations: 2
-  method: function_fit
-  tts: 0.75
-  ets: auto
-```
-
-`tts` weights time-to-solution and `ets` weights energy-to-solution (`ets = 1 - tts` when set to `auto`). `optimizer_samples` controls internal candidate exploration; it does **not** submit that many simulations.
+- All profiles define the components, platform, scalability, balancing, and environment settings.
+- Autosubmit 4 uses `configuration` for OpenIFS threading and `packing_rules` for ScriptEngine placement.
+- Autosubmit 3 uses `fixed_processes` and whole-node raw-MPI allocations; it does not use packing settings.
+- `tts` weights time-to-solution and `ets` weights energy-to-solution (`ets = 1 - tts` when set to `auto`).
+- `optimizer_samples` controls internal candidate exploration; it does **not** submit that many simulations.
 
 The Autosubmit graph generator preserves the copied experiment’s `SYNCHRONIZE`, `CONFIG_SETUP`, and `REMOTE_SETUP` jobs and adds only AutoLB-managed jobs.
 
@@ -128,38 +118,6 @@ average 30 30 128
 ```
 
 That is, it excludes 30 coupling steps at the beginning and end of each chunk and prints 128 individual steps. See `scripts/post_lucia_as4.sh` to change this policy deliberately.
-
-## Execution modes
-
-| Mode | Status | Notes |
-| --- | --- | --- |
-| Autosubmit 4 + auto-ecearth4 | Implemented | MN5 integration; the supported production path. |
-| Autosubmit 3 + auto-ecearth3 | Placeholder | EC-Earth 3 orchestration integration. |
-| ScriptEngine | Placeholder | Direct EC-Earth 4 orchestration without Autosubmit. |
-| Balancer standalone | Placeholder | Optimise an existing metrics CSV without orchestration. |
-
-All modes will share the same optimisation and metric-processing core.
-
-## Development
-
-Run the test suite from the repository root in an environment that provides the configured Python dependencies:
-
-```bash
-pytest -q
-```
-
-Do not modify auto-ecearth4, EC-Earth sources, ScriptEngine installations, or compiled model binaries from this repository. Implement orchestration changes through AutoLB configuration, templates, and source code.
-
-## Project layout
-
-```text
-config/        Case-specific authoritative workflow configurations
-scripts/     Autosubmit graph generation and job entrypoints
-src/         Shared configuration, packing, metrics, and optimisation code
-deps/        Versioned external dependencies, including lucia-lite
-tests/       Unit and integration-oriented tests
-out/         Generated measurements, audits, candidates, reports, and figures
-```
 
 ## License
 

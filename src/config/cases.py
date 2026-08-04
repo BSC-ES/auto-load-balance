@@ -30,7 +30,7 @@ class CaseSpec:
 CASE_SPECS: dict[str, CaseSpec] = {
     "ece3-as3": CaseSpec("ece3-as3", "ecearth3-as3.yml", "raw-mpi", True),
     "ece4-as4": CaseSpec("ece4-as4", "ecearth4-as4.yml", "scriptengine", True),
-    "ece4-scriptengine": CaseSpec("ece4-scriptengine", "ece4-scriptengine.yml", "scriptengine", False),
+    "ece4-scriptengine": CaseSpec("ece4-scriptengine", "ecearth4-scriptengine.yml", "scriptengine", False),
     "balancer": CaseSpec("balancer", None, "rank-only", False),
 }
 
