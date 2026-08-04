@@ -1,17 +1,6 @@
-# AutoLB
+# Auto Load-Balance Workflow
 
-**AutoLB** automatically finds and validates **optimal process allocations** for concurrently coupled EC-Earth components. It uses measured performance data—not only model predictions—to recommend a load distribution for your experiment.
-
-The available case selectors are:
-
-| Integration | Workflow | Status | Case selection |
-| --- | --- | --- | --- |
-| EC-Earth 4 + Autosubmit 4 (`auto-ecearth4`) | Yes | Implemented | `ece4-as4` |
-| EC-Earth 3 + Autosubmit 3 (`auto-ecearth3`) | Yes | Implemented | `ece3-as3` |
-| EC-Earth 4 + ScriptEngine-only | Yes | Placeholder | `ece4-scriptengine` |
-| Balancer standalone | No | Placeholder | `balancer` |
-
-Only implemented cases can be run today. Use `--config` to override the profile selected by `--case`.
+The Auto Load-Balance Workflow (**AutoLB**) automatically finds and validates **optimal process allocations** for concurrently coupled EC-Earth components. It uses **measured performance data**, not only model predictions, to recommend a load distribution for your experiment.
 
 ## What the balancer does
 
@@ -21,6 +10,21 @@ Only implemented cases can be run today. Use `--config` to override the profile 
 4. Runs balancing simulations to validate those proposals.
 5. Repeats the optimisation for the configured number of iterations.
 6. Selects the best **measured** coupled configuration and produces diagnostics.
+
+## Available integrations
+
+| Integration | Workflow | Status | Case selection |
+| --- | --- | --- | --- |
+| EC-Earth 4 + Autosubmit 4 (`auto-ecearth4`) | Yes (Autosubmit) | Implemented | `ece4-as4` |
+| EC-Earth 3 + Autosubmit 3 (`auto-ecearth3`) | Yes (Autosubmit) | Implemented | `ece3-as3` |
+| EC-Earth 4 + ScriptEngine-only | Yes (Auto-LB) | Placeholder | `ece4-scriptengine` |
+| Balancer standalone | No | Placeholder | `balancer` |
+
+In `ece4-as4` and `ece3-as3`, Autosubmit manages the workflow.
+
+In `ece4-scriptengine`, Auto-LB manages the workflow through ScriptEngine jobs.
+
+The `balancer` standalone has no workflow and only a predicted optimal load-distribution is produced.
 
 ## Quick start
 
