@@ -14,7 +14,8 @@ import random
 
 import yaml
 
-from ..config.config_manager import ConfigManager
+from ..config.cases import CASE_NAMES, CaseName, resolve_case
+from ..allocation import raw_allocation, write_raw_allocation
 from ..metrics.dataset import canonical_component
 from ..packing import PackingError, build_packing, write_packing
 
@@ -22,6 +23,7 @@ from ..packing import PackingError, build_packing, write_packing
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rootdir", required=True, type=Path)
+    parser.add_argument("--case", required=True, choices=CASE_NAMES)
     parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--hpc-user", default="")
     parser.add_argument("--hpc-host", default="")
@@ -40,6 +42,18 @@ def exponential(n: float, coefficient: float, exponent: float) -> float:
 
 
 SampleKey = tuple[str, str, str, str]
+
+
+def component_cost(config, component: str, case: CaseName) -> int:
+    if case == "ece3-as3":
+        return 1
+    if config.configuration is None:
+        raise ValueError(f"case {case} requires configuration.oifs")
+    return config.configuration.oifs.omp_num_threads if component == "oifs" else 1
+
+
+def raw_max_rank(config) -> int:
+    return max(1, config.scalability.max_nodes * config.platform.cores_per_node - sum(config.fixed_processes.values()) - 1)
 
 
 def sample_key(row: dict[str, str]) -> SampleKey:
@@ -141,10 +155,13 @@ def coupled_surrogate(rows: list[dict[str, str]], models, allocation: dict[str, 
     return float(base_sypd * sypd_factor), float(base_chsy * chsy_factor), float(cpl_cost)
 
 
-def component_rank_bounds(config, rows, models) -> dict[str, tuple[int, int]]:
+def component_rank_bounds(config, rows, models, case: CaseName = "ece4-as4") -> dict[str, tuple[int, int]]:
     """Return rank interpolation bounds independently of a node count."""
     components = config.components.balanced
     if not rows:
+        if case == "ece3-as3":
+            maximum = raw_max_rank(config)
+            return {name: (1, maximum) for name in components}
         maximum = build_packing(config, config.scalability.max_nodes)
         return {name: (config.scalability.min_nodes, maximum.ranks[name]) for name in components}
     observed = {
@@ -161,9 +178,12 @@ def component_rank_bounds(config, rows, models) -> dict[str, tuple[int, int]]:
     return bounds
 
 
-def minimum_packing(config, ranks: dict[str, int]):
+def minimum_packing(config, ranks: dict[str, int], case: CaseName = "ece4-as4"):
+
     """Return the smallest whole-node packing feasible for predicted ranks."""
-    component_cores = lambda component, count: count * (config.configuration.oifs.omp_num_threads if component == "oifs" else 1)
+    if case == "ece3-as3" or config.packing_rules is None:
+        raise PackingError("minimum_packing is only available for ScriptEngine cases")
+    component_cores = lambda component, count: count * component_cost(config, component, case)
     fixed_per_node = sum(
         component_cores(component, count)
         for component, count in config.packing_rules.per_node.items()
@@ -183,11 +203,11 @@ def minimum_packing(config, ranks: dict[str, int]):
     raise PackingError(f"no feasible packing for {ranks}")
 
 
-def saturate_packing(config, models, ranks: dict[str, int]):
+def saturate_packing(config, models, ranks: dict[str, int], case: CaseName = "ece4-as4"):
     """Use residual cores of the minimum packing for the predicted bottleneck."""
-    packing = minimum_packing(config, ranks)
-    upper = component_rank_bounds(config, [], models)
-    reserved_per_node = config.packing_rules.per_node.get("idle", 0)
+    packing = minimum_packing(config, ranks, case)
+    upper = component_rank_bounds(config, [], models, case)
+    reserved_per_node = config.packing_rules.per_node.get("idle", 0) if config.packing_rules else 0
     while True:
         spare_cores = packing.idle_cores - packing.nodes * reserved_per_node
         if spare_cores <= 0:
@@ -197,7 +217,7 @@ def saturate_packing(config, models, ranks: dict[str, int]):
             key=lambda component: amdahl(ranks[component], *models[component][0]),
         )
         for component in ordered:
-            cost = config.configuration.oifs.omp_num_threads if component == "oifs" else 1
+            cost = component_cost(config, component, case)
             maximum = min(upper[component][1] - ranks[component], spare_cores // cost)
             if maximum <= 0:
                 continue
@@ -239,13 +259,13 @@ def score_rank_allocations(config, models, allocations: list[dict[str, int]]) ->
     ), reverse=True, key=lambda item: item[0])
 
 
-def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None, count: int | None = None) -> list[dict[str, int]]:
+def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None, count: int | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Return rank-only global candidates; no node or packing data enters this search."""
     if set(config.components.balanced) != {"oifs", "nemo"}:
         raise ValueError("the function-fit candidate generator currently supports oifs and nemo")
     count = count or config.balancing.members
     rng = random.Random(config.balancing.optimizer_random_seed)
-    bounds = component_rank_bounds(config, rows or [], models)
+    bounds = component_rank_bounds(config, rows or [], models, case)
     raw = [{component: rng.randint(*bounds[component]) for component in config.components.balanced} for _ in range(samples)]
     selected = []
     minimum_separation = max(16, max(item["oifs"] for item in raw) // (config.balancing.members * 20))
@@ -257,12 +277,13 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
     raise ValueError("optimizer did not produce enough distinct candidates")
 
 
-def fill_proportionally(config, requested: dict[str, int]):
+def fill_proportionally(config, requested: dict[str, int], case: CaseName = "ece4-as4"):
+
     """Map a rank pair to its minimum-node ScriptEngine packing and fill usable cores proportionally."""
     ranks = {name: requested[name] for name in config.components.balanced}
     original = ranks.copy()
-    packing = minimum_packing(config, ranks)
-    reserved = config.packing_rules.per_node.get("idle", 0)
+    packing = minimum_packing(config, ranks, case)
+    reserved = config.packing_rules.per_node.get("idle", 0) if config.packing_rules else 0
     while packing.idle_cores > packing.nodes * reserved:
         choices = []
         for component in config.components.balanced:
@@ -278,19 +299,19 @@ def fill_proportionally(config, requested: dict[str, int]):
     return ranks, packing
 
 
-def pack_rank_candidates(config, models, requested: list[dict[str, int]]) -> list[dict[str, int]]:
+def pack_rank_candidates(config, models, requested: list[dict[str, int]], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Backend adapter: ScriptEngine packs ranks; AS3 only derives a full-node request."""
     packed, seen = [], set()
     for candidate in requested:
         try:
-            if config.execution.backend == "autosubmit3":
+            if case == "ece3-as3":
                 ranks = {name: candidate[name] for name in config.components.balanced}
-                required = sum(ranks.values()) + sum(config.execution.fixed_processes.values())
+                required = sum(ranks.values()) + sum(config.fixed_processes.values())
                 nodes = max(config.scalability.min_nodes, math.ceil(required / config.platform.cores_per_node))
                 if nodes > config.scalability.max_nodes:
                     continue
             else:
-                ranks, packing = fill_proportionally(config, candidate)
+                ranks, packing = fill_proportionally(config, candidate, case)
                 nodes = packing.nodes
         except PackingError:
             continue
@@ -300,15 +321,21 @@ def pack_rank_candidates(config, models, requested: list[dict[str, int]]) -> lis
             packed.append({"nodes": nodes, **ranks, "strategy": candidate.get("strategy", "global_search"), "refinement_source": candidate.get("refinement_source")})
     return packed
 
-def random_candidate_space(config, models, samples: int):
-    """Sample rank-first, minimum-node layouts for Pareto observability."""
+def random_candidate_space(config, models, samples: int, case: CaseName = "ece4-as4"):
+    """Sample rank-first layouts for Pareto observability."""
     rng = random.Random(config.balancing.optimizer_random_seed)
-    maximum = build_packing(config, config.scalability.max_nodes)
+    maximum = raw_max_rank(config) if case == "ece3-as3" else build_packing(config, config.scalability.max_nodes).ranks
     evaluated = []
     for _ in range(samples):
-        allocation = {name: rng.randint(config.scalability.min_nodes, maximum.ranks[name]) for name in config.components.balanced}
+        allocation = {name: rng.randint(1 if case == "ece3-as3" else config.scalability.min_nodes, maximum if isinstance(maximum, int) else maximum[name]) for name in config.components.balanced}
+        if case == "ece3-as3":
+            nodes = max(config.scalability.min_nodes, math.ceil((sum(allocation.values()) + sum(config.fixed_processes.values())) / config.platform.cores_per_node))
+            if nodes > config.scalability.max_nodes:
+                continue
+            evaluated.append(({"nodes": nodes, **allocation}, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
+            continue
         try:
-            packing = minimum_packing(config, allocation)
+            packing = minimum_packing(config, allocation, case)
         except PackingError:
             continue
         evaluated.append(({"nodes": packing.nodes, **allocation}, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
@@ -328,7 +355,7 @@ def measured_objective(config, coupled_rows: list[dict[str, str]]) -> dict[Sampl
     return scores
 
 
-def local_refinement_candidates(config, rows: list[dict[str, str]], models, excluded: set[SampleKey]) -> list[dict[str, int]]:
+def local_refinement_candidates(config, rows: list[dict[str, str]], models, excluded: set[SampleKey], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Return spaced rank-only transfers from measured faster to bottleneck component."""
     components = config.components.balanced
     by_key = {(sample_key(row), row["component_name"]): row for row in rows}
@@ -341,8 +368,8 @@ def local_refinement_candidates(config, rows: list[dict[str, str]], models, excl
     bottleneck = max(components, key=lambda component: float(component_rows[component]["exec_time"]))
     donor = next(component for component in components if component != bottleneck)
     ranks = {component: int(component_rows[component]["nproc"]) for component in components}
-    bounds = component_rank_bounds(config, rows, models)
-    cost = {component: config.configuration.oifs.omp_num_threads if component == "oifs" else 1 for component in components}
+    bounds = component_rank_bounds(config, rows, models, case)
+    cost = {component: component_cost(config, component, case) for component in components}
     quantum = math.lcm(cost[bottleneck], cost[donor])
     increase, decrease = quantum // cost[bottleneck], quantum // cost[donor]
     steps = sorted({1, config.balancing.local_refinement_steps})
@@ -354,19 +381,19 @@ def local_refinement_candidates(config, rows: list[dict[str, str]], models, excl
         candidates.append({**trial, "strategy": "local_refinement", "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]}})
     return candidates
 
-def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey]):
+def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey], case: CaseName = "ece4-as4"):
     """Return all distinct packed proposals in deterministic score order."""
-    requested = local_refinement_candidates(config, rows, models, excluded)
-    requested += candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4))
-    return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested))
+    requested = local_refinement_candidates(config, rows, models, excluded, case)
+    requested += candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4), case=case)
+    return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested, case))
 
 
 def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
-                      infeasible: set[tuple[int, int, int]] | None = None) -> list[dict[str, int]]:
+                      infeasible: set[tuple[int, int, int]] | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Select distinct, feasible candidates by the common rank-only score."""
     infeasible = infeasible or set()
     selected = []
-    for score, candidate in ranked_candidates(config, models, rows, excluded):
+    for score, candidate in ranked_candidates(config, models, rows, excluded, case):
         key = (candidate["nodes"], candidate["oifs"], candidate["nemo"])
         if key in infeasible or any(key == (item["nodes"], item["oifs"], item["nemo"]) for item in selected):
             continue
@@ -375,8 +402,10 @@ def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[
             return selected
     raise ValueError("packing adapter did not produce enough distinct feasible candidates")
 
-def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[str, int]]:
+def first_iteration_candidates(config, rows: list[dict[str, str]], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Directly transfer cores from the faster component to the observed bottleneck."""
+    if case == "ece3-as3":
+        raise ValueError("first_iteration_candidates is not available for raw-MPI cases")
     components = config.components.balanced
     latest = {
         component: max((row for row in rows if row["component_name"] == component), key=lambda row: int(row["nproc"]))
@@ -385,8 +414,8 @@ def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[
     bottleneck = min(components, key=lambda component: float(latest[component]["sypd"]))
     donor = next(component for component in components if component != bottleneck)
     ranks = {component: build_packing(config, config.scalability.max_nodes).ranks[component] for component in components}
-    bottleneck_cost = config.configuration.oifs.omp_num_threads if bottleneck == "oifs" else 1
-    donor_cost = config.configuration.oifs.omp_num_threads if donor == "oifs" else 1
+    bottleneck_cost = component_cost(config, bottleneck, case)
+    donor_cost = component_cost(config, donor, case)
     step = config.platform.cores_per_node
     candidates = []
     for multiplier in range(1, config.balancing.members + 1):
@@ -400,7 +429,7 @@ def first_iteration_candidates(config, rows: list[dict[str, str]]) -> list[dict[
 
 
 
-def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True, output_stem: str | None = None, footnote: str | None = None) -> None:
+def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True, output_stem: str | None = None, footnote: str | None = None, case: CaseName = "ece4-as4") -> None:
     """Write fit curves, complete random-search Pareto space, and measured workflow scores."""
     import matplotlib.pyplot as plt
     from matplotlib.gridspec import GridSpec
@@ -459,7 +488,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
             pareto_axis.annotate(f"C{index}", point, xytext=(4, -10), textcoords="offset points", va="top")
         pareto_axis.set(title="Random-search Pareto space", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
         pareto_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); pareto_axis.grid(alpha=.2)
-        labels, oifs_cores = [f"C{i}" for i in range(len(candidates))], [candidate["oifs"] * 4 for candidate in candidates]
+        labels, oifs_cores = [f"B{iteration}.{i + 1}" for i in range(len(candidates))], [candidate["oifs"] * component_cost(config, "oifs", case) for candidate in candidates]
         allocation_axis.bar(labels, oifs_cores, label="OIFS cores", color="#2878b5")
         allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
         allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); allocation_axis.grid(alpha=.2)
@@ -527,11 +556,15 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
             elif phase == "balancing" and phase_iteration == iteration and member <= len(candidates):
                 candidate = candidates[member - 1]
                 ranks = {name: candidate[name] for name in config.components.balanced}
-                packing = build_packing(config, candidate["nodes"], ranks)
+                if case == "ece3-as3":
+                    total_ranks = sum(ranks.values()) + sum(config.fixed_processes.values())
+                else:
+                    packing = build_packing(config, candidate["nodes"], ranks)
+                    total_ranks = sum(packing.ranks.values())
                 predicted_sypd = min(amdahl(ranks[name], *models[name][0]) for name in ranks)
                 predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
                 strategy = candidate.get("strategy", "global_search").replace("_", " ")
-                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {sum(packing.ranks.values())} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f}", strategy, "#d9e7f5")
+                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {total_ranks} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f}", strategy, "#d9e7f5")
             elif phase == "balancing" and show_candidates:
                 job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", "OIFS - · NEMO -\ntotal - MPI\n- nodes · - cores", "Awaiting prediction", "SYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
         workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
@@ -553,9 +586,9 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     fig.savefig(workflow / "out" / f"{output_stem}.svg")
     plt.close(fig)
 
-def update_balancing_processors(root: Path, iteration: int, candidates: list[dict[str, int]], config) -> Path:
+def update_balancing_processors(root: Path, iteration: int, candidates: list[dict[str, int]], config, case: CaseName = "ece4-as4") -> Path:
     """Atomically refresh pending backend job resources and AS3 rendered SIM templates."""
-    if config.execution.backend == "autosubmit3":
+    if case == "ece3-as3":
         expid = root.name
         jobs_path = root / "conf" / f"jobs_{expid}.conf"
         parser = configparser.RawConfigParser(); parser.optionxform = str
@@ -604,8 +637,8 @@ def main() -> None:
     args = parse_args()
     root = args.rootdir.resolve()
     workflow = root / "auto_lb_workflow"
-    config_path = args.config or (workflow / "config" / "ecearth4-as4.yml")
-    config = ConfigManager.load_config(config_path)
+    spec, config, config_path = resolve_case(workflow, args.case, args.config)
+    case = spec.name
     if args.iteration < 1 or args.iteration > config.balancing.iterations:
         raise ValueError(f"iteration must be in [1, {config.balancing.iterations}]")
     dataset = workflow / "out" / "measurements.csv"
@@ -618,18 +651,24 @@ def main() -> None:
     registry_path = workflow / "out" / "infeasible_layouts.yml"
     registry = yaml.safe_load(registry_path.read_text(encoding="utf8")) if registry_path.exists() else {"layouts": []}
     infeasible = {(int(item["nodes"]), int(item["oifs"]), int(item["nemo"])) for item in registry.get("layouts", [])}
-    candidates = select_candidates(config, models, rows, excluded, infeasible)
-    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples), excluded, args.iteration, config)
-    packing_dir = workflow / "out" / ("as3" if config.execution.backend == "autosubmit3" else "autosubmit") / "packings"
+    candidates = select_candidates(config, models, rows, excluded, infeasible, case)
+    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples, case), excluded, args.iteration, config, case=case)
+    packing_dir = workflow / "out" / ("as3" if case == "ece3-as3" else "autosubmit") / "packings"
     result = []
     for member, candidate in enumerate(candidates, start=1):
         nodes = candidate["nodes"]
         ranks = {name: candidate[name] for name in config.components.balanced}
-        packing = build_packing(config, nodes, ranks)
-        path = packing_dir / f"balancing_{args.iteration}_{member}.yml"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_packing(path, packing)
-        materialize_remote_groups(packing, f"SIM_BALANCING_{args.iteration}_{member}", args.hpc_user, args.hpc_host, args.hpc_root, packing_dir)
+        if case == "ece3-as3":
+            packing = raw_allocation(config, nodes, ranks)
+            path = packing_dir / f"balancing_{args.iteration}_{member}.yml"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_raw_allocation(path, packing)
+        else:
+            packing = build_packing(config, nodes, ranks)
+            path = packing_dir / f"balancing_{args.iteration}_{member}.yml"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_packing(path, packing)
+            materialize_remote_groups(packing, f"SIM_BALANCING_{args.iteration}_{member}", args.hpc_user, args.hpc_host, args.hpc_root, packing_dir)
         predicted_sypd = min(amdahl(ranks[name], *models[name][0]) for name in ranks)
         predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
         predicted_cpl_cost = None
@@ -647,9 +686,11 @@ def main() -> None:
                        "refinement_source": candidate.get("refinement_source"),
                        "nodes": nodes, "ranks": ranks, "packing": str(path), "predictions": predictions, "predicted_coupled_sypd": float(predicted_sypd), "predicted_coupled_chsy": float(predicted_chsy), "predicted_cpl_cost": None})
     output = workflow / "out" / f"candidates_{args.iteration}.yml"
-    output.write_text(yaml.safe_dump({"iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
-    jobs_path = update_balancing_processors(root, args.iteration, candidates, config)
+    output.write_text(yaml.safe_dump({"case": case, "config": str(config_path), "iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
+    jobs_path = update_balancing_processors(root, args.iteration, candidates, config, case)
     audit = {
+        "case": case,
+        "config": str(config_path),
         "iteration": args.iteration,
         "samples": len({sample_key(row) for row in rows}),
         "component_rows": {name: sum(row["component_name"] == name for row in rows) for name in config.components.balanced},

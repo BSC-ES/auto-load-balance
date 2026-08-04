@@ -13,6 +13,21 @@ class PackingError(ValueError):
     """The requested allocation cannot be represented on the configured platform."""
 
 
+
+def _packing_rules(config: WorkflowConfig):
+    if config.configuration is None or config.packing_rules is None:
+        raise PackingError("ScriptEngine packing requires configuration and packing_rules")
+    return config.packing_rules
+
+
+def _component_cost(config: WorkflowConfig, component: str) -> int:
+    if component != "oifs":
+        return 1
+    if config.configuration is None:
+        raise PackingError("ScriptEngine packing requires configuration.oifs")
+    return config.configuration.oifs.omp_num_threads
+
+
 @dataclass(frozen=True)
 class Packing:
     nodes: int
@@ -64,12 +79,12 @@ def scalability_node_counts(min_nodes: int, max_nodes: int, members: int) -> lis
 
 
 def _component_cores(config: WorkflowConfig, component: str, ranks: int) -> int:
-    threads = config.configuration.oifs.omp_num_threads if component == "oifs" else 1
-    return ranks * threads
+    return ranks * _component_cost(config, component)
 
 
 def _fixed_nodes(config: WorkflowConfig, nodes: int) -> tuple[list[dict[str, int]], list[int]]:
-    per_node = config.packing_rules.per_node
+    rules = _packing_rules(config)
+    per_node = rules.per_node
     layouts = [{component: count for component, count in per_node.items() if component != "idle" and count}
                for _ in range(nodes)]
     used = [sum(_component_cores(config, component, ranks) for component, ranks in layout.items())
@@ -78,9 +93,9 @@ def _fixed_nodes(config: WorkflowConfig, nodes: int) -> tuple[list[dict[str, int
     if min(capacities) < 0:
         raise PackingError("per-node fixed components and reserved cores exceed cores_per_node")
 
-    for component, count in config.packing_rules.once.items():
+    for component, count in rules.once.items():
         remaining = count
-        cost = config.configuration.oifs.omp_num_threads if component == "oifs" else 1
+        cost = _component_cost(config, component)
         for index in range(nodes):
             fit = min(remaining, capacities[index] // cost)
             if fit:
@@ -103,7 +118,7 @@ def _initial_balanced_cores(config: WorkflowConfig, capacities: list[int]) -> di
         quotient, remainder = divmod(available, len(balanced))
         return {component: quotient + (index < remainder) for index, component in enumerate(balanced)}
 
-    threads = config.configuration.oifs.omp_num_threads
+    threads = _component_cost(config, "oifs")
     oifs_cores = (available // len(balanced) // threads) * threads
     if oifs_cores == 0:
         raise PackingError("insufficient cores for one threaded OIFS rank")
@@ -118,7 +133,7 @@ def _initial_balanced_cores(config: WorkflowConfig, capacities: list[int]) -> di
 def _normalise_balanced_ranks(config: WorkflowConfig, capacities: list[int], ranks: dict[str, int] | None) -> dict[str, int]:
     if ranks is None:
         cores = _initial_balanced_cores(config, capacities)
-        return {component: cores[component] // (config.configuration.oifs.omp_num_threads if component == "oifs" else 1)
+        return {component: cores[component] // _component_cost(config, component)
                 for component in config.components.balanced}
     unknown = set(ranks) - set(config.components.balanced)
     if unknown:
@@ -141,9 +156,9 @@ def _place_balanced(config: WorkflowConfig, layouts: list[dict[str, int]], capac
         raise PackingError(f"every node requires one rank of each balanced component: {missing}")
 
     for position, component in enumerate(order):
-        cost = config.configuration.oifs.omp_num_threads if component == "oifs" else 1
+        cost = _component_cost(config, component)
         reserve = sum(
-            config.configuration.oifs.omp_num_threads if future == "oifs" else 1
+            _component_cost(config, future)
             for future in order[position + 1:]
         )
         available = capacities.copy()
@@ -188,6 +203,7 @@ def _groups(layouts: list[dict[str, int]]) -> list[dict[str, int]]:
 def build_packing(config: WorkflowConfig, nodes: int, balanced_ranks: dict[str, int] | None = None) -> Packing:
     if nodes <= 0:
         raise PackingError("nodes must be positive")
+    _packing_rules(config)
     layouts, capacities = _fixed_nodes(config, nodes)
     ranks = _normalise_balanced_ranks(config, capacities, balanced_ranks)
     _place_balanced(config, layouts, capacities, ranks)
@@ -197,7 +213,7 @@ def build_packing(config: WorkflowConfig, nodes: int, balanced_ranks: dict[str, 
         for component, count in layout.items():
             all_ranks[component] = all_ranks.get(component, 0) + count
     cores = {component: _component_cores(config, component, count) for component, count in all_ranks.items()}
-    idle = sum(capacities) + nodes * config.packing_rules.per_node.get("idle", 0)
+    idle = sum(capacities) + nodes * _packing_rules(config).per_node.get("idle", 0)
     packing = Packing(nodes=nodes, groups=_groups(layouts), ranks=all_ranks, cores=cores, idle_cores=idle)
     expected = nodes * config.platform.cores_per_node
     if packing.allocated_cores != expected:

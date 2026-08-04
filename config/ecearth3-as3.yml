@@ -9,26 +9,19 @@ components:
     - rnfm
     - xios
 
-# OpenIFS OpenMP threads
-configuration:
-  oifs:
-    omp_num_threads: 1
+# EC-Earth3 uses one core per MPI rank; no OpenMP setting is needed.
 
 # MareNostrum 5 platform configuration
 platform:
   cores_per_node: 112
 
-# ScriptEngine nodepacking rules (units: nprocs)
-packing_rules:
-  layout: homogeneous
-  per_node: {}
-  once: {}
-
-# Autosubmit 3/EC-Earth3 executes raw MPI allocations; these ranks are fixed.
-execution:
-  backend: autosubmit3
-  fixed_processes:
-    xios: 10
+# Autosubmit 3/EC-Earth3 executes absolute MPI allocations.
+# XIOS is fixed by the Auto-ECEarth3 experiment configuration.
+# The runoff mapper process is hardcoded as rnf_numproc=1 in ece-esm.sh;
+# keep rnfm: 1 here so node accounting includes it explicitly.
+fixed_processes:
+  xios: 10
+  rnfm: 1
 
 # Scalability phase
 scalability:

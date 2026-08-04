@@ -47,7 +47,7 @@ for ((chunk=1; chunk<=NCHUNKS; chunk++)); do
             > lucia_logs.out
     )
     python -m src.cli.collect_metrics_autosubmit \
-        --config "${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml" \
+        --case ece4-as4 \
         --packing "${PACKING}" \
         --table "${target}/lucia_lite_results/table.csv" \
         --dataset "${AUTOLBWORKFLOWDIR}/out/measurements.csv" \

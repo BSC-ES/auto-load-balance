@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from src.allocation import raw_allocation, write_raw_allocation
 from src.config.config_manager import ConfigManager
 from src.packing import scalability_node_counts
 
@@ -28,11 +29,11 @@ def section(lines: list[str], name: str, **values: object) -> None:
 
 
 def sim_values(nodes: int, config) -> tuple[int, int, int]:
-    """EC-Earth3 baseline: half a node for IFS, remainder for NEMO, fixed XIOS."""
+    """EC-Earth3 baseline: half a node for IFS, remainder for NEMO, fixed ranks."""
     total = nodes * config.platform.cores_per_node
-    xios = config.execution.fixed_processes.get("xios", 0)
+    fixed = sum(config.fixed_processes.values())
     ifs = total // 2
-    nemo = total - ifs - xios - 1  # preserve the legacy one-rank runtime margin
+    nemo = total - ifs - fixed
     if min(ifs, nemo) <= 0:
         raise ValueError("invalid EC-Earth3 raw allocation")
     return ifs, nemo, total
@@ -40,8 +41,6 @@ def sim_values(nodes: int, config) -> tuple[int, int, int]:
 
 def generate(root: Path, config_path: Path) -> str:
     config = ConfigManager.load_config(config_path)
-    if config.execution.backend != "autosubmit3":
-        raise ValueError("config.execution.backend must be autosubmit3")
     expdef = configparser.ConfigParser(); expdef.optionxform = str
     expdef.read(root / "conf" / f"expdef_{root.name}.conf")
     expid = expdef["DEFAULT"]["EXPID"]
@@ -88,7 +87,8 @@ def generate(root: Path, config_path: Path) -> str:
         template = template_dir / f"{sim}.tmpl.sh"
         body = template_body.replace("source ./ecconf.cfg\n\nconfigure", f"source ./ecconf.cfg\n\nconfigure\nexport run_dir=\"${{CURRENT_ROOTDIR}}/${{run_start_date_as}}/${{member}}/runtime_{sim}\"", 1)
         template.write_text(f"export MY_IFS_NPROC={ifs}\nexport MY_NEM_NPROC={nemo}\n" + body, encoding="utf8")
-        (packing_dir / f"scalability_{member}.yml").write_text(f"nodes: {nodes}\ngroups: []\nranks: {{oifs: {ifs}, nemo: {nemo}}}\ncores: {{oifs: {ifs}, nemo: {nemo}}}\nidle_cores: {processors - ifs - nemo}\nprocessors: {ifs + nemo}\nallocated_cores: {processors}\n", encoding="utf8")
+        allocation = raw_allocation(config, nodes, {"oifs": ifs, "nemo": nemo})
+        write_raw_allocation(packing_dir / f"scalability_{member}.yml", allocation)
         section(lines, sim, FILE=str(template), DEPENDENCIES=f"INI {sim}-1", RUNNING="chunk", WALLCLOCK="02:00", PROCESSORS=processors, CHECK="on_submission", QUEUE="gp_debug")
         section(lines, post, FILE=str(post_template), PLATFORM="LOCAL", DEPENDENCIES=sim, RUNNING="member", WALLCLOCK="00:15", CHECK="true")
         post_scalability.append(post)

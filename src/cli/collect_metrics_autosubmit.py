@@ -6,13 +6,15 @@ from pathlib import Path
 
 import yaml
 
+from ..config.cases import CASE_NAMES, CaseName, resolve_case
 from ..config.config_manager import ConfigManager
 from ..metrics.dataset import append_table, canonical_component
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Validate and accumulate a Lucia Lite table.")
-    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--case", required=True, choices=CASE_NAMES)
+    parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--packing", required=True, type=Path)
     parser.add_argument("--table", required=True, type=Path)
     parser.add_argument("--dataset", required=True, type=Path)
@@ -23,7 +25,7 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def validate_table(table: Path, packing: Path, config_path: Path) -> None:
+def validate_table(table: Path, packing: Path, config_path: Path, case: CaseName = "ece4-as4") -> None:
     config = ConfigManager.load_config(config_path)
     packing_data = yaml.safe_load(packing.read_text(encoding="utf8"))
     expected = packing_data["ranks"]
@@ -37,14 +39,14 @@ def validate_table(table: Path, packing: Path, config_path: Path) -> None:
         nproc = int(row["nproc"])
         nthreads = int(row["nthreads"])
         ncores = int(row["ncores"])
-        expected_threads = config.configuration.oifs.omp_num_threads if component == "oifs" else 1
+        expected_threads = 1 if case == "ece3-as3" else config.configuration.oifs.omp_num_threads if component == "oifs" else 1
         if nthreads != expected_threads or ncores != nproc * nthreads:
             raise ValueError(f"Lucia accounting mismatch for {component}: {row}")
         if nproc == expected[component]:
             continue
         # EC-Earth3 ELPiN rounds a requested NEMO rank count down to a valid
         # ocean decomposition. Persist that measured effective allocation.
-        if (config.execution.backend == "autosubmit3" and component == "nemo"
+        if (case == "ece3-as3" and component == "nemo"
                 and 0 < nproc < expected[component]):
             reconciled_nemo = nproc
             continue
@@ -61,7 +63,8 @@ def validate_table(table: Path, packing: Path, config_path: Path) -> None:
 
 def main() -> None:
     args = parse_args()
-    validate_table(args.table, args.packing, args.config)
+    _, _, config_path = resolve_case(Path.cwd(), args.case, args.config)
+    validate_table(args.table, args.packing, config_path, args.case)
     rows = append_table(args.table, args.dataset, {
         "phase": args.phase,
         "iteration": args.iteration,

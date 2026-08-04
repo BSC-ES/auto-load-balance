@@ -37,6 +37,6 @@ echo $(which python)
 
 
 args=" --expid ${EXPID} --nchunks ${NCHUNKS} --nsamples ${NSAMPLES} --sdate ${SDATE} --hpcuser ${HPCUSER} --hpchost ${HPCHOST} --hpcrootdir ${HPCROOTDIR} --rootdir ${ROOTDIR} --model ${MODEL}"
-python -m src.cli.run_load_balancer_autosubmit --config "${CONFIG_PATH}" ${args} # > ${AUTOLBWORKFLOWDIR}/out/lb_log_${CI}.out 2>&1
+python -m src.cli.run_load_balancer_autosubmit --case ece4-as4 --config "${CONFIG_PATH}" ${args} # > ${AUTOLBWORKFLOWDIR}/out/lb_log_${CI}.out 2>&1
 
 echo "Ended"

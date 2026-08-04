@@ -18,6 +18,6 @@ MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.a
 module load ${MODULE_LIST}
 cd "${AUTOLBWORKFLOWDIR}"
 python -m src.cli.run_load_balancer_autosubmit \
-    --rootdir "${ROOTDIR}" --iteration "${ITERATION}" --config "${CONFIG_PATH}" \
+    --rootdir "${ROOTDIR}" --iteration "${ITERATION}" --case ece4-as4 \
     --hpc-user "${HPCUSER}" --hpc-host "${HPCHOST}" --hpc-root "${HPCROOTDIR}" \
     > "${AUTOLBWORKFLOWDIR}/out/lb_log_${ITERATION}.out" 2>&1

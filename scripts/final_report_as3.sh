@@ -7,6 +7,6 @@ MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config/ecearth3-
 module load ${MODULE_LIST}
 cd "${AUTOLBWORKFLOWDIR}"
 python -m src.cli.final_report_autosubmit \
-    --config "${AUTOLBWORKFLOWDIR}/config/ecearth3-as3.yml" \
+    --case ece3-as3 \
     --dataset "${AUTOLBWORKFLOWDIR}/out/measurements.csv" \
     --output "${AUTOLBWORKFLOWDIR}/out/final_report.yml"

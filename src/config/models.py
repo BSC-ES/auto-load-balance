@@ -102,20 +102,6 @@ class BalancingConfig(BaseModel):
         return self
 
 
-class ExecutionConfig(BaseModel):
-    """Execution-specific fixed ranks; performance models remain rank-only."""
-    model_config = ConfigDict(extra="forbid")
-
-    backend: Literal["scriptengine", "autosubmit3"] = "scriptengine"
-    fixed_processes: dict[str, int] = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def validate_fixed_processes(self) -> "ExecutionConfig":
-        if any(value < 0 for value in self.fixed_processes.values()):
-            raise ValueError("execution.fixed_processes must be non-negative")
-        return self
-
-
 class EnvironmentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -132,17 +118,28 @@ class WorkflowConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     components: ComponentsConfig
-    configuration: Configuration
+    configuration: Configuration | None = None
     platform: PlatformConfig
-    packing_rules: PackingRules
+    packing_rules: PackingRules | None = None
     scalability: ScalabilityConfig
     balancing: BalancingConfig
-    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
+    fixed_processes: dict[str, int] = Field(default_factory=dict)
     env: EnvironmentConfig
     dev: DevelopmentConfig = Field(default_factory=DevelopmentConfig)
 
     @model_validator(mode="after")
     def validate_packing_components(self) -> "WorkflowConfig":
+        if any(value < 0 for value in self.fixed_processes.values()):
+            raise ValueError("fixed_processes must be non-negative")
+        fixed_names = set(self.fixed_processes)
+        unknown_fixed = fixed_names - set(self.components.all)
+        if unknown_fixed:
+            raise ValueError(f"fixed_processes reference undeclared components: {sorted(unknown_fixed)}")
+        balanced_fixed = fixed_names & set(self.components.balanced)
+        if balanced_fixed:
+            raise ValueError(f"balanced components cannot be fixed processes: {sorted(balanced_fixed)}")
+        if self.packing_rules is None:
+            return self
         allowed = set(self.components.all) | {"idle", "oasis"}
         declared = set(self.packing_rules.per_node) | set(self.packing_rules.once)
         unknown = declared - allowed

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from ..config.config_manager import ConfigManager
+from ..config.cases import CASE_NAMES, resolve_case
 from ..metrics.prediction_validation import validate_predictions
 from .run_load_balancer_autosubmit import (
     fit_models,
@@ -20,7 +20,8 @@ from .run_load_balancer_autosubmit import (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Select the best measured AutoLB configuration.")
-    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--case", required=True, choices=CASE_NAMES)
+    parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--dataset", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     return parser.parse_args()
@@ -74,7 +75,8 @@ def prediction_quality_footnote(entries: list[dict]) -> str | None:
 
 def main() -> None:
     args = parse_args()
-    config = ConfigManager.load_config(args.config)
+    workflow = args.dataset.parent.parent
+    spec, config, _ = resolve_case(workflow, args.case, args.config)
     with args.dataset.open(newline="", encoding="utf8") as stream:
         rows = list(csv.DictReader(stream))
     coupled = [row for row in rows if row["component_name"].lower() == "coupled"]
@@ -121,12 +123,13 @@ def main() -> None:
         prediction_quality.append(prediction_quality_entry(candidate_data, validation, config))
     write_diagnostics(
         workflow, rows, candidates, models,
-        random_candidate_space(config, models, config.balancing.optimizer_samples),
+        random_candidate_space(config, models, config.balancing.optimizer_samples, spec.name),
         excluded, final_iteration, config, selected=sample_key(best),
         output_index=config.balancing.iterations,
         show_candidates=False,
         output_stem="final_report",
         footnote=prediction_quality_footnote(prediction_quality),
+        case=spec.name,
     )
     load_distribution = workflow / "out" / "final_load_distribution.yml"
     write_load_distribution(load_distribution, Path(best["packing"]))

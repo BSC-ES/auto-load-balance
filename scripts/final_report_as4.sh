@@ -12,6 +12,6 @@ PYTHON
 module load ${MODULE_LIST}
 cd "${AUTOLBWORKFLOWDIR}"
 python -m src.cli.final_report_autosubmit \
-    --config "${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml" \
+    --case ece4-as4 \
     --dataset "${AUTOLBWORKFLOWDIR}/out/measurements.csv" \
     --output "${AUTOLBWORKFLOWDIR}/out/final_report.yml"

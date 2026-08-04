@@ -39,7 +39,7 @@ def test_autosubmit3_reconciles_elpin_nemo_ranks(tmp_path):
     packing_path.write_text(yaml.safe_dump(packing, sort_keys=False))
     table = tmp_path / "table.csv"
     table.write_text("component_name,nproc,nthreads,ncores\natmifs,448,1,448\noceanx,433,1,433\n")
-    validate_table(table, packing_path, AS3_CONFIG)
+    validate_table(table, packing_path, AS3_CONFIG, "ece3-as3")
     reconciled = yaml.safe_load(packing_path.read_text())
     assert reconciled["requested_ranks"]["nemo"] == 437
     assert reconciled["ranks"]["nemo"] == 433

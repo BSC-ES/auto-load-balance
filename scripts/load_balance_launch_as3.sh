@@ -18,6 +18,6 @@ MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config/ecearth3-
 module load ${MODULE_LIST}
 cd "${AUTOLBWORKFLOWDIR}"
 python -m src.cli.run_load_balancer_autosubmit \
-    --rootdir "${ROOTDIR}" --iteration "${ITERATION}" --config "${CONFIG_PATH}" \
+    --rootdir "${ROOTDIR}" --iteration "${ITERATION}" --case ece3-as3 \
     --hpc-user "${HPCUSER}" --hpc-host "${HPCHOST}" --hpc-root "${HPCROOTDIR}" \
     > "${AUTOLBWORKFLOWDIR}/out/lb_log_${ITERATION}.out" 2>&1

@@ -7,9 +7,9 @@ from pathlib import Path
 
 import yaml
 
-from ..config.config_manager import ConfigManager
+from ..config.cases import CASE_NAMES, resolve_case
 from ..metrics.dataset import canonical_component
-from ..packing import build_packing, write_packing
+from ..allocation import raw_allocation, write_raw_allocation
 from .run_load_balancer_autosubmit import (
     amdahl, exponential, fit_models, outlier_members, ranked_candidates,
     residual_outliers, update_balancing_processors,
@@ -19,7 +19,8 @@ from .run_load_balancer_autosubmit import (
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rootdir", required=True, type=Path)
-    parser.add_argument("--config", type=Path, default=Path(__file__).resolve().parents[2] / "config" / "ecearth3-as3.yml")
+    parser.add_argument("--case", required=True, choices=CASE_NAMES)
+    parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--iteration", required=True, type=int)
     parser.add_argument("--member", required=True, type=int)
     return parser.parse_args()
@@ -30,10 +31,10 @@ def key(candidate: dict) -> tuple[int, int, int]:
     return int(candidate["nodes"]), int(ranks["oifs"]), int(ranks["nemo"])
 
 
-def record(candidate: dict, score: float, models: dict, iteration: int, member: int, path: Path) -> dict:
+def record(candidate: dict, score: float, models: dict, iteration: int, member: int, path: Path, config, case) -> dict:
     ranks = {name: int(candidate[name]) for name in ("oifs", "nemo")}
-    packing = build_packing(candidate["config"], int(candidate["nodes"]), ranks)
-    write_packing(path, packing)
+    packing = raw_allocation(config, int(candidate["nodes"]), ranks)
+    write_raw_allocation(path, packing)
     predictions = {name: {"sypd": float(amdahl(ranks[name], *models[name][0])), "chsy": float(exponential(ranks[name], *models[name][1])), "cpl_cost": None} for name in ranks}
     predictions["coupled"] = {"sypd": min(item["sypd"] for item in predictions.values()), "chsy": sum(item["chsy"] for item in predictions.values()), "cpl_cost": None}
     return {"member": member, "strategy": "recovery_global_search", "predicted_score": float(score),
@@ -47,9 +48,9 @@ def main() -> None:
     args = parse_args()
     root = args.rootdir.resolve()
     workflow = root / "auto_lb_workflow"
-    config = ConfigManager.load_config(args.config)
-    if config.execution.backend != "autosubmit3":
-        raise ValueError("recovery is only available for autosubmit3")
+    spec, config, _ = resolve_case(workflow, args.case, args.config)
+    if not spec.raw_mpi:
+        raise ValueError("recovery is only available for ece3-as3")
     candidates_path = workflow / "out" / f"candidates_{args.iteration}.yml"
     document = yaml.safe_load(candidates_path.read_text(encoding="utf8"))
     candidates = document["candidates"]
@@ -70,7 +71,7 @@ def main() -> None:
     models = fit_models(rows, config.components.balanced, excluded)
     used = {key(candidate) for index, candidate in enumerate(candidates) if index != args.member - 1}
     replacement = None
-    for score, candidate in ranked_candidates(config, models, rows, excluded):
+    for score, candidate in ranked_candidates(config, models, rows, excluded, args.case):
         candidate_key = (candidate["nodes"], candidate["oifs"], candidate["nemo"])
         if candidate_key not in infeasible and candidate_key not in used:
             replacement = {**candidate, "config": config}
@@ -79,11 +80,11 @@ def main() -> None:
     if replacement is None:
         raise ValueError("no feasible replacement candidate remains")
     packing_path = workflow / "out" / "as3" / "packings" / f"balancing_{args.iteration}_{args.member}.yml"
-    candidates[args.member - 1] = record(replacement, replacement_score, models, args.iteration, args.member, packing_path)
+    candidates[args.member - 1] = record(replacement, replacement_score, models, args.iteration, args.member, packing_path, config, args.case)
     candidates_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf8")
     registry_path.write_text(yaml.safe_dump(registry, sort_keys=False), encoding="utf8")
     raw = [{"nodes": candidate["nodes"], "oifs": candidate["ranks"]["oifs"], "nemo": candidate["ranks"]["nemo"]} for candidate in candidates]
-    update_balancing_processors(root, args.iteration, raw, config)
+    update_balancing_processors(root, args.iteration, raw, config, args.case)
     print(f"Replaced {key(failed)} with {key(candidates[args.member - 1])}")
 
 

@@ -52,6 +52,19 @@ autosubmit run $EXPID
 
 Autosubmit executes the graph autonomously. Monitor it with `autosubmit monitor $EXPID` or the Autosubmit GUI.
 
+## Case selection
+
+Execution semantics are selected explicitly at the CLI, not inferred from YAML:
+
+```bash
+--case ece3-as3       # raw MPI ranks, Autosubmit 3
+--case ece4-as4       # ScriptEngine packing, Autosubmit 4
+--case scriptengine   # reserved; not implemented yet
+--case balancer       # reserved; not implemented yet
+```
+
+The first two cases resolve `config/ecearth3-as3.yml` and `config/ecearth4-as4.yml`, respectively.
+
 ## Configuration
 
 `config/ecearth4-as4.yml` or `config/ecearth3-as3.yml` is the authoritative AutoLB configuration. At minimum, review:

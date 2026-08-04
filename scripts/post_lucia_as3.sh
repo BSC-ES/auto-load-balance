@@ -52,7 +52,7 @@ for ((chunk=1; chunk<=NCHUNKS; chunk++)); do
             > lucia_logs.out
     )
     python -m src.cli.collect_metrics_autosubmit \
-        --config "${AUTOLBWORKFLOWDIR}/config/ecearth3-as3.yml" \
+        --case ece3-as3 \
         --packing "${PACKING}" \
         --table "${target}/lucia_lite_results/table.csv" \
         --dataset "${AUTOLBWORKFLOWDIR}/out/measurements.csv" \
