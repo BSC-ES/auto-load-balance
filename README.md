@@ -59,7 +59,7 @@ Execution semantics are selected explicitly at the CLI, not inferred from YAML:
 ```bash
 --case ece3-as3       # raw MPI ranks, Autosubmit 3
 --case ece4-as4       # ScriptEngine packing, Autosubmit 4
---case scriptengine   # reserved; not implemented yet
+--case ece4-scriptengine  # reserved; not implemented yet
 --case balancer       # reserved; not implemented yet
 ```
 

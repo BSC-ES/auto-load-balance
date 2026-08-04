@@ -7,8 +7,8 @@ from typing import Literal
 from .config_manager import ConfigManager
 from ..core.exceptions import ConfigError
 
-CaseName = Literal["ece3-as3", "ece4-as4", "scriptengine", "balancer"]
-CASE_NAMES = ("ece3-as3", "ece4-as4", "scriptengine", "balancer")
+CaseName = Literal["ece3-as3", "ece4-as4", "ece4-scriptengine", "balancer"]
+CASE_NAMES = ("ece3-as3", "ece4-as4", "ece4-scriptengine", "balancer")
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,7 @@ class CaseSpec:
 CASE_SPECS: dict[str, CaseSpec] = {
     "ece3-as3": CaseSpec("ece3-as3", "ecearth3-as3.yml", "raw-mpi", True),
     "ece4-as4": CaseSpec("ece4-as4", "ecearth4-as4.yml", "scriptengine", True),
-    "scriptengine": CaseSpec("scriptengine", "scriptengine.yml", "scriptengine", False),
+    "ece4-scriptengine": CaseSpec("ece4-scriptengine", "ece4-scriptengine.yml", "scriptengine", False),
     "balancer": CaseSpec("balancer", None, "rank-only", False),
 }
 
@@ -43,7 +43,7 @@ def resolve_case(workflow: Path, case: str, config_path: Path | None = None):
     if not spec.implemented:
         if case == "balancer":
             raise ConfigError("the balancer-only case is not implemented yet")
-        raise ConfigError("the generic scriptengine case is not implemented yet")
+        raise ConfigError("the generic ece4-scriptengine case is not implemented yet")
     if config_path is None:
         if spec.config_name is None:
             raise ConfigError(f"case {case} requires --config")

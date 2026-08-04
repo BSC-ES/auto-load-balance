@@ -1,5 +1,5 @@
 # Placeholder for the future generic ScriptEngine case.
-# The scriptengine-only integration is not implemented yet; do not use this
+# The ece4-scriptengine-only integration is not implemented yet; do not use this
 # profile to launch a workflow until its adapter and entrypoints are added.
 
 # Auto-LB Workflow Configuration

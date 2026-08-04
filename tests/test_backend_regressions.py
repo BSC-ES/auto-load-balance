@@ -22,9 +22,9 @@ def test_case_resolver_selects_profiles_and_rejects_unimplemented_cases():
     as4_spec, _, as4_path = resolve_case(ROOT, "ece4-as4")
     assert as3_spec.raw_mpi and as3_path.name == "ecearth3-as3.yml"
     assert as4_spec.scriptengine and as4_path.name == "ecearth4-as4.yml"
-    assert (ROOT / "config" / "scriptengine.yml").is_file()
+    assert (ROOT / "config" / "ece4-scriptengine.yml").is_file()
     with pytest.raises(ConfigError, match="not implemented"):
-        resolve_case(ROOT, "scriptengine")
+        resolve_case(ROOT, "ece4-scriptengine")
     with pytest.raises(ConfigError, match="not implemented"):
         resolve_case(ROOT, "balancer")
 
@@ -34,9 +34,9 @@ def test_case_resolver_selects_profiles_and_rejects_unimplemented_cases():
     as4_spec, _, as4_path = resolve_case(ROOT, "ece4-as4")
     assert as3_spec.raw_mpi and as3_path.name == "ecearth3-as3.yml"
     assert as4_spec.scriptengine and as4_path.name == "ecearth4-as4.yml"
-    assert (ROOT / "config" / "scriptengine.yml").is_file()
+    assert (ROOT / "config" / "ece4-scriptengine.yml").is_file()
     with pytest.raises(ConfigError, match="not implemented"):
-        resolve_case(ROOT, "scriptengine")
+        resolve_case(ROOT, "ece4-scriptengine")
     with pytest.raises(ConfigError, match="not implemented"):
         resolve_case(ROOT, "balancer")
 
