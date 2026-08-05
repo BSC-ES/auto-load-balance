@@ -75,7 +75,7 @@ def _overlay_payload(
                 "schedule": {"nlegs": 1},
             },
             "model_config": {
-                "oasis": {"load_balancing": 1},
+                "oasis": {"debug_mode": 0, "load_balancing": 1},
             },
             "job": {
                 "launch": {"method": "slurm-wrapper-taskset"},
