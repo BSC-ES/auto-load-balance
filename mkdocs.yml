@@ -1,0 +1,13 @@
+site_name: AutoLB
+
+theme:
+  name: material
+
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Configuration: configuration.md
+  - Operations: operations.md
+  - Architecture: architecture.md
+  - Development: development.md
+  - Documentation how-to: howto-documentation.md
