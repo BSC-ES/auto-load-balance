@@ -447,8 +447,11 @@ def first_iteration_candidates(config, rows: list[dict[str, str]], case: CaseNam
 
 
 
-def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True, output_stem: str | None = None, footnote: str | None = None, case: CaseName = "ece4-as4") -> None:
+def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True, output_stem: str | None = None, footnote: str | None = None, case: CaseName = "ece4-as4", output_dir: Path | None = None, candidate_dir: Path | None = None) -> None:
     """Write fit curves, complete random-search Pareto space, and measured workflow scores."""
+    output_dir = output_dir or workflow / "out"
+    candidate_dir = candidate_dir or workflow / "out"
+    output_dir.mkdir(parents=True, exist_ok=True)
     import matplotlib.pyplot as plt
     from matplotlib.gridspec import GridSpec
     from matplotlib.patches import FancyBboxPatch
@@ -511,7 +514,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
         allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); allocation_axis.grid(alpha=.2)
     candidate_metadata = {}
-    for candidate_path in (workflow / "out").glob("candidates_*.yml"):
+    for candidate_path in candidate_dir.glob("candidates_*.yml"):
         data = yaml.safe_load(candidate_path.read_text(encoding="utf8")) or {}
         for candidate in data.get("candidates", []):
             if candidate.get("strategy") == "local_refinement" and not candidate.get("refinement_source"):
@@ -600,8 +603,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         workflow_axis.text(width / 2, -.43, footnote.replace("Prediction quality — ", ""), ha="center", va="center", fontsize=9, color="#4b5563")
     output_index = iteration if output_index is None else output_index
     output_stem = output_stem or f"diagnostics_{output_index}"
-    fig.savefig(workflow / "out" / f"{output_stem}.png", dpi=180)
-    fig.savefig(workflow / "out" / f"{output_stem}.svg")
+    fig.savefig(output_dir / f"{output_stem}.png", dpi=180)
+    fig.savefig(output_dir / f"{output_stem}.svg")
     plt.close(fig)
 
 def update_balancing_processors(root: Path, iteration: int, candidates: list[dict[str, int]], config, case: CaseName = "ece4-as4") -> Path:

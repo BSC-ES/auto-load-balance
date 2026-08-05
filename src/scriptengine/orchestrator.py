@@ -21,8 +21,10 @@ from ..cli.run_load_balancer_autosubmit import (
     exponential,
     fit_models,
     outlier_members,
+    random_candidate_space,
     residual_outliers,
     select_candidates,
+    write_diagnostics,
 )
 from .configs import ScriptEngineTask, safe_task_name, task_run_dir, task_runtime_dir, workflow_digest
 from .graph import render_graph
@@ -215,6 +217,19 @@ def _generate_candidates(
     models = fit_models(rows, config.components.balanced, excluded)
     candidates = select_candidates(config, models, rows, excluded, case="ece4-scriptengine")
     _write_candidates(root, iteration, config, models, rows, excluded, candidates, state_dir)
+    write_diagnostics(
+        root,
+        rows,
+        candidates,
+        models,
+        random_candidate_space(config, models, config.balancing.optimizer_samples, "ece4-scriptengine"),
+        excluded,
+        iteration,
+        config,
+        case="ece4-scriptengine",
+        output_dir=state_dir,
+        candidate_dir=state_dir,
+    )
     return candidates
 
 
