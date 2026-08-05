@@ -7,7 +7,7 @@ import yaml
 
 from src.config.cases import resolve_case
 from src.config.config_manager import ConfigManager
-from src.packing import build_packing
+from src.packing import build_packing, scalability_node_counts
 from src.scriptengine.configs import (
     ScriptEngineTask,
     render_overlay,
@@ -60,11 +60,29 @@ def test_overlay_contains_independent_run_and_operational_contract(tmp_path):
     assert context["job"]["launch"]["method"] == "slurm-wrapper-taskset"
     assert context["job"]["resubmit"] is False
     assert context["job"]["groups"] == packing.groups
+    assert context["model_config"]["oasis"] == {"debug_mode": 0, "load_balancing": 1}
     assert "components" not in context["model_config"]
     reset = yaml.safe_load(render_reset_overlay())
     assert reset[0]["base.context"]["job"]["groups"] == {}
     user = yaml.safe_load(render_user_overlay(task, contract.project_root))
     assert user[0]["base.context"]["experiment"]["base_dir"] == contract.project_root
+
+
+def test_scriptengine_calibration_stays_in_validated_4_to_8_node_envelope():
+    config = ConfigManager.load_config(CONFIG_PATH)
+    assert scalability_node_counts(
+        config.scalability.min_nodes,
+        config.scalability.max_nodes,
+        config.scalability.members,
+    ) == [4, 5, 6, 7, 8]
+    maximum = build_packing(config, config.scalability.max_nodes)
+    assert maximum.ranks == {"xios": 8, "rnfm": 1, "oifs": 109, "nemo": 443}
+
+
+def test_scriptengine_measurements_are_scoped_to_workflow_state(tmp_path):
+    orchestrator = ScriptEngineOrchestrator(ROOT, CONFIG_PATH, tmp_path / "state.json")
+    assert orchestrator.dataset == tmp_path / "state" / "measurements.csv"
+    assert orchestrator.processor.artifact_root == tmp_path / "state" / "artifacts"
 
 
 def test_workflow_graph_topology_has_all_phases(tmp_path):
@@ -91,8 +109,14 @@ def test_state_transitions_and_graph_rendering(tmp_path):
     state = create_state("test", "digest", jobs)
     assert [job["id"] for job in ready_jobs(state)] == ["MODEL_BUILT"]
     transition(state, "MODEL_BUILT", "ready")
+    assert [job["id"] for job in ready_jobs(state)] == ["MODEL_BUILT"]
     transition(state, "MODEL_BUILT", "completed")
     assert [job["id"] for job in ready_jobs(state)] == ["SIM_1"]
+    transition(state, "SIM_1", "ready")
+    transition(state, "SIM_1", "failed", error="transient")
+    transition(state, "SIM_1", "ready")
+    transition(state, "SIM_1", "completed")
+    assert "error" not in state["jobs"]["SIM_1"]
     dot, svg = render_graph(state, tmp_path)
     assert dot.is_file()
     assert '"MODEL_BUILT"' in dot.read_text()

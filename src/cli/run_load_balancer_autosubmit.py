@@ -267,17 +267,25 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
     rng = random.Random(config.balancing.optimizer_random_seed)
     bounds = component_rank_bounds(config, rows or [], models, case)
     raw = [{component: rng.randint(*bounds[component]) for component in config.components.balanced} for _ in range(samples)]
-    selected = []
-    minimum_separation = max(16, max(item["oifs"] for item in raw) // (config.balancing.members * 20))
-    for _, allocation in score_rank_allocations(config, models, raw):
-        if all(abs(allocation["oifs"] - candidate["oifs"]) >= minimum_separation for candidate in selected):
-            selected.append({**allocation, "strategy": "global_search"})
-        if len(selected) == count:
-            return selected
+    oifs_span = bounds["oifs"][1] - bounds["oifs"][0]
+    minimum_separation = max(1, min(16, oifs_span // max(1, count - 1)))
+    ranked = score_rank_allocations(config, models, raw)
+    for separation in range(minimum_separation, 0, -1):
+        selected = []
+        for _, allocation in ranked:
+            if all(abs(allocation["oifs"] - candidate["oifs"]) >= separation for candidate in selected):
+                selected.append({**allocation, "strategy": "global_search"})
+            if len(selected) == count:
+                return selected
     raise ValueError("optimizer did not produce enough distinct candidates")
 
 
-def fill_proportionally(config, requested: dict[str, int], case: CaseName = "ece4-as4"):
+def fill_proportionally(
+    config,
+    requested: dict[str, int],
+    case: CaseName = "ece4-as4",
+    upper_bounds: dict[str, int] | None = None,
+):
 
     """Map a rank pair to its minimum-node ScriptEngine packing and fill usable cores proportionally."""
     ranks = {name: requested[name] for name in config.components.balanced}
@@ -288,6 +296,8 @@ def fill_proportionally(config, requested: dict[str, int], case: CaseName = "ece
         choices = []
         for component in config.components.balanced:
             trial = {**ranks, component: ranks[component] + 1}
+            if upper_bounds and trial[component] > upper_bounds[component]:
+                continue
             try:
                 trial_packing = build_packing(config, packing.nodes, trial)
             except PackingError:
@@ -299,7 +309,13 @@ def fill_proportionally(config, requested: dict[str, int], case: CaseName = "ece
     return ranks, packing
 
 
-def pack_rank_candidates(config, models, requested: list[dict[str, int]], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
+def pack_rank_candidates(
+    config,
+    models,
+    requested: list[dict[str, int]],
+    case: CaseName = "ece4-as4",
+    upper_bounds: dict[str, int] | None = None,
+) -> list[dict[str, int]]:
     """Backend adapter: ScriptEngine packs ranks; AS3 only derives a full-node request."""
     packed, seen = [], set()
     for candidate in requested:
@@ -311,7 +327,7 @@ def pack_rank_candidates(config, models, requested: list[dict[str, int]], case: 
                 if nodes > config.scalability.max_nodes:
                     continue
             else:
-                ranks, packing = fill_proportionally(config, candidate, case)
+                ranks, packing = fill_proportionally(config, candidate, case, upper_bounds)
                 nodes = packing.nodes
         except PackingError:
             continue
@@ -385,7 +401,9 @@ def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[
     """Return all distinct packed proposals in deterministic score order."""
     requested = local_refinement_candidates(config, rows, models, excluded, case)
     requested += candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4), case=case)
-    return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested, case))
+    bounds = component_rank_bounds(config, rows, models, case)
+    upper_bounds = {component: upper for component, (_, upper) in bounds.items()}
+    return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested, case, upper_bounds))
 
 
 def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],

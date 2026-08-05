@@ -95,7 +95,7 @@ def dependencies_completed(state: dict[str, Any], job: dict[str, Any]) -> bool:
 def ready_jobs(state: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         job for job in state["jobs"].values()
-        if job["status"] == "waiting" and dependencies_completed(state, job)
+        if job["status"] in {"waiting", "ready"} and dependencies_completed(state, job)
     ]
 
 
@@ -120,6 +120,8 @@ def transition(state: dict[str, Any], job_id: str, status: str, **fields: Any) -
     if status != old and status not in allowed.get(old, set()):
         raise StateError(f"invalid transition {job_id}: {old} -> {status}")
     job["status"] = status
+    if status == "completed":
+        job.pop("error", None)
     job["updated_at"] = utc_now()
     if status == "submitting":
         job["attempts"] = int(job.get("attempts", 0)) + 1

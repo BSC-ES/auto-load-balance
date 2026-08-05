@@ -24,6 +24,31 @@ def test_candidates_are_deterministic_and_packable():
         assert packing.allocated_cores == candidate["nodes"] * config.platform.cores_per_node
 
 
+def test_candidates_cover_a_narrow_observed_scriptengine_range():
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    models = {
+        "oifs": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
+        "nemo": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
+    }
+    rows = [
+        {"component_name": component, "nproc": str(nproc), "sypd": "10", "chsy": "100"}
+        for component, values in (("oifs", (54, 109)), ("nemo", (223, 443)))
+        for nproc in values
+    ]
+    candidates = candidate_ranks(config, models, 3000, rows, count=12, case="ece4-scriptengine")
+    assert len(candidates) == 12
+    assert min(candidate["oifs"] for candidate in candidates) >= 54
+    assert max(candidate["oifs"] for candidate in candidates) <= 109
+    packed = pack_rank_candidates(
+        config,
+        models,
+        candidates,
+        case="ece4-scriptengine",
+        upper_bounds={"oifs": 109, "nemo": 443},
+    )
+    assert all(candidate["oifs"] <= 109 and candidate["nemo"] <= 443 for candidate in packed)
+
+
 def test_outlier_identity_is_qualified_by_phase_and_iteration():
     from src.cli.run_load_balancer_autosubmit import outlier_members, sample_key
 

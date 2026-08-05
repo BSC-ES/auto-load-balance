@@ -5,7 +5,7 @@ import shlex
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ..config.models import ScriptEngineConfig, WorkflowConfig
 from .configs import (
@@ -208,7 +208,7 @@ class ScriptEngineRunner:
         remote_runtime, _ = self.prepare_task(workflow_id, task, input_dir)
         return self.submit_prepared(task, remote_runtime)
 
-    def wait(self, submission: Submission) -> dict[str, Any]:
+    def wait(self, submission: Submission, on_state: Callable[[str], None] | None = None) -> dict[str, Any]:
         deadline = time.monotonic() + self.contract.run_timeout_seconds
         last_state = None
         while time.monotonic() < deadline:
@@ -216,6 +216,8 @@ class ScriptEngineRunner:
             state = parse_squeue_state(queue.stdout)
             if state and state != last_state:
                 last_state = state
+                if on_state:
+                    on_state(state)
             if state:
                 time.sleep(self.contract.poll_interval_seconds)
                 continue

@@ -19,13 +19,23 @@ class PostProcessingError(RuntimeError):
 
 
 class LuciaProcessor:
-    def __init__(self, workflow_root: Path, config: WorkflowConfig, contract: ScriptEngineConfig, remote: RemoteExecutor, config_path: Path, dataset_lock: Any = None):
+    def __init__(
+        self,
+        workflow_root: Path,
+        config: WorkflowConfig,
+        contract: ScriptEngineConfig,
+        remote: RemoteExecutor,
+        config_path: Path,
+        dataset_lock: Any = None,
+        artifact_root: Path | None = None,
+    ):
         self.workflow_root = workflow_root
         self.config = config
         self.contract = contract
         self.remote = remote
         self.config_path = config_path
         self.dataset_lock = dataset_lock
+        self.artifact_root = artifact_root or workflow_root / "out" / "scriptengine" / "artifacts"
         self.lucia = workflow_root / contract.lucia_script
         if not self.lucia.is_file():
             raise PostProcessingError(f"Lucia script does not exist: {self.lucia}")
@@ -33,7 +43,7 @@ class LuciaProcessor:
     def process(self, task: ScriptEngineTask, packing_path: Path, dataset_path: Path) -> dict[str, Any]:
         if self.contract.expected_chunks != 1:
             raise PostProcessingError("direct ScriptEngine currently requires expected_chunks=1")
-        task_root = self.workflow_root / "out" / "scriptengine" / "artifacts" / task.name
+        task_root = self.artifact_root / task.name
         task_root.mkdir(parents=True, exist_ok=True)
         tables: list[Path] = []
         rows_count = 0

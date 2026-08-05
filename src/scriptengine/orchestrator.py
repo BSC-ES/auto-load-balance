@@ -24,7 +24,7 @@ from ..cli.run_load_balancer_autosubmit import (
     residual_outliers,
     select_candidates,
 )
-from .configs import ScriptEngineTask, task_run_dir, task_runtime_dir, workflow_digest
+from .configs import ScriptEngineTask, safe_task_name, task_run_dir, task_runtime_dir, workflow_digest
 from .graph import render_graph
 from .post import LuciaProcessor
 from .runner import ScriptEngineRunner, SimulationError
@@ -187,7 +187,7 @@ def _write_candidates(root: Path, iteration: int, config: WorkflowConfig, models
             "predicted_coupled_chsy": predictions["coupled"]["chsy"],
             "predicted_cpl_cost": None,
         })
-    output = root / "out" / f"candidates_{iteration}.yml"
+    output = state_dir / f"candidates_{iteration}.yml"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(yaml.safe_dump({"case": "ece4-scriptengine", "iteration": iteration, "candidates": result}, sort_keys=False), encoding="utf8")
     audit = {
@@ -197,11 +197,17 @@ def _write_candidates(root: Path, iteration: int, config: WorkflowConfig, models
         "excluded": sorted(str(item) for item in excluded),
         "candidate_count": len(result),
     }
-    (root / "out" / f"lb_audit_{iteration}.yml").write_text(yaml.safe_dump(audit, sort_keys=False), encoding="utf8")
+    (state_dir / f"lb_audit_{iteration}.yml").write_text(yaml.safe_dump(audit, sort_keys=False), encoding="utf8")
 
 
-def _generate_candidates(root: Path, config: WorkflowConfig, iteration: int, state_dir: Path) -> list[dict[str, Any]]:
-    rows = _load_rows(root / "out" / "measurements.csv")
+def _generate_candidates(
+    root: Path,
+    config: WorkflowConfig,
+    iteration: int,
+    state_dir: Path,
+    dataset: Path,
+) -> list[dict[str, Any]]:
+    rows = _load_rows(dataset)
     if not rows:
         raise OrchestrationError("cannot balance without measurements.csv")
     preliminary = fit_models(rows, config.components.balanced)
@@ -213,7 +219,7 @@ def _generate_candidates(root: Path, config: WorkflowConfig, iteration: int, sta
 
 
 def _update_balancing_jobs(state: dict[str, Any], iteration: int, state_dir: Path, config: WorkflowConfig, contract: ScriptEngineConfig) -> None:
-    candidates_path = state_dir.parent.parent / f"candidates_{iteration}.yml"
+    candidates_path = state_dir / f"candidates_{iteration}.yml"
     data = yaml.safe_load(candidates_path.read_text(encoding="utf8"))
     by_member = {int(item["member"]): item for item in data["candidates"]}
     for member, candidate in by_member.items():
@@ -226,7 +232,7 @@ def _update_balancing_jobs(state: dict[str, Any], iteration: int, state_dir: Pat
         job["remote_runtime"] = None
 
 
-def _run_final_report(root: Path, config_path: Path) -> None:
+def _run_final_report(root: Path, config_path: Path, dataset: Path) -> None:
     command = [
         sys.executable,
         "-m",
@@ -236,7 +242,7 @@ def _run_final_report(root: Path, config_path: Path) -> None:
         "--config",
         str(config_path),
         "--dataset",
-        str(root / "out" / "measurements.csv"),
+        str(dataset),
         "--output",
         str(root / "out" / "final_report.yml"),
     ]
@@ -258,7 +264,7 @@ class ScriptEngineOrchestrator:
         self._state_lock = RLock()
         self._dataset_lock = RLock()
         self.runner = ScriptEngineRunner(self.root, self.config, self.contract)
-        self.dataset = self.root / "out" / "measurements.csv"
+        self.dataset = self.state_dir / "measurements.csv"
         self.processor = LuciaProcessor(
             self.root,
             self.config,
@@ -266,6 +272,7 @@ class ScriptEngineOrchestrator:
             self.runner.remote,
             self.config_path,
             dataset_lock=self._dataset_lock,
+            artifact_root=self.state_dir / "artifacts",
         )
 
     def initialize(self) -> dict[str, Any]:
@@ -334,7 +341,8 @@ class ScriptEngineOrchestrator:
 
     def _run_simulation(self, state: dict[str, Any], job: dict[str, Any]) -> None:
         task = _task_from_job(job)
-        remote_runtime = job.get("remote_runtime") or task_runtime_dir(self.contract, self.contract.project_root, state["workflow_id"], task.name)
+        runtime_key = job.get("runtime_id") or state["workflow_id"]
+        remote_runtime = job.get("remote_runtime") or task_runtime_dir(self.contract, self.contract.project_root, runtime_key, task.name)
         input_dir = self.state_dir / "inputs" / task.name
         if job["status"] in {"submitting", "queued", "running"}:
             submission = self.runner.recover(task, remote_runtime, job.get("job_id"))
@@ -355,12 +363,23 @@ class ScriptEngineOrchestrator:
             with self._state_lock:
                 state["jobs"][task.name]["job_id"] = submission.job_id
             self._save_graph(state)
-        if state["jobs"][task.name]["status"] == "queued":
-            self._transition(state, task.name, "running")
-            self._save_graph(state)
-        result = self.runner.wait(submission)
+        def on_slurm_state(slurm_state: str) -> None:
+            if slurm_state == "RUNNING" and state["jobs"][task.name]["status"] == "queued":
+                self._transition(state, task.name, "running")
+                self._save_graph(state)
+
+        result = self.runner.wait(submission, on_state=on_slurm_state)
         self._transition(state, task.name, "completed", **{key: value for key, value in result.items() if key != "job_id"})
         self._save_graph(state)
+
+    def _prepare_simulation_retry(self, state: dict[str, Any], job: dict[str, Any]) -> None:
+        attempt = int(job.get("attempts", 0)) + 1
+        runtime_id = f"{state['workflow_id']}-{safe_task_name(job['id'])}-retry{attempt}"
+        with self._state_lock:
+            job["runtime_id"] = runtime_id
+            job["remote_runtime"] = None
+            job.pop("job_id", None)
+            job["run_dir"] = task_run_dir(self.contract, self.contract.project_root, job["id"], runtime_id)
 
     def _run_job(self, state: dict[str, Any], job: dict[str, Any]) -> None:
         if job["kind"] == "preflight":
@@ -375,11 +394,11 @@ class ScriptEngineOrchestrator:
             result = self.processor.process(task, Path(simulation["packing"]), self.dataset)
             self._transition(state, job["id"], "completed", **result)
         elif job["kind"] == "load_balance":
-            _generate_candidates(self.root, self.config, int(job["iteration"]), self.state_dir)
+            _generate_candidates(self.root, self.config, int(job["iteration"]), self.state_dir, self.dataset)
             _update_balancing_jobs(state, int(job["iteration"]), self.state_dir, self.config, self.contract)
             self._transition(state, job["id"], "completed")
         elif job["kind"] == "final_report":
-            _run_final_report(self.root, self.config_path)
+            _run_final_report(self.root, self.config_path, self.dataset)
             self._transition(state, job["id"], "completed", report=str(self.root / "out" / "final_report.yml"))
         else:
             raise OrchestrationError(f"unknown workflow job kind: {job['kind']}")
@@ -408,6 +427,8 @@ class ScriptEngineOrchestrator:
             if retry_failed:
                 for job in state["jobs"].values():
                     if job["status"] == "failed":
+                        if job["kind"] == "simulation":
+                            self._prepare_simulation_retry(state, job)
                         self._transition(state, job["id"], "ready")
                         self._save_graph(state)
             while True:

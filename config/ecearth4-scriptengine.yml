@@ -27,7 +27,9 @@ packing_rules:
 scalability:
   members: 5
   min_nodes: 4
-  max_nodes: 20
+  # SIM3 (12 nodes) stalls reproducibly during coupled initialization; retain
+  # only the demonstrated 4–8-node operational envelope for AutoLB fitting.
+  max_nodes: 8
 
 balancing:
   members: 3
