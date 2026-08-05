@@ -87,11 +87,15 @@ class RemoteExecutor:
         return result
 
 
-SUBMITTED_RE = re.compile(r"Submitted batch job\s+(\d+)")
+SUBMISSION_PATTERNS = (
+    re.compile(r"Submitted batch job\s+(\d+)"),
+    re.compile(r"JOB_ID=(\d+)"),
+    re.compile(r"JOBID is\s+(\d+)"),
+)
 
 
 def parse_submission_id(output: str) -> str | None:
-    matches = SUBMITTED_RE.findall(output)
+    matches = [match for pattern in SUBMISSION_PATTERNS for match in pattern.findall(output)]
     return matches[-1] if matches else None
 
 

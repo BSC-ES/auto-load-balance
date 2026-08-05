@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +19,13 @@ class PostProcessingError(RuntimeError):
 
 
 class LuciaProcessor:
-    def __init__(self, workflow_root: Path, config: WorkflowConfig, contract: ScriptEngineConfig, remote: RemoteExecutor, config_path: Path):
+    def __init__(self, workflow_root: Path, config: WorkflowConfig, contract: ScriptEngineConfig, remote: RemoteExecutor, config_path: Path, dataset_lock: Any = None):
         self.workflow_root = workflow_root
         self.config = config
         self.contract = contract
         self.remote = remote
         self.config_path = config_path
+        self.dataset_lock = dataset_lock
         self.lucia = workflow_root / contract.lucia_script
         if not self.lucia.is_file():
             raise PostProcessingError(f"Lucia script does not exist: {self.lucia}")
@@ -62,13 +64,14 @@ class LuciaProcessor:
             table = log_dir / "lucia_lite_results" / "table.csv"
             self._validate_complete(table, packing_path)
             validate_table(table, packing_path, self.config_path, "ece4-scriptengine")
-            rows_count += append_table(table, dataset_path, {
-                "phase": task.phase,
-                "iteration": task.iteration,
-                "member": task.member,
-                "chunk": chunk,
-                "packing": str(packing_path),
-            })
+            with self.dataset_lock or nullcontext():
+                rows_count += append_table(table, dataset_path, {
+                    "phase": task.phase,
+                    "iteration": task.iteration,
+                    "member": task.member,
+                    "chunk": chunk,
+                    "packing": str(packing_path),
+                })
             tables.append(table)
         return {"tables": [str(path) for path in tables], "rows": rows_count}
 

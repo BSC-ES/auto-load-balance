@@ -1,4 +1,7 @@
 from pathlib import Path
+from threading import Barrier, RLock
+from types import SimpleNamespace
+import time
 
 import yaml
 
@@ -8,12 +11,13 @@ from src.packing import build_packing
 from src.scriptengine.configs import (
     ScriptEngineTask,
     render_overlay,
+    render_reset_overlay,
     render_user_overlay,
     remote_join,
     task_run_dir,
 )
 from src.scriptengine.graph import render_graph
-from src.scriptengine.orchestrator import build_initial_jobs
+from src.scriptengine.orchestrator import ScriptEngineOrchestrator, build_initial_jobs
 from src.cli.final_report_autosubmit import aggregate_simulation_rows
 from src.scriptengine.remote import parse_sacct, parse_submission_id, parse_squeue_state
 from src.scriptengine.state import create_state, ready_jobs, transition
@@ -56,6 +60,9 @@ def test_overlay_contains_independent_run_and_operational_contract(tmp_path):
     assert context["job"]["launch"]["method"] == "slurm-wrapper-taskset"
     assert context["job"]["resubmit"] is False
     assert context["job"]["groups"] == packing.groups
+    assert "components" not in context["model_config"]
+    reset = yaml.safe_load(render_reset_overlay())
+    assert reset[0]["base.context"]["job"]["groups"] == {}
     user = yaml.safe_load(render_user_overlay(task, contract.project_root))
     assert user[0]["base.context"]["experiment"]["base_dir"] == contract.project_root
 
@@ -92,6 +99,45 @@ def test_state_transitions_and_graph_rendering(tmp_path):
     assert svg is None or svg.is_file()
 
 
+def test_post_lucia_jobs_are_scheduled_concurrently():
+    jobs = [
+        {"id": "MODEL_BUILT", "kind": "preflight", "dependencies": []},
+        {"id": "SIM_1", "kind": "simulation", "dependencies": ["MODEL_BUILT"]},
+        {"id": "POST_1", "kind": "post_lucia", "dependencies": ["SIM_1"], "simulation": "SIM_1"},
+        {"id": "SIM_2", "kind": "simulation", "dependencies": ["MODEL_BUILT"]},
+        {"id": "POST_2", "kind": "post_lucia", "dependencies": ["SIM_2"], "simulation": "SIM_2"},
+    ]
+    state = create_state("test-concurrency", "digest", jobs)
+    for name in ("MODEL_BUILT", "SIM_1", "SIM_2"):
+        state["jobs"][name]["status"] = "completed"
+    orchestrator = ScriptEngineOrchestrator.__new__(ScriptEngineOrchestrator)
+    orchestrator._state_lock = RLock()
+    orchestrator.config = SimpleNamespace(
+        scalability=SimpleNamespace(members=2),
+        balancing=SimpleNamespace(members=1),
+    )
+    snapshots = []
+    orchestrator.initialize = lambda: state
+    orchestrator._save_graph = lambda current: snapshots.append({name: job["status"] for name, job in current["jobs"].items()})
+    started = Barrier(2)
+    events = []
+
+    def fake_post(current, job):
+        events.append(("start", job["id"]))
+        started.wait(timeout=5)
+        time.sleep(0.02)
+        events.append(("finish", job["id"]))
+        return {"rows": 1}
+
+    orchestrator._run_post_lucia = fake_post
+    orchestrator.run(stop_after="POST_2")
+    first_finish = min(index for index, event in enumerate(events) if event[0] == "finish")
+    assert all(index < first_finish for index, event in enumerate(events) if event[0] == "start")
+    assert state["jobs"]["POST_1"]["status"] == "completed"
+    assert state["jobs"]["POST_2"]["status"] == "completed"
+    assert any(snapshot["POST_1"] == "running" and snapshot["POST_2"] == "running" for snapshot in snapshots)
+
+
 def test_final_report_aggregates_chunks_by_simulation():
     rows = []
     for chunk, sypd in (("1", 10.0), ("2", 14.0)):
@@ -119,5 +165,6 @@ def test_final_report_aggregates_chunks_by_simulation():
 
 def test_slurm_output_parsers():
     assert parse_submission_id("debug\nSubmitted batch job 12345\n") == "12345"
+    assert parse_submission_id("JOBID is 12346\n") == "12346"
     assert parse_squeue_state("\nRUNNING\n") == "RUNNING"
     assert parse_sacct("COMPLETED|0:0\n") == [("COMPLETED", "0:0")]

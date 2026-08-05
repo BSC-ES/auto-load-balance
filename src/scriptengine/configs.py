@@ -45,8 +45,12 @@ def safe_task_name(name: str) -> str:
     return "".join(char if char.isalnum() or char in "-_" else "_" for char in name)
 
 
-def task_run_dir(contract: ScriptEngineConfig, project_root: str, task_name: str) -> str:
-    return remote_join(resolve_remote_path(project_root, contract.run_root), safe_task_name(task_name))
+def task_run_dir(contract: ScriptEngineConfig, project_root: str, task_name: str, workflow_id: str | None = None) -> str:
+    parts = [resolve_remote_path(project_root, contract.run_root)]
+    if workflow_id:
+        parts.append(safe_task_name(workflow_id))
+    parts.append(safe_task_name(task_name))
+    return remote_join(*parts)
 
 
 def task_runtime_dir(contract: ScriptEngineConfig, project_root: str, workflow_id: str, task_name: str) -> str:
@@ -61,9 +65,6 @@ def _overlay_payload(
 ) -> list[dict[str, Any]]:
     task_id = safe_task_name(f"ALB_{task.name}")
     slurm_name = task_id[:120]
-    components = list(config.components.all)
-    if "oasis" not in components:
-        components.append("oasis")
     return [{
         "base.context": {
             "experiment": {
@@ -74,7 +75,6 @@ def _overlay_payload(
                 "schedule": {"nlegs": 1},
             },
             "model_config": {
-                "components": components,
                 "oasis": {"load_balancing": 1},
             },
             "job": {
@@ -103,6 +103,16 @@ def _overlay_payload(
 
 def render_overlay(config: WorkflowConfig, contract: ScriptEngineConfig, task: ScriptEngineTask, project_root: str) -> str:
     return yaml.safe_dump(_overlay_payload(config, contract, task, project_root), sort_keys=False)
+
+
+def render_reset_overlay() -> str:
+    """Reset list-valued defaults before applying AutoLB's packing.
+
+    ScriptEngine uses deepmerge's list-append strategy. The authoritative
+    experiment config contains example groups, so a mapping type change clears
+    that list before the allocation overlay supplies the candidate groups.
+    """
+    return yaml.safe_dump([{"base.context": {"job": {"groups": {}}}}], sort_keys=False)
 
 
 def render_user_overlay(task: ScriptEngineTask, project_root: str) -> str:

@@ -70,7 +70,8 @@ scriptengine:
   slurm:
     account: bsc32
     qos: gp_debug
-    wallclock: "2:00:00"
+    # HPCTasks passes numeric values directly to sbatch; Slurm interprets them as minutes.
+    wallclock: "120"
 
 dev:
   toy_model: false

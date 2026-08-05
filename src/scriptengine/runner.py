@@ -11,6 +11,7 @@ from ..config.models import ScriptEngineConfig, WorkflowConfig
 from .configs import (
     ScriptEngineTask,
     render_overlay,
+    render_reset_overlay,
     render_user_overlay,
     resolve_remote_path,
     safe_task_name,
@@ -83,13 +84,15 @@ class ScriptEngineRunner:
             warnings.append("remote EC-Earth checkout has local changes; AutoLB will not modify them")
         return PreflightResult(self.project_root, tuple(warnings))
 
-    def _input_paths(self, task: ScriptEngineTask, input_dir: Path) -> tuple[Path, Path]:
+    def _input_paths(self, task: ScriptEngineTask, input_dir: Path) -> tuple[Path, Path, Path]:
         input_dir.mkdir(parents=True, exist_ok=True)
         user_path = input_dir / "user.yml"
+        reset_path = input_dir / "reset.yml"
         overlay_path = input_dir / "allocation.yml"
         user_path.write_text(render_user_overlay(task, self.project_root), encoding="utf8")
+        reset_path.write_text(render_reset_overlay(), encoding="utf8")
         overlay_path.write_text(render_overlay(self.config, self.contract, task, self.project_root), encoding="utf8")
-        return user_path, overlay_path
+        return user_path, reset_path, overlay_path
 
     def prepare_task(self, workflow_id: str, task: ScriptEngineTask, input_dir: Path) -> tuple[str, str]:
         remote_runtime = task_runtime_dir(self.contract, self.project_root, workflow_id, task.name)
@@ -102,11 +105,15 @@ class ScriptEngineRunner:
             "test -f \"$runtime/scriptlib/main.yml\";",
         ])
         self.remote.run(command)
-        user_path, overlay_path = self._input_paths(task, input_dir)
+        user_path, reset_path, overlay_path = self._input_paths(task, input_dir)
         self.remote.upload(user_path, f"{remote_runtime}/autolb-user.yml")
+        self.remote.upload(reset_path, f"{remote_runtime}/autolb-reset.yml")
         self.remote.upload(overlay_path, f"{remote_runtime}/autolb-allocation.yml")
         marker = f"{remote_runtime}/.autolb-executables"
-        marker_check = self.remote.run(f"test -f {shlex.quote(marker)}", check=False)
+        marker_check = self.remote.run(
+            f"test \"$(cat {shlex.quote(marker)} 2>/dev/null)\" = ready-v2",
+            check=False,
+        )
         if not marker_check.ok:
             # The override is applied only to the per-task runtime copy, never
             # to the compiled EC-Earth checkout.
@@ -120,7 +127,12 @@ class ScriptEngineRunner:
                 per_component.append(
                     f"printf %s {shlex.quote(encoded)} | xxd -r -p >> {shlex.quote(remote_runtime)}/scriptlib/config-{component}.yml"
                 )
-            per_component.append(f"printf '%s\\n' ready > {shlex.quote(marker)}")
+            aliases = """\n- base.link:\n    target: \"ICMGG{{ experiment.id }}INIT\"\n    link: \"ICMGG{{ experiment.id[:3] }}_INIT\"\n- base.link:\n    target: \"ICMGG{{ experiment.id }}INIUA\"\n    link: \"ICMGG{{ experiment.id[:3] }}_INIUA\"\n- base.link:\n    target: \"ICMSH{{ experiment.id }}INIT\"\n    link: \"ICMSH{{ experiment.id[:3] }}_INIT\"\n- base.link:\n    target: \"ICMCL{{ experiment.id }}INIT\"\n    link: \"ICMCL{{ experiment.id[:3] }}_INIT\"\n"""
+            encoded = aliases.encode().hex()
+            per_component.append(
+                f"printf %s {shlex.quote(encoded)} | xxd -r -p >> {shlex.quote(remote_runtime)}/scriptlib/setup-oifs.yml"
+            )
+            per_component.append(f"printf '%s\\n' ready-v2 > {shlex.quote(marker)}")
             self.remote.run("; ".join(per_component))
         return remote_runtime, task.run_dir
 
@@ -128,6 +140,7 @@ class ScriptEngineRunner:
         platform = self._root(self.contract.platform_file)
         experiment = self._root(self.contract.experiment_config)
         user = f"{remote_runtime}/autolb-user.yml"
+        reset = f"{remote_runtime}/autolb-reset.yml"
         overlay = f"{remote_runtime}/autolb-allocation.yml"
         receipt = f"{remote_runtime}/.autolb-submission"
         log = f"{remote_runtime}/autolb-se.log"
@@ -137,10 +150,10 @@ class ScriptEngineRunner:
             f"cd {shlex.quote(remote_runtime)}",
             "eval \"$(conda shell.bash hook)\"",
             f"conda activate {shlex.quote(self.contract.conda_prefix)}",
-            f"se --loglevel debug {shlex.quote(user)} {shlex.quote(platform)} {shlex.quote(experiment)} {shlex.quote(overlay)} scriptlib/main.yml > {shlex.quote(log)} 2>&1",
+            f"se --loglevel debug {shlex.quote(user)} {shlex.quote(platform)} {shlex.quote(experiment)} {shlex.quote(reset)} {shlex.quote(overlay)} scriptlib/main.yml > {shlex.quote(log)} 2>&1",
             "rc=$?",
-            f"job_id=$(grep -oE 'Submitted batch job[[:space:]]+[0-9]+' {shlex.quote(log)} | tail -1 | awk '{{print $NF}}')",
-            f"if [ -n \"${{job_id}}\" ]; then printf '%s\\n' \"${{job_id}}\" > {shlex.quote(receipt)}.tmp && mv {shlex.quote(receipt)}.tmp {shlex.quote(receipt)}; fi",
+            f"job_id=$(grep -oE 'JOBID is[[:space:]]+[0-9]+' {shlex.quote(log)} | tail -1 | grep -oE '[0-9]+$')",
+            f"if [ -n \"${{job_id}}\" ]; then printf 'JOB_ID=%s\\n' \"${{job_id}}\" > {shlex.quote(receipt)}.tmp && mv {shlex.quote(receipt)}.tmp {shlex.quote(receipt)}; fi",
             f"printf 'TASK=%s\\nJOB_ID=%s\\nEXIT=%s\\n' {shlex.quote(token)} \"${{job_id:-}}\" \"$rc\"",
             "cat " + shlex.quote(log),
             "exit $rc",
@@ -152,8 +165,9 @@ class ScriptEngineRunner:
         if not result.ok:
             return None
         for line in result.stdout.splitlines():
-            if line.startswith("JOB_ID=") and line.partition("=")[2].strip():
-                return line.partition("=")[2].strip()
+            value = line.partition("=")[2].strip() if line.startswith("JOB_ID=") else line.strip()
+            if value.isdigit():
+                return value
         return None
 
     def _reconcile(self, task: ScriptEngineTask) -> str | None:
@@ -184,8 +198,8 @@ class ScriptEngineRunner:
             raise SimulationError("ScriptEngine submission returned no Slurm job ID and could not be reconciled")
         return Submission(job_id, remote_runtime, task.run_dir, task.name)
 
-    def recover(self, task: ScriptEngineTask, remote_runtime: str) -> Submission | None:
-        job_id = self._receipt(remote_runtime) or self._reconcile(task)
+    def recover(self, task: ScriptEngineTask, remote_runtime: str, known_job_id: str | None = None) -> Submission | None:
+        job_id = known_job_id or self._receipt(remote_runtime) or self._reconcile(task)
         if not job_id:
             return None
         return Submission(job_id, remote_runtime, task.run_dir, task.name)
@@ -222,7 +236,7 @@ class ScriptEngineRunner:
 
     def _check_artifacts(self, submission: Submission) -> None:
         log_root = f"{submission.remote_run_dir}/log/001"
-        command = " ".join([
+        command = " && ".join([
             f"test -d {shlex.quote(log_root)}",
             f"test -f {shlex.quote(log_root + '/timing.log')}",
             f"test -f {shlex.quote(log_root + '/load_balancing_info.txt')}",
