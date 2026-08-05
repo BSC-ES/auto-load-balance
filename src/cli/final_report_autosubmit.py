@@ -94,8 +94,10 @@ def aggregate_simulation_rows(rows: list[dict[str, str]]) -> list[dict[str, str]
 
 def main() -> None:
     args = parse_args()
-    workflow = args.dataset.parent.parent
-    spec, config, _ = resolve_case(workflow, args.case, args.config)
+    workflow = args.dataset.parent.parent if args.dataset.parent.name == "out" else args.dataset.parent
+    config_path = args.config.resolve() if args.config else None
+    spec, config, _ = resolve_case(workflow, args.case, config_path)
+    artifact_dir = workflow if args.dataset.parent.name != "out" else workflow / "out"
     with args.dataset.open(newline="", encoding="utf8") as stream:
         rows = list(csv.DictReader(stream))
     aggregated = aggregate_simulation_rows(rows)
@@ -126,10 +128,9 @@ def main() -> None:
                            and row["component_name"].lower() == name)["nproc"])
             for name in config.components.balanced
         })
-    workflow = args.dataset.parent.parent
     prediction_validation = []
     prediction_quality = []
-    for candidate_path in sorted((workflow / "out").glob("candidates_*.yml")):
+    for candidate_path in sorted(artifact_dir.glob("candidates_*.yml")):
         with candidate_path.open(encoding="utf8") as stream:
             candidate_data = yaml.safe_load(stream) or {}
         candidate_rows = candidate_data.get("candidates", [])
@@ -138,7 +139,7 @@ def main() -> None:
         for candidate in candidate_rows:
             candidate["iteration"] = candidate_data["iteration"]
         validation = validate_predictions(candidate_rows, rows)
-        validation_path = workflow / "out" / f"prediction_validation_{candidate_data['iteration']}.yml"
+        validation_path = artifact_dir / f"prediction_validation_{candidate_data['iteration']}.yml"
         validation_path.write_text(yaml.safe_dump(validation, sort_keys=False), encoding="utf8")
         prediction_validation.append({
             "iteration": candidate_data["iteration"],
@@ -155,13 +156,15 @@ def main() -> None:
         output_stem="final_report",
         footnote=prediction_quality_footnote(prediction_quality),
         case=spec.name,
+        output_dir=artifact_dir,
+        candidate_dir=artifact_dir,
     )
-    load_distribution = workflow / "out" / "final_load_distribution.yml"
+    load_distribution = artifact_dir / "final_load_distribution.yml"
     write_load_distribution(load_distribution, Path(best["packing"]))
     report = {
         "best_measured": best,
         "candidates": coupled,
-        "diagnostics": str(workflow / "out" / "final_report.png"),
+        "diagnostics": str(artifact_dir / "final_report.png"),
         "load_distribution": str(load_distribution),
         "prediction_validation": prediction_validation,
         "prediction_quality": prediction_quality,
