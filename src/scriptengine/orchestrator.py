@@ -1,0 +1,415 @@
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ..config.cases import resolve_case
+from ..config.models import ScriptEngineConfig, WorkflowConfig
+from ..packing import Packing, build_packing, scalability_node_counts, write_packing
+from ..cli.run_load_balancer_autosubmit import (
+    amdahl,
+    exponential,
+    fit_models,
+    outlier_members,
+    residual_outliers,
+    select_candidates,
+)
+from .configs import ScriptEngineTask, task_run_dir, task_runtime_dir, workflow_digest
+from .graph import render_graph
+from .post import LuciaProcessor
+from .runner import ScriptEngineRunner, SimulationError
+from .state import (
+    StateError,
+    assert_compatible,
+    create_state,
+    ready_jobs,
+    read_state,
+    save_state,
+    transition,
+)
+
+
+class OrchestrationError(RuntimeError):
+    pass
+
+
+def _task_job(name: str, phase: str, iteration: int, member: int, dependencies: list[str], packing: Path | None, contract: ScriptEngineConfig) -> dict[str, Any]:
+    task = {
+        "id": name,
+        "kind": "simulation",
+        "phase": phase,
+        "iteration": iteration,
+        "member": member,
+        "dependencies": dependencies,
+        "packing": str(packing) if packing else None,
+    }
+    if packing:
+        task["run_dir"] = task_run_dir(contract, contract.project_root, name)
+        task["remote_runtime"] = None
+    return task
+
+
+def build_initial_jobs(config: WorkflowConfig, contract: ScriptEngineConfig, state_dir: Path) -> list[dict[str, Any]]:
+    jobs: list[dict[str, Any]] = [{"id": "MODEL_BUILT", "kind": "preflight", "dependencies": []}]
+    packing_dir = state_dir / "packings"
+    nodes = scalability_node_counts(config.scalability.min_nodes, config.scalability.max_nodes, config.scalability.members)
+    previous_posts: list[str] = []
+    for member, node_count in enumerate(nodes, start=1):
+        name = f"SIM_SCALABILITY_{member}"
+        packing = build_packing(config, node_count)
+        packing_path = packing_dir / f"{name}.yml"
+        write_packing(packing_path, packing)
+        jobs.append(_task_job(name, "scalability", 1, member, ["MODEL_BUILT"], packing_path, contract))
+        post = f"POST_LUCIA_SCALABILITY_{member}"
+        jobs.append({
+            "id": post,
+            "kind": "post_lucia",
+            "phase": "scalability",
+            "iteration": 1,
+            "member": member,
+            "dependencies": [name],
+            "simulation": name,
+        })
+        previous_posts.append(post)
+
+    for iteration in range(1, config.balancing.iterations + 1):
+        load_balance = f"LOAD_BALANCE_{iteration}"
+        dependencies = previous_posts if iteration == 1 else [
+            f"POST_LUCIA_BALANCING_{iteration - 1}_{member}"
+            for member in range(1, config.balancing.members + 1)
+        ]
+        jobs.append({
+            "id": load_balance,
+            "kind": "load_balance",
+            "iteration": iteration,
+            "member": 0,
+            "dependencies": dependencies,
+        })
+        posts: list[str] = []
+        for member in range(1, config.balancing.members + 1):
+            simulation = f"SIM_BALANCING_{iteration}_{member}"
+            jobs.append(_task_job(simulation, "balancing", iteration, member, [load_balance], None, contract))
+            post = f"POST_LUCIA_BALANCING_{iteration}_{member}"
+            jobs.append({
+                "id": post,
+                "kind": "post_lucia",
+                "phase": "balancing",
+                "iteration": iteration,
+                "member": member,
+                "dependencies": [simulation],
+                "simulation": simulation,
+            })
+            posts.append(post)
+        previous_posts = posts
+    jobs.append({
+        "id": "FINAL_REPORT",
+        "kind": "final_report",
+        "dependencies": previous_posts,
+    })
+    return jobs
+
+
+def _load_packing(path: Path) -> Packing:
+    data = yaml.safe_load(path.read_text(encoding="utf8"))
+    return Packing(
+        nodes=int(data["nodes"]),
+        groups=list(data["groups"]),
+        ranks={name: int(value) for name, value in data["ranks"].items()},
+        cores={name: int(value) for name, value in data["cores"].items()},
+        idle_cores=int(data["idle_cores"]),
+    )
+
+
+def _task_from_job(job: dict[str, Any]) -> ScriptEngineTask:
+    packing_path = job.get("packing")
+    if not packing_path:
+        raise OrchestrationError(f"simulation has no packing: {job['id']}")
+    packing = _load_packing(Path(packing_path))
+    return ScriptEngineTask(
+        name=job["id"],
+        phase=job["phase"],
+        iteration=int(job["iteration"]),
+        member=int(job["member"]),
+        nodes=packing.nodes,
+        packing=packing,
+        run_dir=job["run_dir"],
+        remote_runtime=job.get("remote_runtime") or "",
+    )
+
+
+def _load_rows(path: Path) -> list[dict[str, str]]:
+    if not path.exists():
+        return []
+    with path.open(newline="", encoding="utf8") as stream:
+        return list(csv.DictReader(stream))
+
+
+def _write_candidates(root: Path, iteration: int, config: WorkflowConfig, models, rows, excluded, candidates: list[dict[str, Any]], state_dir: Path) -> None:
+    result: list[dict[str, Any]] = []
+    for member, candidate in enumerate(candidates, start=1):
+        ranks = {name: int(candidate[name]) for name in config.components.balanced}
+        packing = build_packing(config, int(candidate["nodes"]), ranks)
+        packing_path = state_dir / "packings" / f"SIM_BALANCING_{iteration}_{member}.yml"
+        write_packing(packing_path, packing)
+        predictions = {
+            name: {
+                "sypd": float(amdahl(ranks[name], *models[name][0])),
+                "chsy": float(exponential(ranks[name], *models[name][1])),
+                "cpl_cost": None,
+            }
+            for name in ranks
+        }
+        predictions["coupled"] = {
+            "sypd": min(value["sypd"] for value in predictions.values()),
+            "chsy": sum(value["chsy"] for value in predictions.values()),
+            "cpl_cost": None,
+        }
+        result.append({
+            "member": member,
+            "strategy": candidate.get("strategy", "global_search"),
+            "refinement_source": candidate.get("refinement_source"),
+            "iteration": iteration,
+            "nodes": int(candidate["nodes"]),
+            "ranks": ranks,
+            "packing": str(packing_path),
+            "predictions": predictions,
+            "predicted_coupled_sypd": predictions["coupled"]["sypd"],
+            "predicted_coupled_chsy": predictions["coupled"]["chsy"],
+            "predicted_cpl_cost": None,
+        })
+    output = root / "out" / f"candidates_{iteration}.yml"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(yaml.safe_dump({"case": "ece4-scriptengine", "iteration": iteration, "candidates": result}, sort_keys=False), encoding="utf8")
+    audit = {
+        "case": "ece4-scriptengine",
+        "iteration": iteration,
+        "samples": len(rows),
+        "excluded": sorted(str(item) for item in excluded),
+        "candidate_count": len(result),
+    }
+    (root / "out" / f"lb_audit_{iteration}.yml").write_text(yaml.safe_dump(audit, sort_keys=False), encoding="utf8")
+
+
+def _generate_candidates(root: Path, config: WorkflowConfig, iteration: int, state_dir: Path) -> list[dict[str, Any]]:
+    rows = _load_rows(root / "out" / "measurements.csv")
+    if not rows:
+        raise OrchestrationError("cannot balance without measurements.csv")
+    preliminary = fit_models(rows, config.components.balanced)
+    excluded = residual_outliers(rows, config.components.balanced, preliminary)
+    models = fit_models(rows, config.components.balanced, excluded)
+    candidates = select_candidates(config, models, rows, excluded, case="ece4-scriptengine")
+    _write_candidates(root, iteration, config, models, rows, excluded, candidates, state_dir)
+    return candidates
+
+
+def _update_balancing_jobs(state: dict[str, Any], iteration: int, state_dir: Path, config: WorkflowConfig, contract: ScriptEngineConfig) -> None:
+    candidates_path = state_dir.parent.parent / f"candidates_{iteration}.yml"
+    data = yaml.safe_load(candidates_path.read_text(encoding="utf8"))
+    by_member = {int(item["member"]): item for item in data["candidates"]}
+    for member, candidate in by_member.items():
+        name = f"SIM_BALANCING_{iteration}_{member}"
+        job = state["jobs"][name]
+        job["packing"] = candidate["packing"]
+        job["nodes"] = candidate["nodes"]
+        job["ranks"] = candidate["ranks"]
+        job["run_dir"] = task_run_dir(contract, contract.project_root, name)
+        job["remote_runtime"] = None
+
+
+def _run_final_report(root: Path, config_path: Path) -> None:
+    command = [
+        sys.executable,
+        "-m",
+        "src.cli.final_report_autosubmit",
+        "--case",
+        "ece4-scriptengine",
+        "--config",
+        str(config_path),
+        "--dataset",
+        str(root / "out" / "measurements.csv"),
+        "--output",
+        str(root / "out" / "final_report.yml"),
+    ]
+    result = subprocess.run(command, cwd=root, text=True, capture_output=True, check=False)
+    if result.returncode:
+        raise OrchestrationError(f"final report failed: {result.stderr.strip() or result.stdout.strip()}")
+
+
+class ScriptEngineOrchestrator:
+    def __init__(self, root: Path, config_path: Path, state_path: Path):
+        self.root = root.resolve()
+        self.config_path = config_path.resolve()
+        self.state_path = state_path.resolve()
+        self.state_dir = self.state_path.parent / self.state_path.stem
+        self.spec, self.config, _ = resolve_case(self.root, "ece4-scriptengine", self.config_path)
+        if not self.config.scriptengine:
+            raise OrchestrationError("ece4-scriptengine requires the scriptengine configuration section")
+        self.contract = self.config.scriptengine
+        self.runner = ScriptEngineRunner(self.root, self.config, self.contract)
+        self.dataset = self.root / "out" / "measurements.csv"
+        self.processor = LuciaProcessor(self.root, self.config, self.contract, self.runner.remote, self.config_path)
+
+    def initialize(self) -> dict[str, Any]:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        input_digest = workflow_digest(self.config_path, self.config)
+        if self.state_path.exists():
+            state = read_state(self.state_path)
+            assert_compatible(state, input_digest)
+            return state
+        workflow_id = f"scriptengine-{input_digest[:12]}"
+        jobs = build_initial_jobs(self.config, self.contract, self.state_dir)
+        state = create_state(workflow_id, input_digest, jobs)
+        save_state(self.state_path, state)
+        render_graph(state, self.state_dir)
+        return state
+
+    def preflight(self) -> dict[str, Any]:
+        result = self.runner.preflight()
+        return {"project_root": result.project_root, "warnings": list(result.warnings)}
+
+    def status(self) -> dict[str, Any]:
+        state = read_state(self.state_path)
+        assert_compatible(state, workflow_digest(self.config_path, self.config))
+        return state
+
+    def _save_graph(self, state: dict[str, Any]) -> None:
+        save_state(self.state_path, state)
+        render_graph(state, self.state_dir)
+
+    def _run_simulation(self, state: dict[str, Any], job: dict[str, Any]) -> None:
+        task = _task_from_job(job)
+        remote_runtime = job.get("remote_runtime") or task_runtime_dir(self.contract, self.contract.project_root, state["workflow_id"], task.name)
+        input_dir = self.state_dir / "inputs" / task.name
+        if job["status"] in {"submitting", "queued", "running"}:
+            submission = self.runner.recover(task, remote_runtime)
+            if submission is None:
+                raise SimulationError(f"submission for {task.name} is ambiguous; inspect remote Slurm state before retrying")
+        else:
+            self.runner.prepare_task(state["workflow_id"], task, input_dir)
+            transition(state, task.name, "submitting", remote_runtime=remote_runtime, run_dir=task.run_dir)
+            self._save_graph(state)
+            submission = self.runner.submit_prepared(task, remote_runtime)
+        if state["jobs"][task.name]["status"] == "submitting":
+            transition(state, task.name, "queued", job_id=submission.job_id, remote_runtime=submission.remote_runtime, run_dir=submission.remote_run_dir)
+            self._save_graph(state)
+        elif not state["jobs"][task.name].get("job_id"):
+            state["jobs"][task.name]["job_id"] = submission.job_id
+            self._save_graph(state)
+        if state["jobs"][task.name]["status"] == "queued":
+            transition(state, task.name, "running")
+            self._save_graph(state)
+        result = self.runner.wait(submission)
+        transition(state, task.name, "completed", **result)
+        self._save_graph(state)
+
+    def _run_job(self, state: dict[str, Any], job: dict[str, Any]) -> None:
+        if job["kind"] == "preflight":
+            result = self.preflight()
+            transition(state, job["id"], "completed", preflight=result)
+        elif job["kind"] == "simulation":
+            self._run_simulation(state, job)
+            return
+        elif job["kind"] == "post_lucia":
+            simulation = state["jobs"][job["simulation"]]
+            task = _task_from_job(simulation)
+            result = self.processor.process(task, Path(simulation["packing"]), self.dataset)
+            transition(state, job["id"], "completed", **result)
+        elif job["kind"] == "load_balance":
+            _generate_candidates(self.root, self.config, int(job["iteration"]), self.state_dir)
+            _update_balancing_jobs(state, int(job["iteration"]), self.state_dir, self.config, self.contract)
+            transition(state, job["id"], "completed")
+        elif job["kind"] == "final_report":
+            _run_final_report(self.root, self.config_path)
+            transition(state, job["id"], "completed", report=str(self.root / "out" / "final_report.yml"))
+        else:
+            raise OrchestrationError(f"unknown workflow job kind: {job['kind']}")
+        self._save_graph(state)
+
+    def run(self, retry_failed: bool = False) -> dict[str, Any]:
+        state = self.initialize()
+        active = [job for job in state["jobs"].values() if job["status"] in {"submitting", "queued", "running"}]
+        for job in active:
+            if job["kind"] != "simulation":
+                raise OrchestrationError(f"non-simulation job is active after restart: {job['id']}")
+            try:
+                self._run_simulation(state, job)
+            except Exception as exc:
+                transition(state, job["id"], "failed", error=str(exc))
+                self._save_graph(state)
+                raise
+        if retry_failed:
+            for job in state["jobs"].values():
+                if job["status"] == "failed":
+                    transition(state, job["id"], "ready")
+            self._save_graph(state)
+        while True:
+            ready = ready_jobs(state)
+            if not ready:
+                failed = [job["id"] for job in state["jobs"].values() if job["status"] == "failed"]
+                active = [job["id"] for job in state["jobs"].values() if job["status"] not in {"completed", "cancelled"}]
+                if failed:
+                    raise OrchestrationError(f"workflow has failed jobs: {', '.join(failed)}")
+                if active:
+                    raise OrchestrationError(f"workflow is waiting on unresolved jobs: {', '.join(active)}")
+                return state
+            for job in ready:
+                transition(state, job["id"], "ready")
+                self._save_graph(state)
+                try:
+                    self._run_job(state, job)
+                except Exception as exc:
+                    if state["jobs"][job["id"]]["status"] in {"ready", "submitting", "queued", "running"}:
+                        transition(state, job["id"], "failed", error=str(exc))
+                        self._save_graph(state)
+                    raise
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run AutoLB directly through EC-Earth 4 ScriptEngine.")
+    parser.add_argument("--case", required=True, choices=("ece4-scriptengine",))
+    parser.add_argument("--rootdir", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--config", type=Path, default=None)
+    parser.add_argument("--state", type=Path, default=None)
+    parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--initialize", action="store_true", help="Create the local workflow state and graph without remote execution")
+    parser.add_argument("--status", action="store_true")
+    parser.add_argument("--graph", action="store_true")
+    parser.add_argument("--retry-failed", action="store_true")
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    root = args.rootdir.resolve()
+    config_path = args.config or root / "config" / "ecearth4-scriptengine.yml"
+    state_path = args.state or root / "out" / "scriptengine" / "state.json"
+    orchestrator = ScriptEngineOrchestrator(root, config_path, state_path)
+    if args.preflight:
+        print(json.dumps(orchestrator.preflight(), indent=2))
+        return
+    if args.initialize:
+        state = orchestrator.initialize()
+        print(json.dumps({"state": str(state_path), "workflow_id": state["workflow_id"], "jobs": len(state["jobs"])}, indent=2))
+        return
+    if args.status:
+        state = orchestrator.status()
+        print(json.dumps({job_id: job["status"] for job_id, job in state["jobs"].items()}, indent=2, sort_keys=True))
+        return
+    if args.graph:
+        state = orchestrator.status()
+        dot, svg = render_graph(state, orchestrator.state_dir)
+        print(json.dumps({"dot": str(dot), "svg": str(svg) if svg else None}, indent=2))
+        return
+    orchestrator.run(retry_failed=args.retry_failed)
+    print(f"AutoLB ScriptEngine workflow completed: {state_path}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+import json
+import shlex
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ..config.models import ScriptEngineConfig, WorkflowConfig
+from .configs import (
+    ScriptEngineTask,
+    render_overlay,
+    render_user_overlay,
+    resolve_remote_path,
+    safe_task_name,
+    task_runtime_dir,
+)
+from .remote import RemoteExecutor, parse_sacct, parse_submission_id, parse_squeue_state, terminal_slurm_state
+
+
+class PreflightError(RuntimeError):
+    pass
+
+
+class SimulationError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class PreflightResult:
+    project_root: str
+    warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Submission:
+    job_id: str
+    remote_runtime: str
+    remote_run_dir: str
+    task_name: str
+
+
+class ScriptEngineRunner:
+    def __init__(self, workflow_root: Path, config: WorkflowConfig, contract: ScriptEngineConfig, remote: RemoteExecutor | None = None):
+        self.workflow_root = workflow_root
+        self.config = config
+        self.contract = contract
+        self.remote = remote or RemoteExecutor(contract.remote_host, contract.remote_user)
+        self.project_root = contract.project_root
+
+    def _root(self, value: str) -> str:
+        return resolve_remote_path(self.project_root, value)
+
+    def preflight(self) -> PreflightResult:
+        contract = self.contract
+        checks = [
+            ("project root", contract.project_root, "-d"),
+            ("runtime directory", self._root(contract.runtime_dir), "-d"),
+            ("platform file", self._root(contract.platform_file), "-f"),
+            ("experiment config", self._root(contract.experiment_config), "-f"),
+            ("ScriptEngine", f"{contract.conda_prefix}/bin/se", "-x"),
+        ]
+        for component, relative in contract.executables.items():
+            checks.append((f"{component} executable", self._root(relative), "-x"))
+        expressions = [f"test {operator} {shlex.quote(path)}" for _, path, operator in checks]
+        work_root = self._root(contract.remote_work_root)
+        expressions.extend([
+            f"mkdir -p {shlex.quote(work_root)}",
+            f"test -w {shlex.quote(work_root)}",
+        ])
+        result = self.remote.run(" && ".join(expressions), check=False)
+        if not result.ok:
+            failed = result.stderr.strip() or result.stdout.strip() or "remote preflight failed"
+            raise PreflightError(failed)
+
+        warnings: list[str] = []
+        status = self.remote.run(
+            f"git -C {shlex.quote(self.project_root)} status --porcelain 2>/dev/null || true",
+            check=False,
+        )
+        if status.stdout.strip():
+            warnings.append("remote EC-Earth checkout has local changes; AutoLB will not modify them")
+        return PreflightResult(self.project_root, tuple(warnings))
+
+    def _input_paths(self, task: ScriptEngineTask, input_dir: Path) -> tuple[Path, Path]:
+        input_dir.mkdir(parents=True, exist_ok=True)
+        user_path = input_dir / "user.yml"
+        overlay_path = input_dir / "allocation.yml"
+        user_path.write_text(render_user_overlay(task, self.project_root), encoding="utf8")
+        overlay_path.write_text(render_overlay(self.config, self.contract, task, self.project_root), encoding="utf8")
+        return user_path, overlay_path
+
+    def prepare_task(self, workflow_id: str, task: ScriptEngineTask, input_dir: Path) -> tuple[str, str]:
+        remote_runtime = task_runtime_dir(self.contract, self.project_root, workflow_id, task.name)
+        source_runtime = self._root(self.contract.runtime_dir)
+        command = " ".join([
+            "set -eu;",
+            f"source_runtime={shlex.quote(source_runtime)};",
+            f"runtime={shlex.quote(remote_runtime)};",
+            "if [ ! -e \"$runtime\" ]; then mkdir -p \"$(dirname \"$runtime\")\"; cp -a \"$source_runtime/.\" \"$runtime/\"; fi;",
+            "test -f \"$runtime/scriptlib/main.yml\";",
+        ])
+        self.remote.run(command)
+        user_path, overlay_path = self._input_paths(task, input_dir)
+        self.remote.upload(user_path, f"{remote_runtime}/autolb-user.yml")
+        self.remote.upload(overlay_path, f"{remote_runtime}/autolb-allocation.yml")
+        marker = f"{remote_runtime}/.autolb-executables"
+        marker_check = self.remote.run(f"test -f {shlex.quote(marker)}", check=False)
+        if not marker_check.ok:
+            # The override is applied only to the per-task runtime copy, never
+            # to the compiled EC-Earth checkout.
+            per_component = []
+            for component, path in self.contract.executables.items():
+                block = "- base.context:\n    job:\n      %s:\n        exe: %s\n" % (
+                    component,
+                    json.dumps(self._root(path)),
+                )
+                encoded = block.encode().hex()
+                per_component.append(
+                    f"printf %s {shlex.quote(encoded)} | xxd -r -p >> {shlex.quote(remote_runtime)}/scriptlib/config-{component}.yml"
+                )
+            per_component.append(f"printf '%s\\n' ready > {shlex.quote(marker)}")
+            self.remote.run("; ".join(per_component))
+        return remote_runtime, task.run_dir
+
+    def _submission_command(self, task: ScriptEngineTask, remote_runtime: str) -> str:
+        platform = self._root(self.contract.platform_file)
+        experiment = self._root(self.contract.experiment_config)
+        user = f"{remote_runtime}/autolb-user.yml"
+        overlay = f"{remote_runtime}/autolb-allocation.yml"
+        receipt = f"{remote_runtime}/.autolb-submission"
+        log = f"{remote_runtime}/autolb-se.log"
+        token = safe_task_name(f"ALB_{task.name}")[:120]
+        parts = [
+            "set +e",
+            f"cd {shlex.quote(remote_runtime)}",
+            "eval \"$(conda shell.bash hook)\"",
+            f"conda activate {shlex.quote(self.contract.conda_prefix)}",
+            f"se --loglevel debug {shlex.quote(user)} {shlex.quote(platform)} {shlex.quote(experiment)} {shlex.quote(overlay)} scriptlib/main.yml > {shlex.quote(log)} 2>&1",
+            "rc=$?",
+            f"job_id=$(grep -oE 'Submitted batch job[[:space:]]+[0-9]+' {shlex.quote(log)} | tail -1 | awk '{{print $NF}}')",
+            f"if [ -n \"${{job_id}}\" ]; then printf '%s\\n' \"${{job_id}}\" > {shlex.quote(receipt)}.tmp && mv {shlex.quote(receipt)}.tmp {shlex.quote(receipt)}; fi",
+            f"printf 'TASK=%s\\nJOB_ID=%s\\nEXIT=%s\\n' {shlex.quote(token)} \"${{job_id:-}}\" \"$rc\"",
+            "cat " + shlex.quote(log),
+            "exit $rc",
+        ]
+        return "; ".join(parts)
+
+    def _receipt(self, remote_runtime: str) -> str | None:
+        result = self.remote.run(f"cat {shlex.quote(remote_runtime + '/.autolb-submission')}", check=False)
+        if not result.ok:
+            return None
+        for line in result.stdout.splitlines():
+            if line.startswith("JOB_ID=") and line.partition("=")[2].strip():
+                return line.partition("=")[2].strip()
+        return None
+
+    def _reconcile(self, task: ScriptEngineTask) -> str | None:
+        token = safe_task_name(f"ALB_{task.name}")[:120]
+        result = self.remote.run(
+            f"squeue -h -n {shlex.quote(token)} -o %A",
+            check=False,
+        )
+        candidates = [line.strip() for line in result.stdout.splitlines() if line.strip().isdigit()]
+        if len(candidates) == 1:
+            return candidates[0]
+        # A job may have left squeue before the SSH connection was restored.
+        history = self.remote.run(
+            "sacct -X -n -P --name=%s --starttime=now-2days --format=JobIDRaw,JobName" % shlex.quote(token),
+            check=False,
+        )
+        historical = []
+        for line in history.stdout.splitlines():
+            fields = [field.strip() for field in line.split("|")]
+            if len(fields) >= 2 and fields[1] == token and fields[0].split(".", 1)[0].isdigit():
+                historical.append(fields[0].split(".", 1)[0])
+        return historical[-1] if len(set(historical)) == 1 else None
+
+    def submit_prepared(self, task: ScriptEngineTask, remote_runtime: str) -> Submission:
+        result = self.remote.run(self._submission_command(task, remote_runtime), timeout=self.contract.submission_timeout_seconds, check=False)
+        job_id = self._receipt(remote_runtime) or parse_submission_id(result.stdout + "\n" + result.stderr) or self._reconcile(task)
+        if not job_id:
+            raise SimulationError("ScriptEngine submission returned no Slurm job ID and could not be reconciled")
+        return Submission(job_id, remote_runtime, task.run_dir, task.name)
+
+    def recover(self, task: ScriptEngineTask, remote_runtime: str) -> Submission | None:
+        job_id = self._receipt(remote_runtime) or self._reconcile(task)
+        if not job_id:
+            return None
+        return Submission(job_id, remote_runtime, task.run_dir, task.name)
+
+    def submit(self, workflow_id: str, task: ScriptEngineTask, input_dir: Path) -> Submission:
+        remote_runtime, _ = self.prepare_task(workflow_id, task, input_dir)
+        return self.submit_prepared(task, remote_runtime)
+
+    def wait(self, submission: Submission) -> dict[str, Any]:
+        deadline = time.monotonic() + self.contract.run_timeout_seconds
+        last_state = None
+        while time.monotonic() < deadline:
+            queue = self.remote.run(f"squeue -h -j {shlex.quote(submission.job_id)} -o %T", check=False)
+            state = parse_squeue_state(queue.stdout)
+            if state and state != last_state:
+                last_state = state
+            if state:
+                time.sleep(self.contract.poll_interval_seconds)
+                continue
+            account = self.remote.run(
+                f"sacct -X -n -P -j {shlex.quote(submission.job_id)} --format=State,ExitCode",
+                check=False,
+            )
+            terminal = terminal_slurm_state(parse_sacct(account.stdout))
+            if terminal is None:
+                time.sleep(self.contract.poll_interval_seconds)
+                continue
+            slurm_state, exit_code = terminal
+            if not slurm_state.startswith("COMPLETED") or not exit_code.startswith("0:"):
+                raise SimulationError(f"Slurm job {submission.job_id} ended as {slurm_state} ({exit_code})")
+            self._check_artifacts(submission)
+            return {"job_id": submission.job_id, "slurm_state": slurm_state, "exit_code": exit_code}
+        raise SimulationError(f"Slurm job {submission.job_id} exceeded the configured runtime timeout")
+
+    def _check_artifacts(self, submission: Submission) -> None:
+        log_root = f"{submission.remote_run_dir}/log/001"
+        command = " ".join([
+            f"test -d {shlex.quote(log_root)}",
+            f"test -f {shlex.quote(log_root + '/timing.log')}",
+            f"test -f {shlex.quote(log_root + '/load_balancing_info.txt')}",
+            f"compgen -G {shlex.quote(log_root + '/timeline_*.nc')} >/dev/null",
+        ])
+        result = self.remote.run(command, check=False)
+        if not result.ok:
+            raise SimulationError(f"completed Slurm job {submission.job_id} has incomplete Lucia artifacts")
+
+    def cancel(self, job_id: str) -> None:
+        self.remote.run(f"scancel {shlex.quote(job_id)}")

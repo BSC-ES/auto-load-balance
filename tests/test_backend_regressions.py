@@ -23,8 +23,10 @@ def test_case_resolver_selects_profiles_and_rejects_unimplemented_cases():
     assert as3_spec.raw_mpi and as3_path.name == "ecearth3-as3.yml"
     assert as4_spec.scriptengine and as4_path.name == "ecearth4-as4.yml"
     assert (ROOT / "config" / "ecearth4-scriptengine.yml").is_file()
-    with pytest.raises(ConfigError, match="not implemented"):
-        resolve_case(ROOT, "ece4-scriptengine")
+    script_spec, script_config, script_path = resolve_case(ROOT, "ece4-scriptengine")
+    assert script_spec.implemented and script_spec.scriptengine
+    assert script_path.name == "ecearth4-scriptengine.yml"
+    assert script_config.scriptengine.remote_host == "glogin1"
     with pytest.raises(ConfigError, match="not implemented"):
         resolve_case(ROOT, "balancer")
 
@@ -35,8 +37,10 @@ def test_case_resolver_selects_profiles_and_rejects_unimplemented_cases():
     assert as3_spec.raw_mpi and as3_path.name == "ecearth3-as3.yml"
     assert as4_spec.scriptengine and as4_path.name == "ecearth4-as4.yml"
     assert (ROOT / "config" / "ecearth4-scriptengine.yml").is_file()
-    with pytest.raises(ConfigError, match="not implemented"):
-        resolve_case(ROOT, "ece4-scriptengine")
+    script_spec, script_config, script_path = resolve_case(ROOT, "ece4-scriptengine")
+    assert script_spec.implemented and script_spec.scriptengine
+    assert script_path.name == "ecearth4-scriptengine.yml"
+    assert script_config.scriptengine.remote_host == "glogin1"
     with pytest.raises(ConfigError, match="not implemented"):
         resolve_case(ROOT, "balancer")
 

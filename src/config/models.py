@@ -114,6 +114,51 @@ class DevelopmentConfig(BaseModel):
     toy_model: bool = False
 
 
+class SlurmExecutionConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account: str = Field(min_length=1)
+    qos: str = Field(min_length=1)
+    wallclock: str = Field(min_length=1)
+
+
+class ScriptEngineConfig(BaseModel):
+    """Remote execution contract for the direct ScriptEngine adapter."""
+    model_config = ConfigDict(extra="forbid")
+
+    remote_host: str = Field(min_length=1)
+    remote_user: str | None = None
+    project_root: str = Field(min_length=1)
+    platform_file: str = Field(min_length=1)
+    conda_prefix: str = Field(min_length=1)
+    experiment_config: str = Field(min_length=1)
+    runtime_dir: str = Field(default="scripts/runtime", min_length=1)
+    output_root: str = Field(default=".out", min_length=1)
+    remote_work_root: str = Field(default=".out/autolb", min_length=1)
+    run_root: str = Field(default=".out/19900101/fc00/runtime", min_length=1)
+    start_date: str = Field(default="19900101", pattern=r"^\d{8}$")
+    member: str = Field(default="fc00", min_length=1)
+    expected_chunks: int = Field(default=1, gt=0)
+    max_parallel_simulations: int = Field(default=1, gt=0)
+    poll_interval_seconds: float = Field(default=30.0, gt=0)
+    submission_timeout_seconds: float = Field(default=300.0, gt=0)
+    run_timeout_seconds: float = Field(default=86400.0, gt=0)
+    executables: dict[str, str] = Field(min_length=1)
+    lucia_script: str = Field(default="deps/lucia-lite/lucia_lite_v2.py", min_length=1)
+    lucia_average: list[int] = Field(default_factory=lambda: [30, 30, 128], min_length=3, max_length=3)
+    slurm: SlurmExecutionConfig
+
+    @model_validator(mode="after")
+    def validate_runtime_contract(self) -> "ScriptEngineConfig":
+        required = {"oifs", "nemo", "xios", "rnfm"}
+        missing = required - set(self.executables)
+        if missing:
+            raise ValueError(f"scriptengine.executables missing: {sorted(missing)}")
+        if any(value < 0 for value in self.lucia_average):
+            raise ValueError("scriptengine.lucia_average values must be non-negative")
+        return self
+
+
 class WorkflowConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -125,6 +170,7 @@ class WorkflowConfig(BaseModel):
     balancing: BalancingConfig
     fixed_processes: dict[str, int] = Field(default_factory=dict)
     env: EnvironmentConfig
+    scriptengine: ScriptEngineConfig | None = None
     dev: DevelopmentConfig = Field(default_factory=DevelopmentConfig)
 
     @model_validator(mode="after")

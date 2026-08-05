@@ -1,10 +1,6 @@
-# Placeholder for the future generic ScriptEngine case.
-# The ece4-scriptengine-only integration is not implemented yet; do not use this
-# profile to launch a workflow until its adapter and entrypoints are added.
+# EC-Earth 4 + ScriptEngine-only AutoLB profile.
+# The project is already compiled on the configured remote host.
 
-# Auto-LB Workflow Configuration
-
-# EC-Earth components present in this model configuration
 components:
   balanced:
     - oifs
@@ -13,16 +9,13 @@ components:
     - rnfm
     - xios
 
-# OpenIFS OpenMP threads
 configuration:
   oifs:
     omp_num_threads: 4
 
-# MareNostrum 5 platform configuration
 platform:
   cores_per_node: 112
 
-# MN5 nodepacking rules (units: nprocs)
 packing_rules:
   layout: heterogeneous
   per_node:
@@ -31,13 +24,11 @@ packing_rules:
   once:
     rnfm: 1
 
-# Scalability phase
 scalability:
   members: 5
   min_nodes: 4
   max_nodes: 20
 
-# Balancing phase
 balancing:
   members: 3
   iterations: 2
@@ -51,6 +42,35 @@ balancing:
 
 env:
   modules: ESMValTool pydantic NCO
+
+scriptengine:
+  remote_host: glogin1
+  project_root: /gpfs/scratch/bsc32/bsc335617/ece4-mpi-omp
+  platform_file: scripts/platforms/bsc-marenostrum5-intel+intelmpi.yml
+  conda_prefix: /gpfs/projects/bsc32/repository/apps/conda_envs/ece4env-260122_intelmpi
+  experiment_config: scripts/runtime/my-experiment-config.yml
+  runtime_dir: scripts/runtime
+  output_root: .out
+  remote_work_root: .out/autolb
+  run_root: .out/19900101/fc00/runtime
+  start_date: "19900101"
+  member: fc00
+  expected_chunks: 1
+  max_parallel_simulations: 1
+  poll_interval_seconds: 30
+  submission_timeout_seconds: 300
+  run_timeout_seconds: 86400
+  executables:
+    oifs: sources/oifs-48r1/build/bin/ifsMASTER.DP
+    nemo: sources/nemo-4.2/cfgs/COUPLED/BLD/bin/nemo.exe
+    xios: sources/xios-3.0/build_ecearth/bin/xios_server.exe
+    rnfm: sources/runoff-mapper/bin/runoff-mapper.exe
+  lucia_script: deps/lucia-lite/lucia_lite_v2.py
+  lucia_average: [30, 30, 128]
+  slurm:
+    account: bsc32
+    qos: gp_debug
+    wallclock: "2:00:00"
 
 dev:
   toy_model: false

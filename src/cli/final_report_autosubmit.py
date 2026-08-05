@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import csv
+from collections import defaultdict
 from pathlib import Path
+from statistics import fmean
 
 import yaml
 
@@ -73,13 +75,31 @@ def prediction_quality_footnote(entries: list[dict]) -> str | None:
             parts.append(f"I{entry['iteration']}: coupled SYPD MAPE {mape:.1f}% ({match})")
     return "Prediction quality — " + " · ".join(parts) if parts else None
 
+
+def aggregate_simulation_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Average metric chunks while preserving one real chunk identity for diagnostics."""
+    grouped: dict[tuple[str, str, str, str], list[dict[str, str]]] = defaultdict(list)
+    for row in rows:
+        grouped[(row["phase"], row["iteration"], row["member"], row["component_name"].lower())].append(row)
+    aggregated = []
+    for group in grouped.values():
+        row = dict(group[0])
+        for metric in ("sypd", "chsy", "cpl_cost"):
+            values = [float(item[metric]) for item in group if item.get(metric) not in (None, "")]
+            if values:
+                row[metric] = str(float(fmean(values)))
+        aggregated.append(row)
+    return aggregated
+
+
 def main() -> None:
     args = parse_args()
     workflow = args.dataset.parent.parent
     spec, config, _ = resolve_case(workflow, args.case, args.config)
     with args.dataset.open(newline="", encoding="utf8") as stream:
         rows = list(csv.DictReader(stream))
-    coupled = [row for row in rows if row["component_name"].lower() == "coupled"]
+    aggregated = aggregate_simulation_rows(rows)
+    coupled = [row for row in aggregated if row["component_name"].lower() == "coupled"]
     if not coupled:
         raise ValueError("no measured coupled rows are available")
     sypd = [float(row["sypd"]) for row in coupled]
@@ -96,11 +116,16 @@ def main() -> None:
     excluded = residual_outliers(rows, config.components.balanced, preliminary)
     models = fit_models(rows, config.components.balanced, excluded)
     final_iteration = max(int(row["iteration"]) for row in coupled if row["phase"] == "balancing")
-    components = {(sample_key(row), row["component_name"]): row for row in rows}
     candidates = []
     for member in sorted({int(row["member"]) for row in coupled if row["phase"] == "balancing" and int(row["iteration"]) == final_iteration}):
-        key = next(key for key, row in ((sample_key(row), row) for row in coupled) if key[:3] == ("balancing", str(final_iteration), str(member)))
-        candidates.append({name: int(components[(key, name)]["nproc"]) for name in config.components.balanced})
+        candidates.append({
+            name: int(next(row for row in aggregated
+                           if row["phase"] == "balancing"
+                           and int(row["iteration"]) == final_iteration
+                           and int(row["member"]) == member
+                           and row["component_name"].lower() == name)["nproc"])
+            for name in config.components.balanced
+        })
     workflow = args.dataset.parent.parent
     prediction_validation = []
     prediction_quality = []

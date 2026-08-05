@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+import csv
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from ..cli.collect_metrics_autosubmit import validate_table
+from ..metrics.dataset import append_table, canonical_component
+from ..config.models import ScriptEngineConfig, WorkflowConfig
+from .configs import ScriptEngineTask
+from .remote import RemoteExecutor
+
+
+class PostProcessingError(RuntimeError):
+    pass
+
+
+class LuciaProcessor:
+    def __init__(self, workflow_root: Path, config: WorkflowConfig, contract: ScriptEngineConfig, remote: RemoteExecutor, config_path: Path):
+        self.workflow_root = workflow_root
+        self.config = config
+        self.contract = contract
+        self.remote = remote
+        self.config_path = config_path
+        self.lucia = workflow_root / contract.lucia_script
+        if not self.lucia.is_file():
+            raise PostProcessingError(f"Lucia script does not exist: {self.lucia}")
+
+    def process(self, task: ScriptEngineTask, packing_path: Path, dataset_path: Path) -> dict[str, Any]:
+        if self.contract.expected_chunks != 1:
+            raise PostProcessingError("direct ScriptEngine currently requires expected_chunks=1")
+        task_root = self.workflow_root / "out" / "scriptengine" / "artifacts" / task.name
+        task_root.mkdir(parents=True, exist_ok=True)
+        tables: list[Path] = []
+        rows_count = 0
+        for chunk in range(1, self.contract.expected_chunks + 1):
+            log_dir = task_root / f"log_{chunk:03d}"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            remote_log = f"{task.run_dir}/log/{chunk:03d}"
+            if not any(log_dir.glob("timeline_*.nc")):
+                self.remote.download(remote_log + "/.", log_dir)
+            if not any(log_dir.glob("timeline_*.nc")):
+                raise PostProcessingError(f"Lucia timeline files are missing: {remote_log}")
+            command = [
+                sys.executable,
+                str(self.lucia),
+                "--data_path",
+                str(log_dir),
+                "average",
+                *(str(value) for value in self.contract.lucia_average),
+                "--components_to_ignore",
+                "RNFMAP",
+                "--toy_model",
+                "false",
+            ]
+            result = subprocess.run(command, cwd=log_dir, text=True, capture_output=True, check=False)
+            (log_dir / "lucia_logs.out").write_text(result.stdout + result.stderr, encoding="utf8")
+            if result.returncode:
+                raise PostProcessingError(f"Lucia failed for {task.name} chunk {chunk}: {result.stderr.strip()}")
+            table = log_dir / "lucia_lite_results" / "table.csv"
+            self._validate_complete(table, packing_path)
+            validate_table(table, packing_path, self.config_path, "ece4-scriptengine")
+            rows_count += append_table(table, dataset_path, {
+                "phase": task.phase,
+                "iteration": task.iteration,
+                "member": task.member,
+                "chunk": chunk,
+                "packing": str(packing_path),
+            })
+            tables.append(table)
+        return {"tables": [str(path) for path in tables], "rows": rows_count}
+
+    def _validate_complete(self, table: Path, packing_path: Path) -> None:
+        if not table.is_file():
+            raise PostProcessingError(f"Lucia table does not exist: {table}")
+        with table.open(newline="", encoding="utf8") as stream:
+            rows = list(csv.DictReader(stream))
+        if not rows:
+            raise PostProcessingError(f"Lucia table is empty: {table}")
+        names = {canonical_component(row.get("component_name", "")) for row in rows}
+        expected = set(self.config.components.balanced) | {"coupled"}
+        missing = expected - names
+        if missing:
+            raise PostProcessingError(f"Lucia table misses required rows {sorted(missing)}: {table}")
+        for row in rows:
+            for metric in ("sypd", "chsy", "cpl_cost"):
+                if row.get(metric) in (None, ""):
+                    raise PostProcessingError(f"Lucia table has incomplete {metric} row: {row}")
+                try:
+                    value = float(row[metric])
+                except ValueError as exc:
+                    raise PostProcessingError(f"Lucia table has non-numeric {metric}: {row}") from exc
+                if value != value:
+                    raise PostProcessingError(f"Lucia table has non-finite {metric}: {row}")

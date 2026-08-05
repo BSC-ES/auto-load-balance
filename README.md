@@ -6,7 +6,7 @@ The Auto Load-Balance Workflow (**AutoLB**) automatically finds and validates **
 
 1. Create the workflow structure.
 2. Runs a scalability set using valid process layouts.
-3. Extracts SYPD, CHSY, and coupling cost with [Lucia Lite](https://earth.bsc.es/gitlab/ces/hpc-for-es-team/lucia-alternative).
+3. Extracts SYPD, CHSY, and coupling cost with [Lucia Lite](https://gitlab.earth.bsc.es/ces/hpc-for-es-team/lucia-lite).
 4. Fits component performance models and proposes load distributions.
 5. Runs balancing simulations to validate those proposals.
 6. Repeats the optimisation for the configured number of iterations.
@@ -18,7 +18,7 @@ The Auto Load-Balance Workflow (**AutoLB**) automatically finds and validates **
 | --- | --- | --- | --- |
 | EC-Earth 4 + Autosubmit 4 (`auto-ecearth4`) | Yes (Autosubmit) | Implemented | `ece4-as4` |
 | EC-Earth 3 + Autosubmit 3 (`auto-ecearth3`) | Yes (Autosubmit) | Implemented | `ece3-as3` |
-| EC-Earth 4 + ScriptEngine-only | Yes (Auto-LB) | Placeholder | `ece4-scriptengine` |
+| EC-Earth 4 + ScriptEngine-only | Yes (Auto-LB) | Implemented | `ece4-scriptengine` |
 | Balancer standalone | No | Placeholder | `balancer` |
 
 In `ece4-as4` and `ece3-as3`, Autosubmit manages the workflow.
@@ -80,7 +80,15 @@ autosubmit run $EXPID
 
 ### EC-Earth 4 + ScriptEngine-only
 
-Placeholder: this case is reserved but not implemented yet. Its profile is `config/ecearth4-scriptengine.yml`.
+Use the compiled EC-Earth project and configure `config/ecearth4-scriptengine.yml`. Run a read-only preflight and create the local workflow graph before submitting jobs:
+
+```bash
+python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine --preflight
+python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine --initialize
+python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine
+```
+
+The local AutoLB process owns the workflow state; ScriptEngine submits and runs each independent simulation on the configured HPC host.
 
 ### Balancer standalone
 
