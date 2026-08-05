@@ -332,7 +332,7 @@ class ScriptEngineOrchestrator:
             raise OrchestrationError(f"unknown workflow job kind: {job['kind']}")
         self._save_graph(state)
 
-    def run(self, retry_failed: bool = False) -> dict[str, Any]:
+    def run(self, retry_failed: bool = False, stop_after: str | None = None) -> dict[str, Any]:
         state = self.initialize()
         active = [job for job in state["jobs"].values() if job["status"] in {"submitting", "queued", "running"}]
         for job in active:
@@ -369,6 +369,8 @@ class ScriptEngineOrchestrator:
                         transition(state, job["id"], "failed", error=str(exc))
                         self._save_graph(state)
                     raise
+                if stop_after == job["id"]:
+                    return state
 
 
 def parse_args() -> argparse.Namespace:
@@ -382,6 +384,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--graph", action="store_true")
     parser.add_argument("--retry-failed", action="store_true")
+    parser.add_argument("--stop-after", help="Stop after completing this job, useful for a first integration run")
     return parser.parse_args()
 
 
@@ -407,7 +410,7 @@ def main() -> None:
         dot, svg = render_graph(state, orchestrator.state_dir)
         print(json.dumps({"dot": str(dot), "svg": str(svg) if svg else None}, indent=2))
         return
-    orchestrator.run(retry_failed=args.retry_failed)
+    orchestrator.run(retry_failed=args.retry_failed, stop_after=args.stop_after)
     print(f"AutoLB ScriptEngine workflow completed: {state_path}")
 
 

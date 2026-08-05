@@ -86,6 +86,7 @@ Use the compiled EC-Earth project and configure `config/ecearth4-scriptengine.ym
 python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine --preflight
 python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine --initialize
 python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine
+# For a first integration test, add: --stop-after SIM_SCALABILITY_1
 ```
 
 The local AutoLB process owns the workflow state; ScriptEngine submits and runs each independent simulation on the configured HPC host.

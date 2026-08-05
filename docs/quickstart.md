@@ -20,4 +20,5 @@ Start execution only after the preflight and generated graph are reviewed:
 
 ```bash
 python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine
+# For a first integration test, add: --stop-after SIM_SCALABILITY_1
 ```
