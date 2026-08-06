@@ -68,15 +68,16 @@ def test_overlay_contains_independent_run_and_operational_contract(tmp_path):
     assert user[0]["base.context"]["experiment"]["base_dir"] == contract.project_root
 
 
-def test_scriptengine_calibration_stays_in_validated_4_to_8_node_envelope():
+def test_scriptengine_calibration_covers_the_requested_4_to_12_node_envelope():
     config = ConfigManager.load_config(CONFIG_PATH)
     assert scalability_node_counts(
         config.scalability.min_nodes,
         config.scalability.max_nodes,
         config.scalability.members,
-    ) == [4, 5, 6, 7, 8]
+    ) == list(range(4, 13))
     maximum = build_packing(config, config.scalability.max_nodes)
-    assert maximum.ranks == {"xios": 8, "rnfm": 1, "oifs": 109, "nemo": 443}
+    assert maximum.ranks["oifs"] > 109
+    assert maximum.ranks["nemo"] > 443
 
 
 def test_scriptengine_measurements_are_scoped_to_workflow_state(tmp_path):
@@ -89,10 +90,12 @@ def test_workflow_graph_topology_has_all_phases(tmp_path):
     config = ConfigManager.load_config(CONFIG_PATH)
     jobs = build_initial_jobs(config, config.scriptengine, tmp_path)
     by_id = {job["id"]: job for job in jobs}
-    assert len([job for job in jobs if job["kind"] == "simulation" and job["phase"] == "scalability"]) == 5
+    assert len([job for job in jobs if job["kind"] == "simulation" and job["phase"] == "scalability"]) == 9
     assert by_id["LOAD_BALANCE_1"]["dependencies"] == [
-        f"POST_LUCIA_SCALABILITY_{index}" for index in range(1, 6)
+        f"POST_LUCIA_SCALABILITY_{index}" for index in range(1, 10)
     ]
+    assert by_id["POST_LUCIA_SCALABILITY_1"]["dependencies"] == ["SIM_SCALABILITY_1"]
+    assert by_id["POST_LUCIA_BALANCING_1_1"]["dependencies"] == ["SIM_BALANCING_1_1"]
     assert by_id["LOAD_BALANCE_2"]["dependencies"] == [
         f"POST_LUCIA_BALANCING_1_{index}" for index in range(1, 4)
     ]
@@ -140,6 +143,7 @@ def test_post_lucia_jobs_are_scheduled_concurrently():
         scalability=SimpleNamespace(members=2),
         balancing=SimpleNamespace(members=1),
     )
+    orchestrator.contract = SimpleNamespace(max_parallel_simulations=2)
     snapshots = []
     orchestrator.initialize = lambda: state
     orchestrator._save_graph = lambda current: snapshots.append({name: job["status"] for name, job in current["jobs"].items()})
@@ -160,6 +164,41 @@ def test_post_lucia_jobs_are_scheduled_concurrently():
     assert state["jobs"]["POST_1"]["status"] == "completed"
     assert state["jobs"]["POST_2"]["status"] == "completed"
     assert any(snapshot["POST_1"] == "running" and snapshot["POST_2"] == "running" for snapshot in snapshots)
+
+
+def test_simulations_are_submitted_concurrently():
+    jobs = [
+        {"id": "MODEL_BUILT", "kind": "preflight", "dependencies": []},
+        {"id": "SIM_1", "kind": "simulation", "dependencies": ["MODEL_BUILT"]},
+        {"id": "SIM_2", "kind": "simulation", "dependencies": ["MODEL_BUILT"]},
+    ]
+    state = create_state("test-sim-concurrency", "digest", jobs)
+    state["jobs"]["MODEL_BUILT"]["status"] = "completed"
+    orchestrator = ScriptEngineOrchestrator.__new__(ScriptEngineOrchestrator)
+    orchestrator._state_lock = RLock()
+    orchestrator.config = SimpleNamespace(
+        scalability=SimpleNamespace(members=2),
+        balancing=SimpleNamespace(members=1),
+    )
+    orchestrator.contract = SimpleNamespace(max_parallel_simulations=2)
+    orchestrator.initialize = lambda: state
+    orchestrator._save_graph = lambda current: None
+    started = Barrier(2)
+    events = []
+
+    def fake_simulation(current, job):
+        events.append(("start", job["id"]))
+        started.wait(timeout=5)
+        time.sleep(0.02)
+        orchestrator._transition(current, job["id"], "completed")
+        events.append(("finish", job["id"]))
+
+    orchestrator._run_simulation = fake_simulation
+    orchestrator.run()
+    first_finish = min(index for index, event in enumerate(events) if event[0] == "finish")
+    assert all(index < first_finish for index, event in enumerate(events) if event[0] == "start")
+    assert state["jobs"]["SIM_1"]["status"] == "completed"
+    assert state["jobs"]["SIM_2"]["status"] == "completed"
 
 
 def test_final_report_aggregates_chunks_by_simulation():

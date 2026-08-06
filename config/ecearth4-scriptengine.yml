@@ -25,22 +25,21 @@ packing_rules:
     rnfm: 1
 
 scalability:
-  members: 5
+  # Measure every whole-node layout in the requested 4–12-node exploration range.
+  members: 9
   min_nodes: 4
-  # SIM3 (12 nodes) stalls reproducibly during coupled initialization; retain
-  # only the demonstrated 4–8-node operational envelope for AutoLB fitting.
-  max_nodes: 8
+  max_nodes: 12
 
 balancing:
   members: 3
   iterations: 2
   method: function_fit
-  tts: 0.5
+  tts: 0.75
   ets: auto
   optimizer_samples: 3000
   optimizer_random_seed: 42
   extrapolation_margin: 0.25
-  # Explore packable rank allocations across the validated 4–8-node envelope.
+  # Explore packable rank allocations across the requested 4–12-node envelope.
   rank_exploration: physical
   fast_component_sypd_ratio: 1.1
   # Component balance remains diagnostic; ranking and selection use TTS/ETS.
@@ -63,7 +62,8 @@ scriptengine:
   start_date: "19900101"
   member: fc00
   expected_chunks: 1
-  max_parallel_simulations: 1
+  # All nine scalability SIMs may submit concurrently; Slurm controls admission.
+  max_parallel_simulations: 9
   poll_interval_seconds: 30
   submission_timeout_seconds: 300
   run_timeout_seconds: 86400

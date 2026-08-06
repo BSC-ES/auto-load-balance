@@ -6,7 +6,7 @@ import hashlib
 import json
 import subprocess
 import sys
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -359,6 +359,28 @@ class ScriptEngineOrchestrator:
         future.add_done_callback(finalize)
         return future
 
+    def _schedule_simulation(
+        self,
+        state: dict[str, Any],
+        job: dict[str, Any],
+        executor: ThreadPoolExecutor,
+    ) -> Future[Any]:
+        if job["status"] in {"waiting", "ready"}:
+            self._transition(state, job["id"], "ready")
+            self._save_graph(state)
+        future = executor.submit(self._run_simulation, state, job)
+
+        def finalize(done: Future[Any]) -> None:
+            try:
+                done.result()
+            except Exception as exc:
+                if state["jobs"][job["id"]]["status"] not in {"completed", "failed", "cancelled"}:
+                    self._transition(state, job["id"], "failed", error=str(exc))
+                self._save_graph(state)
+
+        future.add_done_callback(finalize)
+        return future
+
     def _run_simulation(self, state: dict[str, Any], job: dict[str, Any]) -> None:
         task = _task_from_job(job)
         runtime_key = job.get("runtime_id") or state["workflow_id"]
@@ -426,24 +448,38 @@ class ScriptEngineOrchestrator:
 
     def run(self, retry_failed: bool = False, stop_after: str | None = None) -> dict[str, Any]:
         state = self.initialize()
+        simulation_workers = max(
+            self.contract.max_parallel_simulations,
+            self.config.scalability.members,
+            self.config.balancing.members,
+        )
+        simulation_executor = ThreadPoolExecutor(
+            max_workers=simulation_workers,
+            thread_name_prefix="autolb-simulation",
+        )
         post_executor = ThreadPoolExecutor(
             max_workers=max(2, self.config.scalability.members, self.config.balancing.members),
             thread_name_prefix="autolb-post-lucia",
         )
+        simulation_futures: dict[str, Future[Any]] = {}
         post_futures: dict[str, Future[Any]] = {}
+
+        def consume_done(futures: dict[str, Future[Any]]) -> None:
+            for job_id, future in list(futures.items()):
+                if not future.done():
+                    continue
+                try:
+                    future.result()
+                except Exception:
+                    pass
+                del futures[job_id]
+
         try:
             active = [job for job in state["jobs"].values() if job["status"] in {"submitting", "queued", "running"}]
             for job in active:
                 if job["kind"] != "simulation":
                     raise OrchestrationError(f"non-simulation job is active after restart: {job['id']}")
-                try:
-                    self._run_simulation(state, job)
-                    if stop_after == job["id"]:
-                        return state
-                except Exception as exc:
-                    self._transition(state, job["id"], "failed", error=str(exc))
-                    self._save_graph(state)
-                    raise
+                simulation_futures[job["id"]] = self._schedule_simulation(state, job, simulation_executor)
             if retry_failed:
                 for job in state["jobs"].values():
                     if job["status"] == "failed":
@@ -452,51 +488,60 @@ class ScriptEngineOrchestrator:
                         self._transition(state, job["id"], "ready")
                         self._save_graph(state)
             while True:
+                consume_done(simulation_futures)
+                consume_done(post_futures)
+                failed = [job["id"] for job in state["jobs"].values() if job["status"] == "failed"]
+                if failed:
+                    raise OrchestrationError(f"workflow has failed jobs: {', '.join(failed)}")
+
                 ready = self._ready_jobs(state)
-                post_ready = [job for job in ready if job["kind"] == "post_lucia"]
-                for job in post_ready:
+                for job in [item for item in ready if item["kind"] == "post_lucia" and item["id"] not in post_futures]:
                     self._transition(state, job["id"], "ready")
                     self._save_graph(state)
-                    try:
-                        post_futures[job["id"]] = self._schedule_post_lucia(state, job, post_executor)
-                    except Exception as exc:
-                        self._transition(state, job["id"], "failed", error=str(exc))
-                        self._save_graph(state)
-                        raise
+                    post_futures[job["id"]] = self._schedule_post_lucia(state, job, post_executor)
                     if stop_after == job["id"]:
                         post_futures[job["id"]].result()
                         return state
 
-                ready = [job for job in self._ready_jobs(state) if job["kind"] != "post_lucia"]
-                if not ready:
-                    pending = [future for future in post_futures.values() if not future.done()]
-                    if pending:
-                        try:
-                            pending[0].result()
-                        except Exception:
-                            pass
-                        continue
-                    failed = [job["id"] for job in state["jobs"].values() if job["status"] == "failed"]
-                    active = [job["id"] for job in state["jobs"].values() if job["status"] not in {"completed", "cancelled"}]
-                    if failed:
-                        raise OrchestrationError(f"workflow has failed jobs: {', '.join(failed)}")
-                    if active:
-                        raise OrchestrationError(f"workflow is waiting on unresolved jobs: {', '.join(active)}")
-                    return state
+                ready = self._ready_jobs(state)
+                for job in [item for item in ready if item["kind"] == "simulation" and item["id"] not in simulation_futures]:
+                    simulation_futures[job["id"]] = self._schedule_simulation(state, job, simulation_executor)
+                    if stop_after == job["id"]:
+                        simulation_futures[job["id"]].result()
+                        return state
 
-                job = ready[0]
-                self._transition(state, job["id"], "ready")
-                self._save_graph(state)
-                try:
-                    self._run_job(state, job)
-                except Exception as exc:
-                    if state["jobs"][job["id"]]["status"] in {"ready", "submitting", "queued", "running"}:
-                        self._transition(state, job["id"], "failed", error=str(exc))
-                        self._save_graph(state)
-                    raise
-                if stop_after == job["id"]:
-                    return state
+                local_ready = [
+                    job for job in self._ready_jobs(state)
+                    if job["kind"] not in {"simulation", "post_lucia"}
+                ]
+                if local_ready:
+                    job = local_ready[0]
+                    self._transition(state, job["id"], "ready")
+                    self._save_graph(state)
+                    try:
+                        self._run_job(state, job)
+                    except Exception as exc:
+                        if state["jobs"][job["id"]]["status"] in {"ready", "submitting", "queued", "running"}:
+                            self._transition(state, job["id"], "failed", error=str(exc))
+                            self._save_graph(state)
+                        raise
+                    if stop_after == job["id"]:
+                        return state
+                    continue
+
+                pending = [
+                    future for future in [*simulation_futures.values(), *post_futures.values()]
+                    if not future.done()
+                ]
+                if pending:
+                    wait(pending, return_when=FIRST_COMPLETED)
+                    continue
+                active = [job["id"] for job in state["jobs"].values() if job["status"] not in {"completed", "cancelled"}]
+                if active:
+                    raise OrchestrationError(f"workflow is waiting on unresolved jobs: {', '.join(active)}")
+                return state
         finally:
+            simulation_executor.shutdown(wait=True)
             post_executor.shutdown(wait=True)
 
 

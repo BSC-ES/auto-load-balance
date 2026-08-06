@@ -211,11 +211,16 @@ def physical_rank_upper_bounds(config, lower_bounds: dict[str, int], case: CaseN
 
 
 def component_rank_bounds(config, rows, models, case: CaseName = "ece4-as4") -> dict[str, tuple[int, int]]:
-    """Return observed or physically packable rank bounds for candidate search."""
+    """Return observed or full physical rank bounds for candidate search."""
     components = config.components.balanced
+    minimum = 1 if case == "ece3-as3" else config.scalability.min_nodes
     observed = observed_rank_ranges(rows, components)
+    if config.balancing.rank_exploration == "physical":
+        lower_bounds = {name: minimum for name in components}
+        physical = physical_rank_upper_bounds(config, lower_bounds, case)
+        return {name: (lower_bounds[name], physical[name]) for name in components}
     if not observed:
-        lower_bounds = {name: 1 if case == "ece3-as3" else config.scalability.min_nodes for name in components}
+        lower_bounds = {name: minimum for name in components}
         physical = physical_rank_upper_bounds(config, lower_bounds, case)
         return {name: (lower_bounds[name], physical[name]) for name in components}
     lower_sypd = {name: float(amdahl(observed[name]["min"], *models[name][0])) for name in components}
@@ -224,11 +229,8 @@ def component_rank_bounds(config, rows, models, case: CaseName = "ece4-as4") -> 
     for name, values in observed.items():
         fast = lower_sypd[name] >= bottleneck * config.balancing.fast_component_sypd_ratio
         exploratory_lower = math.floor(values["min"] * (1 - config.balancing.extrapolation_margin)) if fast else values["min"]
-        lower_bounds[name] = max(1 if case == "ece3-as3" else config.scalability.min_nodes, exploratory_lower)
-    if config.balancing.rank_exploration == "observed":
-        return {name: (lower_bounds[name], observed[name]["max"]) for name in components}
-    physical = physical_rank_upper_bounds(config, lower_bounds, case)
-    return {name: (lower_bounds[name], max(observed[name]["max"], physical[name])) for name in components}
+        lower_bounds[name] = max(minimum, exploratory_lower)
+    return {name: (lower_bounds[name], observed[name]["max"]) for name in components}
 
 
 def minimum_packing(config, ranks: dict[str, int], case: CaseName = "ece4-as4"):
