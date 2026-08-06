@@ -12,6 +12,8 @@ from ..config.cases import CASE_NAMES, resolve_case
 from ..metrics.prediction_validation import validate_predictions
 from .run_load_balancer_autosubmit import (
     fit_models,
+    measured_component_balance,
+    measured_objective,
     outlier_members,
     random_candidate_space,
     residual_outliers,
@@ -104,15 +106,15 @@ def main() -> None:
     coupled = [row for row in aggregated if row["component_name"].lower() == "coupled"]
     if not coupled:
         raise ValueError("no measured coupled rows are available")
-    sypd = [float(row["sypd"]) for row in coupled]
-    chsy = [float(row["chsy"]) for row in coupled]
-    low_sypd, high_sypd = min(sypd), max(sypd)
-    low_chsy, high_chsy = min(chsy), max(chsy)
+    component_balance = measured_component_balance(aggregated, config.components.balanced)
+    objectives = measured_objective(config, coupled, aggregated)
     for row in coupled:
-        sypd_score = 1 if high_sypd == low_sypd else (float(row["sypd"]) - low_sypd) / (high_sypd - low_sypd)
-        chsy_score = 1 if high_chsy == low_chsy else 1 - (float(row["chsy"]) - low_chsy) / (high_chsy - low_chsy)
-        row["objective"] = config.balancing.tts * sypd_score + config.ets * chsy_score
-    best = max(coupled, key=lambda row: row["objective"])
+        key = sample_key(row)
+        row["objective"] = objectives[key]
+        row["component_sypd_balance"] = component_balance.get(key, 0.0)
+        row["balance_target_met"] = component_balance.get(key, 0.0) >= config.balancing.balance_target_sypd_ratio
+    eligible = [row for row in coupled if row["balance_target_met"]]
+    best = max(eligible or coupled, key=lambda row: row["objective"])
 
     preliminary = fit_models(rows, config.components.balanced)
     excluded = residual_outliers(rows, config.components.balanced, preliminary)
@@ -163,6 +165,12 @@ def main() -> None:
     write_load_distribution(load_distribution, Path(best["packing"]))
     report = {
         "best_measured": best,
+        "balance": {
+            "metric": "min(component SYPD) / max(component SYPD)",
+            "target": config.balancing.balance_target_sypd_ratio,
+            "converged": bool(eligible),
+            "eligible_measured_samples": len(eligible),
+        },
         "candidates": coupled,
         "diagnostics": str(artifact_dir / "final_report.png"),
         "load_distribution": str(load_distribution),

@@ -31,7 +31,7 @@ CASE_SPECS: dict[str, CaseSpec] = {
     "ece3-as3": CaseSpec("ece3-as3", "ecearth3-as3.yml", "raw-mpi", True),
     "ece4-as4": CaseSpec("ece4-as4", "ecearth4-as4.yml", "scriptengine", True),
     "ece4-scriptengine": CaseSpec("ece4-scriptengine", "ecearth4-scriptengine.yml", "scriptengine", True),
-    "balancer": CaseSpec("balancer", None, "rank-only", False),
+    "balancer": CaseSpec("balancer", None, "rank-only", True),
 }
 
 
@@ -41,9 +41,7 @@ def resolve_case(workflow: Path, case: str, config_path: Path | None = None):
         raise ConfigError(f"unknown AutoLB case {case!r}; choose from {', '.join(CASE_NAMES)}")
     spec = CASE_SPECS[case]
     if not spec.implemented:
-        if case == "balancer":
-            raise ConfigError("the balancer-only case is not implemented yet")
-        raise ConfigError("the generic ece4-scriptengine case is not implemented yet")
+        raise ConfigError(f"the {case} case is not implemented yet")
     if config_path is None:
         if spec.config_name is None:
             raise ConfigError(f"case {case} requires --config")

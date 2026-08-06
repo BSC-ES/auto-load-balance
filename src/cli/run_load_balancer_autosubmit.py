@@ -238,24 +238,48 @@ def saturate_packing(config, models, ranks: dict[str, int], case: CaseName = "ec
         else:
             return ranks, packing
 
+def component_sypd_balance(sypd: dict[str, float]) -> float:
+    """Return the slowest-to-fastest component throughput ratio in [0, 1]."""
+    values = list(sypd.values())
+    if not values or min(values) <= 0:
+        return 0.0
+    return min(values) / max(values)
+
+
+def predicted_component_sypd(config, models, allocation: dict[str, int]) -> dict[str, float]:
+    return {
+        component: float(amdahl(allocation[component], *models[component][0]))
+        for component in config.components.balanced
+    }
+
+
 def score_rank_allocations(config, models, allocations: list[dict[str, int]]) -> list[tuple[float, dict[str, int]]]:
-    """Score rank-only allocations using component Amdahl and exponential fits."""
+    """Score allocations by performance and an absolute component-SYPD balance."""
     if not allocations:
         return []
     metrics = []
     for allocation in allocations:
         ranks = {name: allocation[name] for name in config.components.balanced}
-        sypd = min(amdahl(ranks[name], *models[name][0]) for name in ranks)
+        component_sypd = predicted_component_sypd(config, models, ranks)
+        sypd = min(component_sypd.values())
         chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
-        imbalance = abs(math.log(amdahl(ranks["oifs"], *models["oifs"][0]) / amdahl(ranks["nemo"], *models["nemo"][0])))
-        metrics.append((allocation, sypd, chsy, imbalance))
-    ranges = [(min(item[index] for item in metrics), max(item[index] for item in metrics)) for index in range(1, 4)]
+        balance = component_sypd_balance(component_sypd)
+        metrics.append((allocation, sypd, chsy, balance))
+    sypd_bounds = min(item[1] for item in metrics), max(item[1] for item in metrics)
+    chsy_bounds = min(item[2] for item in metrics), max(item[2] for item in metrics)
+
     def high(value, bounds):
         low, upper = bounds
         return 1 if upper == low else (value - low) / (upper - low)
+
     return sorted((
-        (.5 * (config.balancing.tts * high(sypd, ranges[0]) + config.ets * (1 - high(chsy, ranges[1]))) + .5 * (1 - high(imbalance, ranges[2])), allocation)
-        for allocation, sypd, chsy, imbalance in metrics
+        (
+            (1 - config.balancing.balance_weight)
+            * (config.balancing.tts * high(sypd, sypd_bounds) + config.ets * (1 - high(chsy, chsy_bounds)))
+            + config.balancing.balance_weight * balance,
+            allocation,
+        )
+        for allocation, sypd, chsy, balance in metrics
     ), reverse=True, key=lambda item: item[0])
 
 
@@ -327,14 +351,25 @@ def pack_rank_candidates(
                 if nodes > config.scalability.max_nodes:
                     continue
             else:
-                ranks, packing = fill_proportionally(config, candidate, case, upper_bounds)
-                nodes = packing.nodes
+                if candidate.get("fixed_nodes") is not None:
+                    ranks = {name: candidate[name] for name in config.components.balanced}
+                    nodes = int(candidate["fixed_nodes"])
+                    packing = build_packing(config, nodes, ranks)
+                else:
+                    candidate_bounds = None if candidate.get("allow_balance_extrapolation") else upper_bounds
+                    ranks, packing = fill_proportionally(config, candidate, case, candidate_bounds)
+                    nodes = packing.nodes
         except PackingError:
             continue
         key = (nodes, ranks["oifs"], ranks["nemo"])
         if key not in seen:
             seen.add(key)
-            packed.append({"nodes": nodes, **ranks, "strategy": candidate.get("strategy", "global_search"), "refinement_source": candidate.get("refinement_source")})
+            metadata = {
+                name: candidate[name]
+                for name in ("balance_step", "balance_target", "allow_balance_extrapolation", "fixed_nodes")
+                if name in candidate
+            }
+            packed.append({"nodes": nodes, **ranks, "strategy": candidate.get("strategy", "global_search"), "refinement_source": candidate.get("refinement_source"), **metadata})
     return packed
 
 def random_candidate_space(config, models, samples: int, case: CaseName = "ece4-as4"):
@@ -357,17 +392,44 @@ def random_candidate_space(config, models, samples: int, case: CaseName = "ece4-
         evaluated.append(({"nodes": packing.nodes, **allocation}, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
     return evaluated
 
-def measured_objective(config, coupled_rows: list[dict[str, str]]) -> dict[SampleKey, float]:
-    """Score measured coupled runs with the configured final-report objective."""
+def measured_component_balance(rows: list[dict[str, str]], components: list[str]) -> dict[SampleKey, float]:
+    """Return measured slowest-to-fastest SYPD ratios for complete component samples."""
+    grouped: dict[SampleKey, dict[str, float]] = {}
+    for row in rows:
+        component = row["component_name"].lower()
+        if component in components:
+            grouped.setdefault(sample_key(row), {})[component] = float(row["sypd"])
+    return {
+        key: component_sypd_balance(values)
+        for key, values in grouped.items()
+        if set(values) == set(components)
+    }
+
+
+def measured_objective(
+    config,
+    coupled_rows: list[dict[str, str]],
+    component_rows: list[dict[str, str]] | None = None,
+) -> dict[SampleKey, float]:
+    """Score measured runs by coupled performance and absolute component balance."""
+    if not coupled_rows:
+        return {}
     sypd = [float(row["sypd"]) for row in coupled_rows]
     chsy = [float(row["chsy"]) for row in coupled_rows]
     low_sypd, high_sypd = min(sypd), max(sypd)
     low_chsy, high_chsy = min(chsy), max(chsy)
+    balance = measured_component_balance(component_rows or [], config.components.balanced)
     scores = {}
     for row in coupled_rows:
         sypd_score = 1 if high_sypd == low_sypd else (float(row["sypd"]) - low_sypd) / (high_sypd - low_sypd)
         chsy_score = 1 if high_chsy == low_chsy else 1 - (float(row["chsy"]) - low_chsy) / (high_chsy - low_chsy)
-        scores[sample_key(row)] = config.balancing.tts * sypd_score + config.ets * chsy_score
+        performance = config.balancing.tts * sypd_score + config.ets * chsy_score
+        key = sample_key(row)
+        scores[key] = (
+            (1 - config.balancing.balance_weight) * performance
+            + config.balancing.balance_weight * balance[key]
+            if key in balance else performance
+        )
     return scores
 
 
@@ -378,11 +440,14 @@ def local_refinement_candidates(config, rows: list[dict[str, str]], models, excl
     coupled = [row for row in rows if row["component_name"] == "coupled" and row["phase"] == "balancing" and sample_key(row) not in excluded]
     if not coupled:
         return []
-    scores = measured_objective(config, coupled)
+    scores = measured_objective(config, coupled, rows)
     incumbent_key = max(scores, key=scores.get)
     component_rows = {component: by_key[(incumbent_key, component)] for component in components}
-    bottleneck = max(components, key=lambda component: float(component_rows[component]["exec_time"]))
-    donor = next(component for component in components if component != bottleneck)
+    measured_sypd = {component: float(component_rows[component]["sypd"]) for component in components}
+    if component_sypd_balance(measured_sypd) >= config.balancing.balance_target_sypd_ratio:
+        return []
+    bottleneck = min(components, key=measured_sypd.get)
+    donor = max((component for component in components if component != bottleneck), key=lambda component: float(component_rows[component]["sypd"]))
     ranks = {component: int(component_rows[component]["nproc"]) for component in components}
     bounds = component_rank_bounds(config, rows, models, case)
     cost = {component: component_cost(config, component, case) for component in components}
@@ -397,9 +462,78 @@ def local_refinement_candidates(config, rows: list[dict[str, str]], models, excl
         candidates.append({**trial, "strategy": "local_refinement", "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]}})
     return candidates
 
+def balance_transfer_candidates(config, rows: list[dict[str, str]], models, excluded: set[SampleKey], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
+    """Explore same-resource transfers until component SYPD reaches the target ratio."""
+    if case == "ece3-as3" or len(config.components.balanced) != 2:
+        return []
+    components = config.components.balanced
+    by_key = {(sample_key(row), row["component_name"].lower()): row for row in rows}
+    coupled = [
+        row for row in rows
+        if row["component_name"].lower() == "coupled"
+        and row["phase"] == "balancing"
+        and sample_key(row) not in excluded
+    ]
+    if not coupled:
+        return []
+    scores = measured_objective(config, coupled, rows)
+    incumbent_key = max(scores, key=scores.get)
+    try:
+        component_rows = {component: by_key[(incumbent_key, component)] for component in components}
+    except KeyError:
+        return []
+    measured_sypd = {component: float(row["sypd"]) for component, row in component_rows.items()}
+    if component_sypd_balance(measured_sypd) >= config.balancing.balance_target_sypd_ratio:
+        return []
+    bottleneck = min(components, key=measured_sypd.get)
+    donor = max(components, key=measured_sypd.get)
+    ranks = {component: int(component_rows[component]["nproc"]) for component in components}
+    try:
+        packing_data = yaml.safe_load(Path(component_rows[bottleneck]["packing"]).read_text(encoding="utf8"))
+        nodes = int(packing_data["nodes"])
+    except (KeyError, OSError, TypeError, ValueError):
+        nodes = minimum_packing(config, ranks, case).nodes
+    baseline = build_packing(config, nodes, ranks)
+    cost = {component: component_cost(config, component, case) for component in components}
+    quantum = math.lcm(cost[bottleneck], cost[donor])
+    increase, decrease = quantum // cost[bottleneck], quantum // cost[donor]
+    trials = []
+    for step in range(1, ranks[donor] // decrease + 1):
+        trial = {**ranks, bottleneck: ranks[bottleneck] + step * increase, donor: ranks[donor] - step * decrease}
+        if trial[donor] < nodes:
+            break
+        try:
+            trial_packing = build_packing(config, nodes, trial)
+        except PackingError:
+            continue
+        if trial_packing.idle_cores != baseline.idle_cores:
+            continue
+        balance = component_sypd_balance(predicted_component_sypd(config, models, trial))
+        trials.append((step, balance, trial))
+    if not trials:
+        return []
+    target = next((trial for trial in trials if trial[1] >= config.balancing.balance_target_sypd_ratio), None)
+    pivot = target or max(trials, key=lambda trial: trial[1])
+    steps = {1, max(1, pivot[0] // 2), pivot[0]}
+    selected = [trial for trial in trials if trial[0] in steps]
+    return [
+        {
+            **trial,
+            "strategy": "balance_transfer",
+            "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]},
+            "balance_step": step,
+            "balance_target": config.balancing.balance_target_sypd_ratio,
+            "allow_balance_extrapolation": True,
+            "fixed_nodes": nodes,
+        }
+        for step, _, trial in selected
+    ]
+
+
 def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey], case: CaseName = "ece4-as4"):
     """Return all distinct packed proposals in deterministic score order."""
-    requested = local_refinement_candidates(config, rows, models, excluded, case)
+    requested = balance_transfer_candidates(config, rows, models, excluded, case)
+    requested += local_refinement_candidates(config, rows, models, excluded, case)
     requested += candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4), case=case)
     bounds = component_rank_bounds(config, rows, models, case)
     upper_bounds = {component: upper for component, (_, upper) in bounds.items()}
@@ -408,14 +542,24 @@ def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[
 
 def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
                       infeasible: set[tuple[int, int, int]] | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
-    """Select distinct, feasible candidates by the common rank-only score."""
+    """Select distinct candidates, preferring allocations meeting the SYPD-balance target."""
     infeasible = infeasible or set()
+    ranked = ranked_candidates(config, models, rows, excluded, case)
+    eligible, fallback = [], []
+    for score, candidate in ranked:
+        balance = component_sypd_balance(predicted_component_sypd(config, models, candidate))
+        (eligible if balance >= config.balancing.balance_target_sypd_ratio else fallback).append((score, candidate, balance))
     selected = []
-    for score, candidate in ranked_candidates(config, models, rows, excluded, case):
+    for score, candidate, balance in [*eligible, *fallback]:
         key = (candidate["nodes"], candidate["oifs"], candidate["nemo"])
         if key in infeasible or any(key == (item["nodes"], item["oifs"], item["nemo"]) for item in selected):
             continue
-        selected.append({**candidate, "predicted_score": float(score)})
+        selected.append({
+            **candidate,
+            "predicted_score": float(score),
+            "predicted_balance_ratio": float(balance),
+            "balance_target_met": balance >= config.balancing.balance_target_sypd_ratio,
+        })
         if len(selected) == config.balancing.members:
             return selected
     raise ValueError("packing adapter did not produce enough distinct feasible candidates")
@@ -517,19 +661,18 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     for candidate_path in candidate_dir.glob("candidates_*.yml"):
         data = yaml.safe_load(candidate_path.read_text(encoding="utf8")) or {}
         for candidate in data.get("candidates", []):
-            if candidate.get("strategy") == "local_refinement" and not candidate.get("refinement_source"):
+            if candidate.get("strategy") in {"local_refinement", "balance_transfer"} and not candidate.get("refinement_source"):
                 earlier = [row for row in rows if row["component_name"] == "coupled" and row["phase"] == "balancing" and int(row["iteration"]) < int(data.get("iteration"))]
                 if earlier:
-                    source = max(measured_objective(config, earlier), key=measured_objective(config, earlier).get)
+                    scores = measured_objective(config, earlier, rows)
+                    source = max(scores, key=scores.get)
                     candidate = {**candidate, "refinement_source": {"iteration": source[1], "member": source[2]}}
             candidate_metadata[(str(data.get("iteration")), str(candidate.get("member")))] = candidate
     coupled = {sample_key(row): row for row in rows if row["component_name"] == "coupled"}
     metrics = list(coupled.values())
     component_rows = {(sample_key(row), row["component_name"]): row for row in rows}
-    def norm(value, key, high=True):
-        values = [float(row[key]) for row in metrics]; span = max(values) - min(values)
-        score = .5 if not span else (value - min(values)) / span
-        return score if high else 1 - score
+    measured_scores = measured_objective(config, metrics, rows)
+    component_balance = measured_component_balance(rows, config.components.balanced)
     phase_rows = [("Scalability", "scalability", 1)] + [(f"Balancing {index}", "balancing", index) for index in balancing_iterations]
     width = max([len(candidates), *[sum(row["phase"] == phase and int(row["iteration"]) == phase_iteration for row in coupled.values()) for _, phase, phase_iteration in phase_rows]])
     workflow_axis.set(xlim=(-.32, width + .42), ylim=(-.55, workflow_rows)); workflow_axis.axis("off")
@@ -549,15 +692,16 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     def measured_box(x, y, key, row, title, metadata):
         oifs, nemo = int(component_rows[(key, "oifs")]["nproc"]), int(component_rows[(key, "nemo")]["nproc"])
         nodes = yaml.safe_load(Path(row["packing"]).read_text(encoding="utf8"))["nodes"]
-        score = config.balancing.tts * norm(float(row["sypd"]), "sypd") + config.ets * .5 * (norm(float(row["chsy"]), "chsy", False) + norm(float(row["cpl_cost"]), "cpl_cost", False))
+        score = measured_scores[key]
+        balance = component_balance.get(key, 0.0)
         strategy = metadata.get("strategy", "scalability")
-        source = metadata.get("refinement_source") if strategy == "local_refinement" else None
-        provenance = "local rank-transfer refinement" if strategy == "local_refinement" else strategy.replace("_", " ")
+        source = metadata.get("refinement_source") if strategy in {"local_refinement", "balance_transfer"} else None
+        provenance = "resource-conserving balance transfer" if strategy == "balance_transfer" else "local rank-transfer refinement" if strategy == "local_refinement" else strategy.replace("_", " ")
         if source: provenance += f" of {source['iteration']}_{source['member']}"
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
         label = " · WINNER" if winner else flag
-        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#12355b" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
+        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · B {balance:.2f}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#12355b" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
         return source
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
@@ -582,10 +726,12 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 else:
                     packing = build_packing(config, candidate["nodes"], ranks)
                     total_ranks = sum(packing.ranks.values())
-                predicted_sypd = min(amdahl(ranks[name], *models[name][0]) for name in ranks)
+                predicted_rates = predicted_component_sypd(config, models, ranks)
+                predicted_sypd = min(predicted_rates.values())
                 predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
+                predicted_balance = component_sypd_balance(predicted_rates)
                 strategy = candidate.get("strategy", "global_search").replace("_", " ")
-                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {total_ranks} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f}", strategy, "#d9e7f5")
+                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {total_ranks} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f} · B {predicted_balance:.2f}", strategy, "#d9e7f5")
             elif phase == "balancing" and show_candidates:
                 job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", "OIFS - · NEMO -\ntotal - MPI\n- nodes · - cores", "Awaiting prediction", "SYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
         workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
@@ -660,6 +806,8 @@ def main() -> None:
     workflow = root / "auto_lb_workflow"
     spec, config, config_path = resolve_case(workflow, args.case, args.config)
     case = spec.name
+    if spec.adapter == "rank-only":
+        raise ValueError("use python -m src.cli.run_balancer for --case balancer")
     if args.iteration < 1 or args.iteration > config.balancing.iterations:
         raise ValueError(f"iteration must be in [1, {config.balancing.iterations}]")
     dataset = workflow / "out" / "measurements.csv"
@@ -704,6 +852,9 @@ def main() -> None:
         predictions["coupled"] = {"sypd": float(predicted_sypd), "chsy": float(predicted_chsy), "cpl_cost": None}
         result.append({"member": member, "strategy": candidate.get("strategy", "global_search"),
                        "predicted_score": candidate["predicted_score"],
+                       "predicted_balance_ratio": candidate["predicted_balance_ratio"],
+                       "balance_target_met": candidate["balance_target_met"],
+                       "balance_step": candidate.get("balance_step"),
                        "refinement_source": candidate.get("refinement_source"),
                        "nodes": nodes, "ranks": ranks, "packing": str(path), "predictions": predictions, "predicted_coupled_sypd": float(predicted_sypd), "predicted_coupled_chsy": float(predicted_chsy), "predicted_cpl_cost": None})
     output = workflow / "out" / f"candidates_{args.iteration}.yml"

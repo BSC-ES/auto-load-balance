@@ -91,6 +91,8 @@ class BalancingConfig(BaseModel):
     extrapolation_margin: float = Field(default=.25, ge=0, le=.5)
     fast_component_sypd_ratio: float = Field(default=1.1, ge=1)
     local_refinement_steps: int = Field(default=5, gt=0)
+    balance_weight: float = Field(default=.5, ge=0, le=1)
+    balance_target_sypd_ratio: float = Field(default=.9, gt=0, le=1)
 
     @model_validator(mode="after")
     def derive_ets(self) -> "BalancingConfig":

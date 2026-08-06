@@ -9,7 +9,6 @@ from src.cli.collect_metrics_autosubmit import validate_table
 from src.cli.run_load_balancer_autosubmit import pack_rank_candidates, update_balancing_processors
 from src.config.cases import resolve_case
 from src.config.config_manager import ConfigManager
-from src.core.exceptions import ConfigError
 from src.packing import build_packing
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +16,7 @@ AS4_CONFIG_PATH = ROOT / "config" / "ecearth4-as4.yml"
 AS3_CONFIG_PATH = ROOT / "config" / "ecearth3-as3.yml"
 
 
-def test_case_resolver_selects_profiles_and_rejects_unimplemented_cases():
+def test_case_resolver_selects_explicit_backend_profiles():
     as3_spec, _, as3_path = resolve_case(ROOT, "ece3-as3")
     as4_spec, _, as4_path = resolve_case(ROOT, "ece4-as4")
     assert as3_spec.raw_mpi and as3_path.name == "ecearth3-as3.yml"
@@ -27,22 +26,10 @@ def test_case_resolver_selects_profiles_and_rejects_unimplemented_cases():
     assert script_spec.implemented and script_spec.scriptengine
     assert script_path.name == "ecearth4-scriptengine.yml"
     assert script_config.scriptengine.remote_host == "glogin1"
-    with pytest.raises(ConfigError, match="not implemented"):
-        resolve_case(ROOT, "balancer")
-
-
-def test_case_resolver_selects_profiles_and_rejects_unimplemented_cases():
-    as3_spec, _, as3_path = resolve_case(ROOT, "ece3-as3")
-    as4_spec, _, as4_path = resolve_case(ROOT, "ece4-as4")
-    assert as3_spec.raw_mpi and as3_path.name == "ecearth3-as3.yml"
-    assert as4_spec.scriptengine and as4_path.name == "ecearth4-as4.yml"
-    assert (ROOT / "config" / "ecearth4-scriptengine.yml").is_file()
-    script_spec, script_config, script_path = resolve_case(ROOT, "ece4-scriptengine")
-    assert script_spec.implemented and script_spec.scriptengine
-    assert script_path.name == "ecearth4-scriptengine.yml"
-    assert script_config.scriptengine.remote_host == "glogin1"
-    with pytest.raises(ConfigError, match="not implemented"):
-        resolve_case(ROOT, "balancer")
+    balancer_spec, balancer_config, balancer_path = resolve_case(ROOT, "balancer", ROOT / "config" / "ecearth4-scriptengine.yml")
+    assert balancer_spec.implemented and balancer_spec.adapter == "rank-only"
+    assert balancer_path.name == "ecearth4-scriptengine.yml"
+    assert balancer_config.platform.cores_per_node == 112
 
 
 def test_case_profiles_are_explicit_and_backend_specific():

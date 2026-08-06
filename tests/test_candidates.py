@@ -85,7 +85,8 @@ def test_local_refinement_transfers_oifs_core_quanta_from_nemo(tmp_path):
     for member, oifs_time, sypd, chsy in ((1, 170, 40, 600), (2, 153, 45, 527)):
         values = {"oifs": (204, oifs_time), "nemo": (173, 129), "coupled": (377, oifs_time)}
         for component, (nproc, exec_time) in values.items():
-            rows.append({"phase": "balancing", "iteration": "2", "member": str(member), "chunk": "1", "component_name": component, "nproc": str(nproc), "exec_time": str(exec_time), "sypd": str(sypd), "chsy": str(chsy), "packing": str(packing_path)})
+            component_sypd = sypd if component in {"oifs", "coupled"} else 2 * sypd
+            rows.append({"phase": "balancing", "iteration": "2", "member": str(member), "chunk": "1", "component_name": component, "nproc": str(nproc), "exec_time": str(exec_time), "sypd": str(component_sypd), "chsy": str(chsy), "packing": str(packing_path)})
     models = {"oifs": ((100., .9, 1e-5), (1., 1e-4)), "nemo": ((200., .9, 1e-5), (1., 1e-4))}
     candidates = local_refinement_candidates(config, rows, models, set())
     assert candidates[0]["strategy"] == "local_refinement"

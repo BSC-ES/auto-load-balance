@@ -19,13 +19,13 @@ The Auto Load-Balance Workflow (**AutoLB**) automatically finds and validates **
 | EC-Earth 4 + Autosubmit 4 (`auto-ecearth4`) | Yes (Autosubmit) | Implemented | `ece4-as4` |
 | EC-Earth 3 + Autosubmit 3 (`auto-ecearth3`) | Yes (Autosubmit) | Implemented | `ece3-as3` |
 | EC-Earth 4 + ScriptEngine-only | Yes (Auto-LB) | Implemented | `ece4-scriptengine` |
-| Balancer standalone | No | Placeholder | `balancer` |
+| Balancer standalone | No | Implemented (read-only) | `balancer` |
 
 In `ece4-as4` and `ece3-as3`, Autosubmit manages the workflow.
 
 In `ece4-scriptengine`, Auto-LB manages the workflow through ScriptEngine jobs.
 
-The `balancer` standalone has no workflow and only a predicted optimal load-distribution is produced.
+The `balancer` standalone reads an existing measurement table and writes a predicted, read-only balance analysis. It never submits simulations.
 
 ## Quick start
 
@@ -93,7 +93,17 @@ The local AutoLB process owns the workflow state; ScriptEngine submits and runs 
 
 ### Balancer standalone
 
-Placeholder: standalone balancer execution is reserved but not implemented yet.
+Analyze an existing measurement table without modifying it or submitting work:
+
+```bash
+python -m src.cli.run_balancer \
+  --case balancer \
+  --config config/ecearth4-scriptengine.yml \
+  --dataset out/scriptengine/validation9/measurements.csv \
+  --output-dir out/balancer/validation9
+```
+
+The analysis records a source checksum, measured component-SYPD balance, and feasible same-resource transfer candidates.
 
 ## Configuration
 
@@ -103,6 +113,7 @@ Placeholder: standalone balancer execution is reserved but not implemented yet.
 - Autosubmit 4 uses `configuration` for OpenIFS threading and `packing_rules` for ScriptEngine placement.
 - Autosubmit 3 uses `fixed_processes` and whole-node raw-MPI allocations; it does not use packing settings.
 - `tts` weights time-to-solution and `ets` weights energy-to-solution (`ets = 1 - tts` when set to `auto`).
+- Balance is `min(component SYPD) / max(component SYPD)`. `balance_target_sypd_ratio` is a hard preference for candidate and final measured selection; `balance_weight` controls ranking within the eligible and fallback groups.
 - `optimizer_samples` controls internal candidate exploration; it does **not** submit that many simulations.
 
 The Autosubmit graph generator preserves the copied experiment’s `SYNCHRONIZE`, `CONFIG_SETUP`, and `REMOTE_SETUP` jobs and adds only AutoLB-managed jobs.

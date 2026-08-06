@@ -1,0 +1,65 @@
+from pathlib import Path
+
+import pytest
+
+from src.cli.run_load_balancer_autosubmit import (
+    balance_transfer_candidates,
+    component_sypd_balance,
+    measured_component_balance,
+    measured_objective,
+)
+from src.config.config_manager import ConfigManager
+from src.packing import build_packing, write_packing
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_component_sypd_balance_is_an_absolute_ratio():
+    assert component_sypd_balance({"oifs": 20.0, "nemo": 20.0}) == 1.0
+    assert component_sypd_balance({"oifs": 20.0, "nemo": 50.0}) == pytest.approx(0.4)
+
+
+def test_measured_objective_rewards_component_balance():
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    rows = []
+    for member, component_sypd, coupled_sypd, coupled_chsy in (
+        ("1", {"oifs": 20.0, "nemo": 50.0}, 22.0, 120.0),
+        ("2", {"oifs": 20.0, "nemo": 20.0}, 20.0, 100.0),
+    ):
+        for component, sypd in component_sypd.items():
+            rows.append({"phase": "balancing", "iteration": "1", "member": member, "chunk": "1", "component_name": component, "sypd": str(sypd), "chsy": "10"})
+        rows.append({"phase": "balancing", "iteration": "1", "member": member, "chunk": "1", "component_name": "coupled", "sypd": str(coupled_sypd), "chsy": str(coupled_chsy)})
+    coupled = [row for row in rows if row["component_name"] == "coupled"]
+    balance = measured_component_balance(rows, config.components.balanced)
+    scores = measured_objective(config, coupled, rows)
+    assert balance[("balancing", "1", "1", "1")] == pytest.approx(0.4)
+    assert balance[("balancing", "1", "2", "1")] == 1.0
+    assert scores[("balancing", "1", "2", "1")] > scores[("balancing", "1", "1", "1")]
+
+
+def test_balance_transfer_keeps_the_same_packing_budget(tmp_path):
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    ranks = {"oifs": 104, "nemo": 133}
+    packing = build_packing(config, 5, ranks)
+    packing_path = tmp_path / "incumbent.yml"
+    write_packing(packing_path, packing)
+    rows = []
+    for component, nproc, sypd in (("oifs", 104, 20.685), ("nemo", 133, 49.134), ("coupled", 237, 20.649)):
+        rows.append({
+            "phase": "balancing", "iteration": "2", "member": "1", "chunk": "1",
+            "component_name": component, "nproc": str(nproc), "sypd": str(sypd),
+            "chsy": "600", "exec_time": "333", "packing": str(packing_path),
+        })
+    models = {
+        "oifs": ((0.285568897922316, 0.9965816126614704, 1e-5), (331.7478601329501, 0.0037635303067272054)),
+        "nemo": ((0.40458964572629447, 0.9993503169026878, 4.535271182707305e-08), (59.90862973721249, 0.0005663173456738514)),
+    }
+    candidates = balance_transfer_candidates(config, rows, models, set(), "balancer")
+    assert candidates
+    target = max(candidates, key=lambda candidate: candidate["balance_step"])
+    assert target["oifs"] > ranks["oifs"]
+    assert target["nemo"] < ranks["nemo"]
+    assert target["allow_balance_extrapolation"]
+    target_packing = build_packing(config, 5, {name: target[name] for name in ranks})
+    assert target_packing.idle_cores == packing.idle_cores
+    assert 4 * target["oifs"] + target["nemo"] == 4 * ranks["oifs"] + ranks["nemo"]
