@@ -8,6 +8,7 @@ from src.cli.run_load_balancer_autosubmit import (
     component_sypd_balance,
     measured_component_balance,
     measured_objective,
+    write_diagnostics,
 )
 from src.config.config_manager import ConfigManager
 from src.packing import build_packing, write_packing
@@ -20,12 +21,13 @@ def test_component_sypd_balance_is_an_absolute_ratio():
     assert component_sypd_balance({"oifs": 20.0, "nemo": 50.0}) == pytest.approx(0.4)
 
 
-def test_measured_objective_rewards_component_balance():
+def test_measured_objective_defaults_to_tts_ets_not_component_balance():
     config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
     rows = []
     for member, component_sypd, coupled_sypd, coupled_chsy in (
-        ("1", {"oifs": 20.0, "nemo": 50.0}, 22.0, 120.0),
+        ("1", {"oifs": 24.0, "nemo": 60.0}, 24.0, 120.0),
         ("2", {"oifs": 20.0, "nemo": 20.0}, 20.0, 100.0),
+        ("3", {"oifs": 12.0, "nemo": 12.0}, 12.0, 300.0),
     ):
         for component, sypd in component_sypd.items():
             rows.append({"phase": "balancing", "iteration": "1", "member": member, "chunk": "1", "component_name": component, "sypd": str(sypd), "chsy": "10"})
@@ -33,9 +35,16 @@ def test_measured_objective_rewards_component_balance():
     coupled = [row for row in rows if row["component_name"] == "coupled"]
     balance = measured_component_balance(rows, config.components.balanced)
     scores = measured_objective(config, coupled, rows)
+    assert config.balancing.balance_weight == 0.0
     assert balance[("balancing", "1", "1", "1")] == pytest.approx(0.4)
     assert balance[("balancing", "1", "2", "1")] == 1.0
-    assert scores[("balancing", "1", "2", "1")] > scores[("balancing", "1", "1", "1")]
+    assert scores[("balancing", "1", "1", "1")] > scores[("balancing", "1", "2", "1")]
+
+
+@pytest.mark.parametrize("name", ["ecearth3-as3.yml", "ecearth4-as4.yml", "ecearth4-scriptengine.yml"])
+def test_shipped_profiles_use_performance_only_selection(name):
+    config = ConfigManager.load_config(ROOT / "config" / name)
+    assert config.balancing.balance_weight == 0.0
 
 
 def test_zero_balance_weight_does_not_gate_candidate_selection(monkeypatch):
@@ -54,6 +63,34 @@ def test_zero_balance_weight_does_not_gate_candidate_selection(monkeypatch):
     selected = candidate_module.select_candidates(config, models, [], set(), case="balancer")
     assert (selected[0]["oifs"], selected[0]["nemo"]) == (10, 1)
     assert not selected[0]["balance_target_met"]
+
+
+def test_final_diagnostic_marks_an_earlier_winner(tmp_path):
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    selected_packing = tmp_path / "selected.yml"
+    final_packing = tmp_path / "final.yml"
+    write_packing(selected_packing, build_packing(config, 4, {"oifs": 60, "nemo": 167}))
+    write_packing(final_packing, build_packing(config, 4, {"oifs": 64, "nemo": 160}))
+    rows = []
+    for iteration, ranks, packing, component_sypd, coupled_sypd, coupled_chsy in (
+        ("0", {"oifs": 60, "nemo": 167}, selected_packing, {"oifs": 24.0, "nemo": 60.0}, 24.0, 120.0),
+        ("1", {"oifs": 64, "nemo": 160}, final_packing, {"oifs": 20.0, "nemo": 20.0}, 20.0, 100.0),
+    ):
+        for component, sypd in component_sypd.items():
+            rows.append({"phase": "balancing", "iteration": iteration, "member": "1", "chunk": "1", "component_name": component, "nproc": str(ranks[component]), "sypd": str(sypd), "chsy": "50", "cpl_cost": "1", "packing": str(packing)})
+        rows.append({"phase": "balancing", "iteration": iteration, "member": "1", "chunk": "1", "component_name": "coupled", "nproc": str(sum(ranks.values())), "sypd": str(coupled_sypd), "chsy": str(coupled_chsy), "cpl_cost": "1", "packing": str(packing)})
+    models = {
+        "oifs": ((30.0, 0.9, 1e-5), (1.0, 1e-4)),
+        "nemo": ((70.0, 0.9, 1e-5), (1.0, 1e-4)),
+    }
+    write_diagnostics(
+        tmp_path, rows, [], models, [], set(), 1, config,
+        selected=("balancing", "0", "1", "1"), show_candidates=False,
+        output_stem="winner", output_dir=tmp_path, candidate_dir=tmp_path,
+    )
+    svg = (tmp_path / "winner.svg").read_text(encoding="utf8")
+    assert "SELECTED WINNER" in svg
+    assert "WINNER" in svg
 
 
 def test_balance_transfer_keeps_the_same_packing_budget(tmp_path):

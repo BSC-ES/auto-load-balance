@@ -41,9 +41,8 @@ balancing:
   optimizer_random_seed: 42
   extrapolation_margin: 0.25
   fast_component_sypd_ratio: 1.1
-  # A candidate is balanced when its slowest component reaches at least 90%
-  # of its fastest component's SYPD.
-  balance_weight: 0.5
+  # Component balance remains diagnostic; ranking and selection use TTS/ETS.
+  balance_weight: 0.0
   balance_target_sypd_ratio: 0.9
 
 env:

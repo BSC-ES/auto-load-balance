@@ -40,6 +40,8 @@ balancing:
   optimizer_random_seed: 42
   extrapolation_margin: 0.25
   fast_component_sypd_ratio: 1.1
+  # Component balance is diagnostic only; selection uses TTS/ETS.
+  balance_weight: 0.0
 
 env:
   modules: ESMValTool pydantic NCO

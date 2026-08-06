@@ -254,7 +254,7 @@ def predicted_component_sypd(config, models, allocation: dict[str, int]) -> dict
 
 
 def score_rank_allocations(config, models, allocations: list[dict[str, int]]) -> list[tuple[float, dict[str, int]]]:
-    """Score allocations by performance and an absolute component-SYPD balance."""
+    """Score allocations by TTS/ETS performance and optional component balance."""
     if not allocations:
         return []
     metrics = []
@@ -411,7 +411,7 @@ def measured_objective(
     coupled_rows: list[dict[str, str]],
     component_rows: list[dict[str, str]] | None = None,
 ) -> dict[SampleKey, float]:
-    """Score measured runs by coupled performance and absolute component balance."""
+    """Score measured runs by TTS/ETS performance and optional component balance."""
     if not coupled_rows:
         return {}
     sypd = [float(row["sypd"]) for row in coupled_rows]
@@ -608,10 +608,16 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
 
     components = ["oifs", "nemo"]
     winner_rows = {row["component_name"]: row for row in rows if selected is not None and sample_key(row) == selected and row["component_name"] in components}
+    selected_coupled = next((row for row in rows if selected is not None and sample_key(row) == selected and row["component_name"] == "coupled"), None)
     observed_iterations = [int(row["iteration"]) for row in rows if row["phase"] == "balancing"]
     last_iteration = config.balancing.iterations if show_candidates else max([iteration, *observed_iterations], default=1)
     balancing_iterations = list(range(1, last_iteration + 1))
-    workflow_rows = 1 + len(balancing_iterations)
+    selected_is_visible = selected_coupled is not None and (
+        (selected_coupled["phase"] == "scalability" and int(selected_coupled["iteration"]) == 1)
+        or (selected_coupled["phase"] == "balancing" and int(selected_coupled["iteration"]) in balancing_iterations)
+    )
+    show_selected_winner = selected_coupled is not None and not selected_is_visible
+    workflow_rows = 1 + len(balancing_iterations) + int(show_selected_winner)
     fig = plt.figure(figsize=(15, 9.5 + workflow_rows * 1.85), constrained_layout=True)
     fig.suptitle("AutoLB Performance and Resource Dashboard", fontsize=18, fontweight="bold")
     fig.set_constrained_layout_pads(w_pad=.08, h_pad=.14, hspace=.10, wspace=.08)
@@ -738,6 +744,12 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
             elif phase == "balancing" and show_candidates:
                 job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", "OIFS - · NEMO -\ntotal - MPI\n- nodes · - cores", "Awaiting prediction", "SYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
         workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
+    if show_selected_winner:
+        y = 0
+        x = (width - 1) / 2
+        strategy = "seeded historical measurement" if selected_coupled.get("source_workflow") else "selected earlier measurement"
+        measured_box(x, y, selected, selected_coupled, "SELECTED WINNER", {"strategy": strategy})
+        workflow_axis.text(-.20, y + .45, "Selected winner", rotation=90, va="center", fontsize=10, weight="bold")
     for target, source in lineage:
         if source in positions:
             tx, ty = positions[target]; sx, sy = positions[source]
