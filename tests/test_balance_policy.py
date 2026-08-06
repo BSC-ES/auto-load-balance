@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+import src.cli.run_load_balancer_autosubmit as candidate_module
 from src.cli.run_load_balancer_autosubmit import (
     balance_transfer_candidates,
     component_sypd_balance,
@@ -35,6 +36,24 @@ def test_measured_objective_rewards_component_balance():
     assert balance[("balancing", "1", "1", "1")] == pytest.approx(0.4)
     assert balance[("balancing", "1", "2", "1")] == 1.0
     assert scores[("balancing", "1", "2", "1")] > scores[("balancing", "1", "1", "1")]
+
+
+def test_zero_balance_weight_does_not_gate_candidate_selection(monkeypatch):
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    config.balancing.balance_weight = 0.0
+    models = {
+        "oifs": ((10.0, 0.5, 0.0), (1.0, 0.0)),
+        "nemo": ((10.0, 0.5, 0.0), (1.0, 0.0)),
+    }
+    ranked = [
+        (0.9, {"nodes": 5, "oifs": 10, "nemo": 1}),
+        (0.8, {"nodes": 5, "oifs": 1, "nemo": 1}),
+        (0.7, {"nodes": 5, "oifs": 2, "nemo": 2}),
+    ]
+    monkeypatch.setattr(candidate_module, "ranked_candidates", lambda *args, **kwargs: ranked)
+    selected = candidate_module.select_candidates(config, models, [], set(), case="balancer")
+    assert (selected[0]["oifs"], selected[0]["nemo"]) == (10, 1)
+    assert not selected[0]["balance_target_met"]
 
 
 def test_balance_transfer_keeps_the_same_packing_budget(tmp_path):

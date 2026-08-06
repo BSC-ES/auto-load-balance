@@ -542,15 +542,21 @@ def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[
 
 def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
                       infeasible: set[tuple[int, int, int]] | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
-    """Select distinct candidates, preferring allocations meeting the SYPD-balance target."""
+    """Select distinct candidates, optionally preferring the SYPD-balance target."""
     infeasible = infeasible or set()
     ranked = ranked_candidates(config, models, rows, excluded, case)
-    eligible, fallback = [], []
-    for score, candidate in ranked:
-        balance = component_sypd_balance(predicted_component_sypd(config, models, candidate))
-        (eligible if balance >= config.balancing.balance_target_sypd_ratio else fallback).append((score, candidate, balance))
+    scored = [
+        (score, candidate, component_sypd_balance(predicted_component_sypd(config, models, candidate)))
+        for score, candidate in ranked
+    ]
+    if config.balancing.balance_weight > 0:
+        eligible = [item for item in scored if item[2] >= config.balancing.balance_target_sypd_ratio]
+        fallback = [item for item in scored if item[2] < config.balancing.balance_target_sypd_ratio]
+        ordered = [*eligible, *fallback]
+    else:
+        ordered = scored
     selected = []
-    for score, candidate, balance in [*eligible, *fallback]:
+    for score, candidate, balance in ordered:
         key = (candidate["nodes"], candidate["oifs"], candidate["nemo"])
         if key in infeasible or any(key == (item["nodes"], item["oifs"], item["nemo"]) for item in selected):
             continue
@@ -672,7 +678,6 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     metrics = list(coupled.values())
     component_rows = {(sample_key(row), row["component_name"]): row for row in rows}
     measured_scores = measured_objective(config, metrics, rows)
-    component_balance = measured_component_balance(rows, config.components.balanced)
     phase_rows = [("Scalability", "scalability", 1)] + [(f"Balancing {index}", "balancing", index) for index in balancing_iterations]
     width = max([len(candidates), *[sum(row["phase"] == phase and int(row["iteration"]) == phase_iteration for row in coupled.values()) for _, phase, phase_iteration in phase_rows]])
     workflow_axis.set(xlim=(-.32, width + .42), ylim=(-.55, workflow_rows)); workflow_axis.axis("off")
@@ -693,7 +698,6 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         oifs, nemo = int(component_rows[(key, "oifs")]["nproc"]), int(component_rows[(key, "nemo")]["nproc"])
         nodes = yaml.safe_load(Path(row["packing"]).read_text(encoding="utf8"))["nodes"]
         score = measured_scores[key]
-        balance = component_balance.get(key, 0.0)
         strategy = metadata.get("strategy", "scalability")
         source = metadata.get("refinement_source") if strategy in {"local_refinement", "balance_transfer"} else None
         provenance = "resource-conserving balance transfer" if strategy == "balance_transfer" else "local rank-transfer refinement" if strategy == "local_refinement" else strategy.replace("_", " ")
@@ -701,7 +705,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
         label = " · WINNER" if winner else flag
-        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · B {balance:.2f}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#12355b" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
+        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#12355b" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
         return source
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
@@ -729,9 +733,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 predicted_rates = predicted_component_sypd(config, models, ranks)
                 predicted_sypd = min(predicted_rates.values())
                 predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
-                predicted_balance = component_sypd_balance(predicted_rates)
                 strategy = candidate.get("strategy", "global_search").replace("_", " ")
-                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {total_ranks} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f} · B {predicted_balance:.2f}", strategy, "#d9e7f5")
+                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {total_ranks} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f}", strategy, "#d9e7f5")
             elif phase == "balancing" and show_candidates:
                 job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", "OIFS - · NEMO -\ntotal - MPI\n- nodes · - cores", "Awaiting prediction", "SYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
         workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")

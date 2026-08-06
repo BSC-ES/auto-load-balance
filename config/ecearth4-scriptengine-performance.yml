@@ -1,0 +1,83 @@
+# EC-Earth 4 + ScriptEngine-only AutoLB performance-only experiment.
+# The project is already compiled on the configured remote host.
+
+components:
+  balanced:
+    - oifs
+    - nemo
+  unbalanced:
+    - rnfm
+    - xios
+
+configuration:
+  oifs:
+    omp_num_threads: 4
+
+platform:
+  cores_per_node: 112
+
+packing_rules:
+  layout: heterogeneous
+  per_node:
+    xios: 1
+    idle: 1
+  once:
+    rnfm: 1
+
+scalability:
+  members: 5
+  min_nodes: 4
+  # SIM3 (12 nodes) stalls reproducibly during coupled initialization; retain
+  # only the demonstrated 4–8-node operational envelope for AutoLB fitting.
+  max_nodes: 8
+
+balancing:
+  members: 3
+  iterations: 2
+  method: function_fit
+  tts: 0.5
+  ets: auto
+  optimizer_samples: 3000
+  optimizer_random_seed: 42
+  extrapolation_margin: 0.25
+  fast_component_sypd_ratio: 1.1
+  # Keep transfer candidates to relax empirical rank bounds, but score and
+  # select them exclusively by the original tts/ets performance objective.
+  balance_weight: 0.0
+  balance_target_sypd_ratio: 0.9
+
+env:
+  modules: ESMValTool pydantic NCO
+
+scriptengine:
+  remote_host: glogin1
+  project_root: /gpfs/scratch/bsc32/bsc335617/ece4-mpi-omp
+  platform_file: scripts/platforms/bsc-marenostrum5-intel+intelmpi.yml
+  conda_prefix: /gpfs/projects/bsc32/repository/apps/conda_envs/ece4env-260122_intelmpi
+  experiment_config: scripts/runtime/my-experiment-config.yml
+  runtime_dir: scripts/runtime
+  output_root: .out
+  remote_work_root: .out/autolb
+  run_root: .out/19900101/fc00/runtime
+  start_date: "19900101"
+  member: fc00
+  expected_chunks: 1
+  max_parallel_simulations: 1
+  poll_interval_seconds: 30
+  submission_timeout_seconds: 300
+  run_timeout_seconds: 86400
+  executables:
+    oifs: sources/oifs-48r1/build/bin/ifsMASTER.DP
+    nemo: sources/nemo-4.2/cfgs/COUPLED/BLD/bin/nemo.exe
+    xios: sources/xios-3.0/build_ecearth/bin/xios_server.exe
+    rnfm: sources/runoff-mapper/bin/runoff-mapper.exe
+  lucia_script: deps/lucia-lite/lucia_lite_v2.py
+  lucia_average: [30, 30, 128]
+  slurm:
+    account: bsc32
+    qos: gp_debug
+    # HPCTasks passes numeric values directly to sbatch; Slurm interprets them as minutes.
+    wallclock: "120"
+
+dev:
+  toy_model: false

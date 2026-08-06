@@ -113,8 +113,9 @@ def main() -> None:
         row["objective"] = objectives[key]
         row["component_sypd_balance"] = component_balance.get(key, 0.0)
         row["balance_target_met"] = component_balance.get(key, 0.0) >= config.balancing.balance_target_sypd_ratio
-    eligible = [row for row in coupled if row["balance_target_met"]]
-    best = max(eligible or coupled, key=lambda row: row["objective"])
+    balance_enforced = config.balancing.balance_weight > 0
+    eligible = [row for row in coupled if row["balance_target_met"]] if balance_enforced else []
+    best = max((eligible or coupled) if balance_enforced else coupled, key=lambda row: row["objective"])
 
     preliminary = fit_models(rows, config.components.balanced)
     excluded = residual_outliers(rows, config.components.balanced, preliminary)
@@ -168,8 +169,9 @@ def main() -> None:
         "balance": {
             "metric": "min(component SYPD) / max(component SYPD)",
             "target": config.balancing.balance_target_sypd_ratio,
-            "converged": bool(eligible),
-            "eligible_measured_samples": len(eligible),
+            "enforced": balance_enforced,
+            "converged": bool(eligible) if balance_enforced else None,
+            "eligible_measured_samples": len(eligible) if balance_enforced else None,
         },
         "candidates": coupled,
         "diagnostics": str(artifact_dir / "final_report.png"),

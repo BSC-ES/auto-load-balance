@@ -74,8 +74,9 @@ def main() -> None:
     component_balance = measured_component_balance(rows, config.components.balanced)
     coupled = [row for row in rows if row["component_name"] == "coupled"]
     scores = measured_objective(config, coupled, rows)
-    eligible = [row for row in coupled if component_balance.get(sample_key(row), 0.0) >= config.balancing.balance_target_sypd_ratio]
-    best = max(eligible or coupled, key=lambda row: scores[sample_key(row)])
+    balance_enforced = config.balancing.balance_weight > 0
+    eligible = [row for row in coupled if component_balance.get(sample_key(row), 0.0) >= config.balancing.balance_target_sypd_ratio] if balance_enforced else []
+    best = max((eligible or coupled) if balance_enforced else coupled, key=lambda row: scores[sample_key(row)])
     best_components = {
         component: next(
             row for row in rows
@@ -116,6 +117,7 @@ def main() -> None:
             "metric": "min(component SYPD) / max(component SYPD)",
             "target": config.balancing.balance_target_sypd_ratio,
             "weight": config.balancing.balance_weight,
+            "enforced": balance_enforced,
         },
         "observed_rank_ranges": ranges,
         "bounded_global_rank_ranges": {
@@ -133,7 +135,7 @@ def main() -> None:
             "objective": scores[sample_key(best)],
             "balance_target_met": sample_key(best) in component_balance and component_balance[sample_key(best)] >= config.balancing.balance_target_sypd_ratio,
         },
-        "measured_balance_converged": bool(eligible),
+        "measured_balance_converged": bool(eligible) if balance_enforced else None,
         "candidates": proposed,
     }
     args.output_dir.mkdir(parents=True, exist_ok=True)
