@@ -120,6 +120,7 @@ def main() -> None:
             "enforced": balance_enforced,
         },
         "observed_rank_ranges": ranges,
+        "rank_exploration": config.balancing.rank_exploration,
         "bounded_global_rank_ranges": {
             component: {"min": bounds[0], "max": bounds[1]}
             for component, bounds in global_bounds.items()

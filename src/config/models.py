@@ -89,6 +89,7 @@ class BalancingConfig(BaseModel):
     optimizer_samples: int = Field(gt=0)
     optimizer_random_seed: int
     extrapolation_margin: float = Field(default=.25, ge=0, le=.5)
+    rank_exploration: Literal["observed", "physical"] = "physical"
     fast_component_sypd_ratio: float = Field(default=1.1, ge=1)
     local_refinement_steps: int = Field(default=5, gt=0)
     # Component balance remains a diagnostic; TTS/ETS is the default selector.

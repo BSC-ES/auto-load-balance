@@ -43,6 +43,8 @@ balancing:
   optimizer_samples: 3000
   optimizer_random_seed: 42
   extrapolation_margin: 0.25
+  # Explore packable rank allocations across the configured node envelope.
+  rank_exploration: physical
   fast_component_sypd_ratio: 1.1
   # Component balance is diagnostic only; selection uses TTS/ETS.
   balance_weight: 0.0

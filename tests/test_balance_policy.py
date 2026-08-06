@@ -45,6 +45,7 @@ def test_measured_objective_defaults_to_tts_ets_not_component_balance():
 def test_shipped_profiles_use_performance_only_selection(name):
     config = ConfigManager.load_config(ROOT / "config" / name)
     assert config.balancing.balance_weight == 0.0
+    assert config.balancing.rank_exploration == "physical"
 
 
 def test_zero_balance_weight_does_not_gate_candidate_selection(monkeypatch):
@@ -89,7 +90,8 @@ def test_final_diagnostic_marks_an_earlier_winner(tmp_path):
         output_stem="winner", output_dir=tmp_path, candidate_dir=tmp_path,
     )
     svg = (tmp_path / "winner.svg").read_text(encoding="utf8")
-    assert "SELECTED WINNER" in svg
+    assert "SIM_BALANCING_0_1" in svg
+    assert "SELECTED WINNER" not in svg
     assert "WINNER" in svg
 
 

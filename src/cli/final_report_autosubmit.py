@@ -152,7 +152,7 @@ def main() -> None:
         prediction_quality.append(prediction_quality_entry(candidate_data, validation, config))
     write_diagnostics(
         workflow, rows, candidates, models,
-        random_candidate_space(config, models, config.balancing.optimizer_samples, spec.name),
+        random_candidate_space(config, models, config.balancing.optimizer_samples, spec.name, rows),
         excluded, final_iteration, config, selected=sample_key(best),
         output_index=config.balancing.iterations,
         show_candidates=False,

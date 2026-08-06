@@ -40,6 +40,8 @@ balancing:
   optimizer_samples: 3000
   optimizer_random_seed: 42
   extrapolation_margin: 0.25
+  # Explore packable rank allocations across the validated 4–8-node envelope.
+  rank_exploration: physical
   fast_component_sypd_ratio: 1.1
   # Keep transfer candidates to relax empirical rank bounds, but score and
   # select them exclusively by the original tts/ets performance objective.

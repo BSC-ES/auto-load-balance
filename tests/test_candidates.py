@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from src.cli.run_load_balancer_autosubmit import candidate_ranks, local_refinement_candidates, minimum_packing, pack_rank_candidates
+from src.cli.run_load_balancer_autosubmit import candidate_ranks, component_rank_bounds, local_refinement_candidates, minimum_packing, pack_rank_candidates
 from src.config.config_manager import ConfigManager
 from src.packing import build_packing
 
@@ -24,7 +24,7 @@ def test_candidates_are_deterministic_and_packable():
         assert packing.allocated_cores == candidate["nodes"] * config.platform.cores_per_node
 
 
-def test_candidates_cover_a_narrow_observed_scriptengine_range():
+def test_candidates_explore_physical_scriptengine_ranks_beyond_observations():
     config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
     models = {
         "oifs": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
@@ -35,18 +35,18 @@ def test_candidates_cover_a_narrow_observed_scriptengine_range():
         for component, values in (("oifs", (54, 109)), ("nemo", (223, 443)))
         for nproc in values
     ]
-    candidates = candidate_ranks(config, models, 3000, rows, count=12, case="ece4-scriptengine")
-    assert len(candidates) == 12
-    assert min(candidate["oifs"] for candidate in candidates) >= 54
-    assert max(candidate["oifs"] for candidate in candidates) <= 109
+    bounds = component_rank_bounds(config, rows, models, "ece4-scriptengine")
+    assert bounds["oifs"] == (54, 178)
+    assert bounds["nemo"] == (167, 663)
     packed = pack_rank_candidates(
         config,
         models,
-        candidates,
+        [{"oifs": bounds["oifs"][1], "nemo": bounds["nemo"][0], "fixed_nodes": 8}],
         case="ece4-scriptengine",
-        upper_bounds={"oifs": 109, "nemo": 443},
+        upper_bounds={component: bound[1] for component, bound in bounds.items()},
+        rows=rows,
     )
-    assert all(candidate["oifs"] <= 109 and candidate["nemo"] <= 443 for candidate in packed)
+    assert packed[0]["rank_extrapolation"]["oifs"]["above_observed"] == 69
 
 
 def test_outlier_identity_is_qualified_by_phase_and_iteration():
