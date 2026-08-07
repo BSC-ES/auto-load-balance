@@ -1,8 +1,20 @@
+import math
 from pathlib import Path
 
-from src.cli.run_load_balancer_autosubmit import candidate_ranks, component_rank_bounds, local_refinement_candidates, minimum_packing, pack_rank_candidates, select_candidates
+import pytest
+
+from src.cli.run_load_balancer_autosubmit import (
+    candidate_ranks,
+    component_rank_bounds,
+    full_physical_rank_bounds,
+    local_refinement_candidates,
+    minimum_packing,
+    pack_rank_candidates,
+    physical_boundary_allocations,
+    select_candidates,
+)
 from src.config.config_manager import ConfigManager
-from src.packing import build_packing
+from src.packing import PackingError, build_packing
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,6 +61,56 @@ def test_candidates_explore_physical_scriptengine_ranks_beyond_observations():
         rows=rows,
     )
     assert "rank_extrapolation" not in packed[0]
+
+
+@pytest.mark.parametrize(
+    ("case", "profile"),
+    [
+        ("ece3-as3", "ecearth3-as3.yml"),
+        ("ece4-as4", "ecearth4-as4.yml"),
+        ("ece4-scriptengine", "ecearth4-scriptengine.yml"),
+        ("balancer", "ecearth4-as4.yml"),
+    ],
+)
+def test_global_candidate_search_uses_full_physical_domain_for_every_case(monkeypatch, case, profile):
+    import src.cli.run_load_balancer_autosubmit as candidate_module
+
+    config = ConfigManager.load_config(ROOT / "config" / profile)
+    models = {
+        "oifs": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
+        "nemo": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
+    }
+    lower = 1 if case == "ece3-as3" else config.scalability.min_nodes
+    observations = [
+        {"component_name": component, "nproc": str(lower)}
+        for component in config.components.balanced
+    ]
+    bounds = full_physical_rank_bounds(config, case)
+    assert component_rank_bounds(config, observations, models, case) == bounds
+
+    boundaries = physical_boundary_allocations(config, case, bounds)
+    captured = []
+
+    def capture(_config, _models, allocations):
+        captured.extend(allocations)
+        return [(float(index), allocation) for index, allocation in enumerate(allocations)]
+
+    monkeypatch.setattr(candidate_module, "score_rank_allocations", capture)
+    candidate_ranks(config, models, samples=1, rows=observations, count=1, case=case)
+    assert captured == boundaries
+
+    for component in config.components.balanced:
+        assert bounds[component][0] == lower
+        assert bounds[component][1] > lower
+        boundary = next(item for item in boundaries if item[component] == bounds[component][1])
+        above = {**boundary, component: bounds[component][1] + 1}
+        if case == "ece3-as3":
+            required = sum(above.values()) + sum(config.fixed_processes.values())
+            assert math.ceil(required / config.platform.cores_per_node) > config.scalability.max_nodes
+        else:
+            assert minimum_packing(config, boundary, case).nodes <= config.scalability.max_nodes
+            with pytest.raises(PackingError):
+                build_packing(config, config.scalability.max_nodes, above)
 
 
 def test_selection_excludes_measured_and_nearby_rank_layouts(monkeypatch):

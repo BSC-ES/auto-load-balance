@@ -12,7 +12,7 @@ from ..config.cases import CASE_NAMES, resolve_case
 from ..metrics.dataset import canonical_component
 from .run_load_balancer_autosubmit import (
     component_cost,
-    component_rank_bounds,
+    full_physical_rank_bounds,
     component_sypd_balance,
     exponential,
     fit_models,
@@ -48,7 +48,7 @@ def main() -> None:
     excluded = residual_outliers(rows, config.components.balanced, preliminary)
     models = fit_models(rows, config.components.balanced, excluded)
     candidates = select_candidates(config, models, rows, excluded, case=spec.name)
-    physical_bounds = component_rank_bounds(config, rows, models, spec.name)
+    physical_bounds = full_physical_rank_bounds(config, spec.name)
 
     component_balance = measured_component_balance(rows, config.components.balanced)
     coupled = [row for row in rows if row["component_name"] == "coupled"]

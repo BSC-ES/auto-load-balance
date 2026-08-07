@@ -114,7 +114,7 @@ The analysis records a source checksum, measured component-SYPD balance, and fea
 - Autosubmit 3 uses `fixed_processes` and whole-node raw-MPI allocations; it does not use packing settings.
 - `tts` weights time-to-solution and `ets` weights energy-to-solution (`ets = 1 - tts` when set to `auto`).
 - Balance is `min(component SYPD) / max(component SYPD)`. Candidate proposals first target `balance_target_sypd_ratio`, then use TTS/ETS ordering; the final measured winner uses TTS/ETS because every shipped profile sets `balance_weight: 0.0`.
-- Candidate search always spans the full physically packable node envelope, independently of observed component ranks. `minimum_candidate_rank_distance` prevents remeasuring identical or nearby rank layouts. Predictions never win: final selection ranks only Lucia-measured coupled samples.
+- Candidate search always spans the full physically packable rank domain, independently of observed component ranks. This is shared by `ece3-as3`, `ece4-as4`, `ece4-scriptengine`, and `balancer`; only each adapter's physical packing envelope differs. `minimum_candidate_rank_distance` prevents remeasuring identical or nearby rank layouts. Predictions never win: final selection ranks only Lucia-measured coupled samples.
 - `optimizer_samples` controls internal candidate exploration; it does **not** submit that many simulations.
 
 The Autosubmit graph generator preserves the copied experiment’s `SYNCHRONIZE`, `CONFIG_SETUP`, and `REMOTE_SETUP` jobs and adds only AutoLB-managed jobs.

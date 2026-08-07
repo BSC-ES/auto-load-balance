@@ -186,13 +186,40 @@ def physical_rank_upper_bounds(config, lower_bounds: dict[str, int], case: CaseN
     return upper_bounds
 
 
-def component_rank_bounds(config, _rows, _models, case: CaseName = "ece4-as4") -> dict[str, tuple[int, int]]:
-    """Return the full physically packable rank domain for candidate search."""
+def full_physical_rank_bounds(config, case: CaseName = "ece4-as4") -> dict[str, tuple[int, int]]:
+    """Return the shared, observation-independent rank domain for every case."""
     components = config.components.balanced
     minimum = 1 if case == "ece3-as3" else config.scalability.min_nodes
     lower_bounds = {name: minimum for name in components}
     physical = physical_rank_upper_bounds(config, lower_bounds, case)
     return {name: (lower_bounds[name], physical[name]) for name in components}
+
+
+def component_rank_bounds(config, _rows=None, _models=None, case: CaseName = "ece4-as4") -> dict[str, tuple[int, int]]:
+    """Compatibility wrapper for the shared full physical rank domain."""
+    return full_physical_rank_bounds(config, case)
+
+
+def physical_boundary_allocations(
+    config,
+    case: CaseName = "ece4-as4",
+    bounds: dict[str, tuple[int, int]] | None = None,
+) -> list[dict[str, int]]:
+    """Return packable lower and upper domain anchors every global search evaluates."""
+    bounds = bounds or full_physical_rank_bounds(config, case)
+    components = config.components.balanced
+    lower = {component: bounds[component][0] for component in components}
+    packing_floor = {
+        component: max(bounds[component][0], config.scalability.max_nodes)
+        if case != "ece3-as3" else bounds[component][0]
+        for component in components
+    }
+    boundaries = [lower]
+    for component in components:
+        allocation = {**packing_floor, component: bounds[component][1]}
+        if allocation not in boundaries:
+            boundaries.append(allocation)
+    return boundaries
 
 
 def minimum_packing(config, ranks: dict[str, int], case: CaseName = "ece4-as4"):
@@ -223,7 +250,7 @@ def minimum_packing(config, ranks: dict[str, int], case: CaseName = "ece4-as4"):
 def saturate_packing(config, models, ranks: dict[str, int], case: CaseName = "ece4-as4"):
     """Use residual cores of the minimum packing for the predicted bottleneck."""
     packing = minimum_packing(config, ranks, case)
-    upper = component_rank_bounds(config, [], models, case)
+    upper = full_physical_rank_bounds(config, case)
     reserved_per_node = config.packing_rules.per_node.get("idle", 0) if config.packing_rules else 0
     while True:
         spare_cores = packing.idle_cores - packing.nodes * reserved_per_node
@@ -336,7 +363,7 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
         raise ValueError("the function-fit candidate generator currently supports oifs and nemo")
     count = count or config.balancing.members
     rng = random.Random(config.balancing.optimizer_random_seed)
-    bounds = component_rank_bounds(config, rows or [], models, case)
+    bounds = full_physical_rank_bounds(config, case)
 
     def feasible(allocation: dict[str, int]) -> bool:
         if case == "ece3-as3":
@@ -348,16 +375,11 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
             return False
         return True
 
-    lower = {component: bounds[component][0] for component in config.components.balanced}
-    packing_lower = {
-        component: max(bounds[component][0], config.scalability.max_nodes)
-        if case != "ece3-as3" else bounds[component][0]
-        for component in config.components.balanced
-    }
-    extremes = [lower]
-    for component in config.components.balanced:
-        extremes.append({name: bounds[name][1] if name == component else packing_lower[name] for name in config.components.balanced})
-    raw = [allocation for index, allocation in enumerate(extremes) if allocation not in extremes[:index] and feasible(allocation)]
+    raw = []
+    for allocation in physical_boundary_allocations(config, case, bounds):
+        if not feasible(allocation):
+            raise PackingError(f"physical search boundary is not packable: {allocation}")
+        raw.append(allocation)
     attempts = 0
     while len(raw) < samples and attempts < samples * 20:
         attempts += 1
@@ -452,7 +474,7 @@ def pack_rank_candidates(
 def random_candidate_space(config, models, samples: int, case: CaseName = "ece4-as4", rows: list[dict[str, str]] | None = None):
     """Sample packable rank-first layouts across the configured search bounds."""
     rng = random.Random(config.balancing.optimizer_random_seed)
-    bounds = component_rank_bounds(config, rows or [], models, case)
+    bounds = full_physical_rank_bounds(config, case)
     evaluated = []
     for _ in range(samples):
         allocation = {name: rng.randint(*bounds[name]) for name in config.components.balanced}
@@ -526,7 +548,7 @@ def local_refinement_candidates(config, rows: list[dict[str, str]], models, excl
     bottleneck = min(components, key=measured_sypd.get)
     donor = max((component for component in components if component != bottleneck), key=lambda component: float(component_rows[component]["sypd"]))
     ranks = {component: int(component_rows[component]["nproc"]) for component in components}
-    bounds = component_rank_bounds(config, rows, models, case)
+    bounds = full_physical_rank_bounds(config, case)
     cost = {component: component_cost(config, component, case) for component in components}
     quantum = math.lcm(cost[bottleneck], cost[donor])
     increase, decrease = quantum // cost[bottleneck], quantum // cost[donor]
@@ -611,7 +633,7 @@ def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[
     requested = balance_transfer_candidates(config, rows, models, excluded, case)
     requested += local_refinement_candidates(config, rows, models, excluded, case)
     requested += candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4), case=case)
-    bounds = component_rank_bounds(config, rows, models, case)
+    bounds = full_physical_rank_bounds(config, case)
     upper_bounds = {component: upper for component, (_, upper) in bounds.items()}
     return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested, case, upper_bounds, rows))
 
