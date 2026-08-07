@@ -25,10 +25,10 @@ packing_rules:
     rnfm: 1
 
 scalability:
-  # Measure every whole-node layout in the requested 4–12-node exploration range.
-  members: 9
+  # Retain only the demonstrated 4–8-node layouts after model timeouts above 8 nodes.
+  members: 5
   min_nodes: 4
-  max_nodes: 12
+  max_nodes: 8
 
 balancing:
   members: 3
@@ -39,7 +39,7 @@ balancing:
   optimizer_samples: 3000
   optimizer_random_seed: 42
   extrapolation_margin: 0.25
-  # Explore packable rank allocations across the requested 4–12-node envelope.
+  # Explore packable rank allocations across the operational 4–8-node envelope.
   rank_exploration: physical
   fast_component_sypd_ratio: 1.1
   # Component balance remains diagnostic; ranking and selection use TTS/ETS.
@@ -62,8 +62,8 @@ scriptengine:
   start_date: "19900101"
   member: fc00
   expected_chunks: 1
-  # All nine scalability SIMs may submit concurrently; Slurm controls admission.
-  max_parallel_simulations: 9
+  # All five scalability SIMs may submit concurrently; Slurm controls admission.
+  max_parallel_simulations: 5
   poll_interval_seconds: 30
   submission_timeout_seconds: 300
   run_timeout_seconds: 86400

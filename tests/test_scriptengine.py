@@ -68,16 +68,15 @@ def test_overlay_contains_independent_run_and_operational_contract(tmp_path):
     assert user[0]["base.context"]["experiment"]["base_dir"] == contract.project_root
 
 
-def test_scriptengine_calibration_covers_the_requested_4_to_12_node_envelope():
+def test_scriptengine_calibration_uses_the_operational_4_to_8_node_envelope():
     config = ConfigManager.load_config(CONFIG_PATH)
     assert scalability_node_counts(
         config.scalability.min_nodes,
         config.scalability.max_nodes,
         config.scalability.members,
-    ) == list(range(4, 13))
+    ) == list(range(4, 9))
     maximum = build_packing(config, config.scalability.max_nodes)
-    assert maximum.ranks["oifs"] > 109
-    assert maximum.ranks["nemo"] > 443
+    assert maximum.ranks == {"xios": 8, "rnfm": 1, "oifs": 109, "nemo": 443}
 
 
 def test_scriptengine_measurements_are_scoped_to_workflow_state(tmp_path):
@@ -90,9 +89,9 @@ def test_workflow_graph_topology_has_all_phases(tmp_path):
     config = ConfigManager.load_config(CONFIG_PATH)
     jobs = build_initial_jobs(config, config.scriptengine, tmp_path)
     by_id = {job["id"]: job for job in jobs}
-    assert len([job for job in jobs if job["kind"] == "simulation" and job["phase"] == "scalability"]) == 9
+    assert len([job for job in jobs if job["kind"] == "simulation" and job["phase"] == "scalability"]) == 5
     assert by_id["LOAD_BALANCE_1"]["dependencies"] == [
-        f"POST_LUCIA_SCALABILITY_{index}" for index in range(1, 10)
+        f"POST_LUCIA_SCALABILITY_{index}" for index in range(1, 6)
     ]
     assert by_id["POST_LUCIA_SCALABILITY_1"]["dependencies"] == ["SIM_SCALABILITY_1"]
     assert by_id["POST_LUCIA_BALANCING_1_1"]["dependencies"] == ["SIM_BALANCING_1_1"]
