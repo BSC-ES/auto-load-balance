@@ -3,13 +3,17 @@ from threading import Barrier, RLock
 from types import SimpleNamespace
 import time
 
+import pytest
 import yaml
 
+from src.cli.final_report_autosubmit import aggregate_simulation_rows
 from src.config.cases import resolve_case
 from src.config.config_manager import ConfigManager
 from src.packing import build_packing, scalability_node_counts
 from src.scriptengine.configs import (
+    ExperimentLayout,
     ScriptEngineTask,
+    load_experiment_layout,
     render_overlay,
     render_reset_overlay,
     render_user_overlay,
@@ -17,13 +21,18 @@ from src.scriptengine.configs import (
     task_run_dir,
 )
 from src.scriptengine.graph import render_graph
-from src.scriptengine.orchestrator import ScriptEngineOrchestrator, build_initial_jobs
-from src.cli.final_report_autosubmit import aggregate_simulation_rows
+from src.scriptengine.options import ScriptEngineOptions
+from src.scriptengine.orchestrator import ScriptEngineOrchestrator, _default_state_path, build_initial_jobs
+from src.scriptengine.post import LuciaProcessor
 from src.scriptengine.remote import parse_sacct, parse_submission_id, parse_squeue_state
 from src.scriptengine.state import create_state, ready_jobs, transition
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "config" / "ecearth4-scriptengine.yml"
+LAYOUT = ExperimentLayout(
+    run_root="/gpfs/scratch/bsc32/bsc335617/ece4-mpi-omp/.out/19900101/fc00/runtime",
+    start_date="19900101",
+)
 
 
 def test_scriptengine_profile_loads_and_uses_target_paths():
@@ -32,7 +41,30 @@ def test_scriptengine_profile_loads_and_uses_target_paths():
     assert path == CONFIG_PATH
     assert config.scriptengine.remote_host == "glogin1"
     assert config.scriptengine.project_root.endswith("/ece4-mpi-omp")
-    assert config.scriptengine.executables["oifs"].endswith("build/bin/ifsMASTER.DP")
+    assert config.scriptengine.output_local == ".out"
+    assert config.scriptengine.output_remote == ".out"
+    assert config.scriptengine.slurm.wallclock_min == "120"
+    assert not (ROOT / "config" / "ecearth4-scriptengine-performance.yml").exists()
+
+
+def test_experiment_layout_uses_scriptengine_run_root_and_start_date():
+    content = """\
+- base.context:
+    scratch: "{{se.cli.cwd}}/../.."
+    experiment:
+      base_dir: "{{se.cli.cwd}}/../.."
+      run_dir: !noparse_jinja "{{scratch}}/.out/19900101/fc00/runtime"
+      schedule:
+        all: !rrule >
+          DTSTART:19900101
+          RRULE:FREQ=MONTHLY;UNTIL=19900201
+"""
+    layout = load_experiment_layout(content, "/gpfs/scratch/bsc32/bsc335617/ece4-mpi-omp/scripts/runtime")
+    assert (layout.run_root, layout.start_date) == (LAYOUT.run_root, LAYOUT.start_date)
+    assert layout.source_digest
+    assert task_run_dir(layout, "SIM_SCALABILITY_1", "workflow") == (
+        f"{LAYOUT.run_root}/autolb/workflow/SIM_SCALABILITY_1"
+    )
 
 
 def test_remote_paths_keep_absolute_project_root():
@@ -51,12 +83,14 @@ def test_overlay_contains_independent_run_and_operational_contract(tmp_path):
         member=1,
         nodes=4,
         packing=packing,
-        run_dir=task_run_dir(contract, contract.project_root, "SIM_SCALABILITY_1"),
+        run_dir=task_run_dir(LAYOUT, "SIM_SCALABILITY_1", "workflow"),
         remote_runtime="",
     )
     overlay = yaml.safe_load(render_overlay(config, contract, task, contract.project_root))
     context = overlay[0]["base.context"]
-    assert context["experiment"]["run_dir"].endswith("/runtime/SIM_SCALABILITY_1")
+    assert context["experiment"]["run_dir"].endswith("/runtime/autolb/workflow/SIM_SCALABILITY_1")
+    assert context["scratch"] == contract.project_root
+    assert context["job"]["slurm"]["sbatch"]["opts"]["time"] == "120"
     assert context["job"]["launch"]["method"] == "slurm-wrapper-taskset"
     assert context["job"]["resubmit"] is False
     assert context["job"]["groups"] == packing.groups
@@ -66,6 +100,7 @@ def test_overlay_contains_independent_run_and_operational_contract(tmp_path):
     assert reset[0]["base.context"]["job"]["groups"] == {}
     user = yaml.safe_load(render_user_overlay(task, contract.project_root))
     assert user[0]["base.context"]["experiment"]["base_dir"] == contract.project_root
+    assert user[0]["base.context"]["scratch"] == contract.project_root
 
 
 def test_scriptengine_calibration_uses_the_operational_4_to_8_node_envelope():
@@ -79,6 +114,10 @@ def test_scriptengine_calibration_uses_the_operational_4_to_8_node_envelope():
     assert maximum.ranks == {"xios": 8, "rnfm": 1, "oifs": 109, "nemo": 443}
 
 
+def test_default_state_uses_output_local_root():
+    assert _default_state_path(ROOT, CONFIG_PATH) == ROOT / ".out" / "scriptengine" / "state.json"
+
+
 def test_scriptengine_measurements_are_scoped_to_workflow_state(tmp_path):
     orchestrator = ScriptEngineOrchestrator(ROOT, CONFIG_PATH, tmp_path / "state.json")
     assert orchestrator.dataset == tmp_path / "state" / "measurements.csv"
@@ -87,9 +126,10 @@ def test_scriptengine_measurements_are_scoped_to_workflow_state(tmp_path):
 
 def test_workflow_graph_topology_has_all_phases(tmp_path):
     config = ConfigManager.load_config(CONFIG_PATH)
-    jobs = build_initial_jobs(config, config.scriptengine, tmp_path)
+    jobs = build_initial_jobs(config, LAYOUT, tmp_path, "workflow")
     by_id = {job["id"]: job for job in jobs}
     assert len([job for job in jobs if job["kind"] == "simulation" and job["phase"] == "scalability"]) == 5
+    assert by_id["SIM_SCALABILITY_1"]["run_dir"].endswith("/autolb/workflow/SIM_SCALABILITY_1")
     assert by_id["LOAD_BALANCE_1"]["dependencies"] == [
         f"POST_LUCIA_SCALABILITY_{index}" for index in range(1, 6)
     ]
@@ -142,7 +182,6 @@ def test_post_lucia_jobs_are_scheduled_concurrently():
         scalability=SimpleNamespace(members=2),
         balancing=SimpleNamespace(members=1),
     )
-    orchestrator.contract = SimpleNamespace(max_parallel_simulations=2)
     snapshots = []
     orchestrator.initialize = lambda: state
     orchestrator._save_graph = lambda current: snapshots.append({name: job["status"] for name, job in current["jobs"].items()})
@@ -179,7 +218,6 @@ def test_simulations_are_submitted_concurrently():
         scalability=SimpleNamespace(members=2),
         balancing=SimpleNamespace(members=1),
     )
-    orchestrator.contract = SimpleNamespace(max_parallel_simulations=2)
     orchestrator.initialize = lambda: state
     orchestrator._save_graph = lambda current: None
     started = Barrier(2)
@@ -198,6 +236,34 @@ def test_simulations_are_submitted_concurrently():
     assert all(index < first_finish for index, event in enumerate(events) if event[0] == "start")
     assert state["jobs"]["SIM_1"]["status"] == "completed"
     assert state["jobs"]["SIM_2"]["status"] == "completed"
+
+
+def test_lucia_discovers_all_completed_chunks():
+    class FakeRemote:
+        def run(self, _command, check=False):
+            return SimpleNamespace(ok=True, stdout="003\n001\nnot-a-chunk\n", stderr="")
+
+    config = ConfigManager.load_config(CONFIG_PATH)
+    task = ScriptEngineTask(
+        name="SIM_SCALABILITY_1",
+        phase="scalability",
+        iteration=1,
+        member=1,
+        nodes=4,
+        packing=build_packing(config, 4),
+        run_dir="/remote/run",
+        remote_runtime="",
+    )
+    processor = LuciaProcessor(ROOT, config, FakeRemote(), CONFIG_PATH)
+    assert processor._chunks(task) == [1, 3]
+
+
+def test_operational_overrides_have_safe_defaults_and_validation():
+    assert ScriptEngineOptions().lucia_average == (30, 30, 128)
+    with pytest.raises(ValueError, match="positive"):
+        ScriptEngineOptions(poll_interval_seconds=0)
+    with pytest.raises(ValueError, match="three"):
+        ScriptEngineOptions(lucia_average=(30, 30))
 
 
 def test_final_report_aggregates_chunks_by_simulation():

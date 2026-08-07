@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import shlex
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -9,8 +10,9 @@ from typing import Any
 
 from ..cli.collect_metrics_autosubmit import validate_table
 from ..metrics.dataset import append_table, canonical_component
-from ..config.models import ScriptEngineConfig, WorkflowConfig
+from ..config.models import WorkflowConfig
 from .configs import ScriptEngineTask
+from .options import ScriptEngineOptions
 from .remote import RemoteExecutor
 
 
@@ -23,31 +25,44 @@ class LuciaProcessor:
         self,
         workflow_root: Path,
         config: WorkflowConfig,
-        contract: ScriptEngineConfig,
         remote: RemoteExecutor,
         config_path: Path,
+        options: ScriptEngineOptions | None = None,
         dataset_lock: Any = None,
         artifact_root: Path | None = None,
     ):
         self.workflow_root = workflow_root
         self.config = config
-        self.contract = contract
         self.remote = remote
         self.config_path = config_path
+        self.options = options or ScriptEngineOptions()
         self.dataset_lock = dataset_lock
         self.artifact_root = artifact_root or workflow_root / "out" / "scriptengine" / "artifacts"
-        self.lucia = workflow_root / contract.lucia_script
+        self.lucia = self.options.lucia_script
+        if not self.lucia.is_absolute():
+            self.lucia = workflow_root / self.lucia
         if not self.lucia.is_file():
             raise PostProcessingError(f"Lucia script does not exist: {self.lucia}")
 
+    def _chunks(self, task: ScriptEngineTask) -> list[int]:
+        remote_root = f"{task.run_dir}/log"
+        result = self.remote.run(
+            f"find {shlex.quote(remote_root)} -mindepth 1 -maxdepth 1 -type d -printf '%f\\n'",
+            check=False,
+        )
+        if not result.ok:
+            raise PostProcessingError(f"cannot list ScriptEngine logs: {remote_root}")
+        chunks = sorted({int(name) for name in result.stdout.splitlines() if name.isdigit()})
+        if not chunks:
+            raise PostProcessingError(f"Lucia timeline directories are missing: {remote_root}")
+        return chunks
+
     def process(self, task: ScriptEngineTask, packing_path: Path, dataset_path: Path) -> dict[str, Any]:
-        if self.contract.expected_chunks != 1:
-            raise PostProcessingError("direct ScriptEngine currently requires expected_chunks=1")
         task_root = self.artifact_root / task.name
         task_root.mkdir(parents=True, exist_ok=True)
         tables: list[Path] = []
         rows_count = 0
-        for chunk in range(1, self.contract.expected_chunks + 1):
+        for chunk in self._chunks(task):
             log_dir = task_root / f"log_{chunk:03d}"
             log_dir.mkdir(parents=True, exist_ok=True)
             remote_log = f"{task.run_dir}/log/{chunk:03d}"
@@ -61,7 +76,7 @@ class LuciaProcessor:
                 "--data_path",
                 str(log_dir),
                 "average",
-                *(str(value) for value in self.contract.lucia_average),
+                *(str(value) for value in self.options.lucia_average),
                 "--components_to_ignore",
                 "RNFMAP",
                 "--toy_model",

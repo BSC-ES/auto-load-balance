@@ -1,15 +1,18 @@
 from __future__ import annotations
 
-import json
 import shlex
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+import yaml
+
 from ..config.models import ScriptEngineConfig, WorkflowConfig
 from .configs import (
+    ExperimentLayout,
     ScriptEngineTask,
+    load_experiment_layout,
     render_overlay,
     render_reset_overlay,
     render_user_overlay,
@@ -17,6 +20,7 @@ from .configs import (
     safe_task_name,
     task_runtime_dir,
 )
+from .options import ScriptEngineOptions
 from .remote import RemoteExecutor, parse_sacct, parse_submission_id, parse_squeue_state, terminal_slurm_state
 
 
@@ -31,6 +35,9 @@ class SimulationError(RuntimeError):
 @dataclass(frozen=True)
 class PreflightResult:
     project_root: str
+    run_root: str
+    start_date: str
+    experiment_digest: str
     warnings: tuple[str, ...]
 
 
@@ -43,15 +50,42 @@ class Submission:
 
 
 class ScriptEngineRunner:
-    def __init__(self, workflow_root: Path, config: WorkflowConfig, contract: ScriptEngineConfig, remote: RemoteExecutor | None = None):
+    def __init__(
+        self,
+        workflow_root: Path,
+        config: WorkflowConfig,
+        contract: ScriptEngineConfig,
+        remote: RemoteExecutor | None = None,
+        options: ScriptEngineOptions | None = None,
+    ):
         self.workflow_root = workflow_root
         self.config = config
         self.contract = contract
+        self.options = options or ScriptEngineOptions()
         self.remote = remote or RemoteExecutor(contract.remote_host, contract.remote_user)
         self.project_root = contract.project_root
+        self._experiment_layout: ExperimentLayout | None = None
 
     def _root(self, value: str) -> str:
         return resolve_remote_path(self.project_root, value)
+
+    def experiment_layout(self) -> ExperimentLayout:
+        """Read the checked-out experiment config as the single run-root authority."""
+        if self._experiment_layout is not None:
+            return self._experiment_layout
+        experiment_path = self._root(self.contract.experiment_config)
+        result = self.remote.run(f"cat {shlex.quote(experiment_path)}", check=False)
+        if not result.ok:
+            detail = result.stderr.strip() or result.stdout.strip() or "cannot read experiment config"
+            raise PreflightError(detail)
+        try:
+            self._experiment_layout = load_experiment_layout(
+                result.stdout,
+                self._root(self.contract.runtime_dir),
+            )
+        except (TypeError, ValueError, yaml.YAMLError) as exc:
+            raise PreflightError(f"cannot resolve ScriptEngine experiment layout: {exc}") from exc
+        return self._experiment_layout
 
     def preflight(self) -> PreflightResult:
         contract = self.contract
@@ -62,18 +96,17 @@ class ScriptEngineRunner:
             ("experiment config", self._root(contract.experiment_config), "-f"),
             ("ScriptEngine", f"{contract.conda_prefix}/bin/se", "-x"),
         ]
-        for component, relative in contract.executables.items():
-            checks.append((f"{component} executable", self._root(relative), "-x"))
         expressions = [f"test {operator} {shlex.quote(path)}" for _, path, operator in checks]
-        work_root = self._root(contract.remote_work_root)
+        output_remote = self._root(contract.output_remote)
         expressions.extend([
-            f"mkdir -p {shlex.quote(work_root)}",
-            f"test -w {shlex.quote(work_root)}",
+            f"mkdir -p {shlex.quote(output_remote)}",
+            f"test -w {shlex.quote(output_remote)}",
         ])
         result = self.remote.run(" && ".join(expressions), check=False)
         if not result.ok:
             failed = result.stderr.strip() or result.stdout.strip() or "remote preflight failed"
             raise PreflightError(failed)
+        layout = self.experiment_layout()
 
         warnings: list[str] = []
         status = self.remote.run(
@@ -82,7 +115,13 @@ class ScriptEngineRunner:
         )
         if status.stdout.strip():
             warnings.append("remote EC-Earth checkout has local changes; AutoLB will not modify them")
-        return PreflightResult(self.project_root, tuple(warnings))
+        return PreflightResult(
+            self.project_root,
+            layout.run_root,
+            layout.start_date,
+            layout.source_digest,
+            tuple(warnings),
+        )
 
     def _input_paths(self, task: ScriptEngineTask, input_dir: Path) -> tuple[Path, Path, Path]:
         input_dir.mkdir(parents=True, exist_ok=True)
@@ -109,31 +148,20 @@ class ScriptEngineRunner:
         self.remote.upload(user_path, f"{remote_runtime}/autolb-user.yml")
         self.remote.upload(reset_path, f"{remote_runtime}/autolb-reset.yml")
         self.remote.upload(overlay_path, f"{remote_runtime}/autolb-allocation.yml")
-        marker = f"{remote_runtime}/.autolb-executables"
+        marker = f"{remote_runtime}/.autolb-runtime"
         marker_check = self.remote.run(
-            f"test \"$(cat {shlex.quote(marker)} 2>/dev/null)\" = ready-v2",
+            f"test \"$(cat {shlex.quote(marker)} 2>/dev/null)\" = ready-v3",
             check=False,
         )
         if not marker_check.ok:
-            # The override is applied only to the per-task runtime copy, never
-            # to the compiled EC-Earth checkout.
-            per_component = []
-            for component, path in self.contract.executables.items():
-                block = "- base.context:\n    job:\n      %s:\n        exe: %s\n" % (
-                    component,
-                    json.dumps(self._root(path)),
-                )
-                encoded = block.encode().hex()
-                per_component.append(
-                    f"printf %s {shlex.quote(encoded)} | xxd -r -p >> {shlex.quote(remote_runtime)}/scriptlib/config-{component}.yml"
-                )
+            # Preserve the compatibility aliases in the isolated runtime only.
             aliases = """\n- base.link:\n    target: \"ICMGG{{ experiment.id }}INIT\"\n    link: \"ICMGG{{ experiment.id[:3] }}_INIT\"\n- base.link:\n    target: \"ICMGG{{ experiment.id }}INIUA\"\n    link: \"ICMGG{{ experiment.id[:3] }}_INIUA\"\n- base.link:\n    target: \"ICMSH{{ experiment.id }}INIT\"\n    link: \"ICMSH{{ experiment.id[:3] }}_INIT\"\n- base.link:\n    target: \"ICMCL{{ experiment.id }}INIT\"\n    link: \"ICMCL{{ experiment.id[:3] }}_INIT\"\n"""
             encoded = aliases.encode().hex()
-            per_component.append(
-                f"printf %s {shlex.quote(encoded)} | xxd -r -p >> {shlex.quote(remote_runtime)}/scriptlib/setup-oifs.yml"
-            )
-            per_component.append(f"printf '%s\\n' ready-v2 > {shlex.quote(marker)}")
-            self.remote.run("; ".join(per_component))
+            command = "; ".join([
+                f"printf %s {shlex.quote(encoded)} | xxd -r -p >> {shlex.quote(remote_runtime)}/scriptlib/setup-oifs.yml",
+                f"printf '%s\\n' ready-v3 > {shlex.quote(marker)}",
+            ])
+            self.remote.run(command)
         return remote_runtime, task.run_dir
 
     def _submission_command(self, task: ScriptEngineTask, remote_runtime: str) -> str:
@@ -179,7 +207,6 @@ class ScriptEngineRunner:
         candidates = [line.strip() for line in result.stdout.splitlines() if line.strip().isdigit()]
         if len(candidates) == 1:
             return candidates[0]
-        # A job may have left squeue before the SSH connection was restored.
         history = self.remote.run(
             "sacct -X -n -P --name=%s --starttime=now-2days --format=JobIDRaw,JobName" % shlex.quote(token),
             check=False,
@@ -192,7 +219,11 @@ class ScriptEngineRunner:
         return historical[-1] if len(set(historical)) == 1 else None
 
     def submit_prepared(self, task: ScriptEngineTask, remote_runtime: str) -> Submission:
-        result = self.remote.run(self._submission_command(task, remote_runtime), timeout=self.contract.submission_timeout_seconds, check=False)
+        result = self.remote.run(
+            self._submission_command(task, remote_runtime),
+            timeout=self.options.submission_timeout_seconds,
+            check=False,
+        )
         job_id = self._receipt(remote_runtime) or parse_submission_id(result.stdout + "\n" + result.stderr) or self._reconcile(task)
         if not job_id:
             raise SimulationError("ScriptEngine submission returned no Slurm job ID and could not be reconciled")
@@ -209,7 +240,7 @@ class ScriptEngineRunner:
         return self.submit_prepared(task, remote_runtime)
 
     def wait(self, submission: Submission, on_state: Callable[[str], None] | None = None) -> dict[str, Any]:
-        deadline = time.monotonic() + self.contract.run_timeout_seconds
+        deadline = time.monotonic() + self.options.run_timeout_seconds
         last_state = None
         while time.monotonic() < deadline:
             queue = self.remote.run(f"squeue -h -j {shlex.quote(submission.job_id)} -o %T", check=False)
@@ -219,7 +250,7 @@ class ScriptEngineRunner:
                 if on_state:
                     on_state(state)
             if state:
-                time.sleep(self.contract.poll_interval_seconds)
+                time.sleep(self.options.poll_interval_seconds)
                 continue
             account = self.remote.run(
                 f"sacct -X -n -P -j {shlex.quote(submission.job_id)} --format=State,ExitCode",
@@ -227,7 +258,7 @@ class ScriptEngineRunner:
             )
             terminal = terminal_slurm_state(parse_sacct(account.stdout))
             if terminal is None:
-                time.sleep(self.contract.poll_interval_seconds)
+                time.sleep(self.options.poll_interval_seconds)
                 continue
             slurm_state, exit_code = terminal
             if not slurm_state.startswith("COMPLETED") or not exit_code.startswith("0:"):

@@ -89,7 +89,7 @@ python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine
 # For a first integration test, add: --stop-after SIM_SCALABILITY_1
 ```
 
-The local AutoLB process owns the workflow state; ScriptEngine submits and runs each independent simulation on the configured HPC host.
+The local AutoLB process owns the workflow state; ScriptEngine submits and runs each independent simulation on the configured HPC host. AutoLB derives the run root and start date from the configured ScriptEngine experiment YAML and creates isolated task descendants. Without `--state`, direct state is stored under `scriptengine.output_local` (`.out/` in the shipped profile).
 
 ### Balancer standalone
 

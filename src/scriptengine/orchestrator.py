@@ -26,8 +26,9 @@ from ..cli.run_load_balancer_autosubmit import (
     select_candidates,
     write_diagnostics,
 )
-from .configs import ScriptEngineTask, safe_task_name, task_run_dir, task_runtime_dir, workflow_digest
+from .configs import ExperimentLayout, ScriptEngineTask, safe_task_name, task_run_dir, task_runtime_dir, workflow_digest
 from .graph import render_graph
+from .options import ScriptEngineOptions
 from .post import LuciaProcessor
 from .runner import ScriptEngineRunner, SimulationError
 from .state import (
@@ -45,7 +46,7 @@ class OrchestrationError(RuntimeError):
     pass
 
 
-def _task_job(name: str, phase: str, iteration: int, member: int, dependencies: list[str], packing: Path | None, contract: ScriptEngineConfig, workflow_id: str | None = None) -> dict[str, Any]:
+def _task_job(name: str, phase: str, iteration: int, member: int, dependencies: list[str], packing: Path | None, layout: ExperimentLayout, workflow_id: str) -> dict[str, Any]:
     task = {
         "id": name,
         "kind": "simulation",
@@ -56,12 +57,12 @@ def _task_job(name: str, phase: str, iteration: int, member: int, dependencies: 
         "packing": str(packing) if packing else None,
     }
     if packing:
-        task["run_dir"] = task_run_dir(contract, contract.project_root, name, workflow_id)
+        task["run_dir"] = task_run_dir(layout, name, workflow_id)
         task["remote_runtime"] = None
     return task
 
 
-def build_initial_jobs(config: WorkflowConfig, contract: ScriptEngineConfig, state_dir: Path, workflow_id: str | None = None) -> list[dict[str, Any]]:
+def build_initial_jobs(config: WorkflowConfig, layout: ExperimentLayout, state_dir: Path, workflow_id: str) -> list[dict[str, Any]]:
     jobs: list[dict[str, Any]] = [{"id": "MODEL_BUILT", "kind": "preflight", "dependencies": []}]
     packing_dir = state_dir / "packings"
     nodes = scalability_node_counts(config.scalability.min_nodes, config.scalability.max_nodes, config.scalability.members)
@@ -71,7 +72,7 @@ def build_initial_jobs(config: WorkflowConfig, contract: ScriptEngineConfig, sta
         packing = build_packing(config, node_count)
         packing_path = packing_dir / f"{name}.yml"
         write_packing(packing_path, packing)
-        jobs.append(_task_job(name, "scalability", 1, member, ["MODEL_BUILT"], packing_path, contract, workflow_id))
+        jobs.append(_task_job(name, "scalability", 1, member, ["MODEL_BUILT"], packing_path, layout, workflow_id))
         post = f"POST_LUCIA_SCALABILITY_{member}"
         jobs.append({
             "id": post,
@@ -100,7 +101,7 @@ def build_initial_jobs(config: WorkflowConfig, contract: ScriptEngineConfig, sta
         posts: list[str] = []
         for member in range(1, config.balancing.members + 1):
             simulation = f"SIM_BALANCING_{iteration}_{member}"
-            jobs.append(_task_job(simulation, "balancing", iteration, member, [load_balance], None, contract, workflow_id))
+            jobs.append(_task_job(simulation, "balancing", iteration, member, [load_balance], None, layout, workflow_id))
             post = f"POST_LUCIA_BALANCING_{iteration}_{member}"
             jobs.append({
                 "id": post,
@@ -237,7 +238,7 @@ def _generate_candidates(
     return candidates
 
 
-def _update_balancing_jobs(state: dict[str, Any], iteration: int, state_dir: Path, config: WorkflowConfig, contract: ScriptEngineConfig) -> None:
+def _update_balancing_jobs(state: dict[str, Any], iteration: int, state_dir: Path, layout: ExperimentLayout) -> None:
     candidates_path = state_dir / f"candidates_{iteration}.yml"
     data = yaml.safe_load(candidates_path.read_text(encoding="utf8"))
     by_member = {int(item["member"]): item for item in data["candidates"]}
@@ -247,11 +248,11 @@ def _update_balancing_jobs(state: dict[str, Any], iteration: int, state_dir: Pat
         job["packing"] = candidate["packing"]
         job["nodes"] = candidate["nodes"]
         job["ranks"] = candidate["ranks"]
-        job["run_dir"] = task_run_dir(contract, contract.project_root, name, state["workflow_id"])
+        job["run_dir"] = task_run_dir(layout, name, state["workflow_id"])
         job["remote_runtime"] = None
 
 
-def _run_final_report(root: Path, config_path: Path, dataset: Path) -> None:
+def _run_final_report(root: Path, config_path: Path, dataset: Path, output: Path) -> None:
     command = [
         sys.executable,
         "-m",
@@ -263,7 +264,7 @@ def _run_final_report(root: Path, config_path: Path, dataset: Path) -> None:
         "--dataset",
         str(dataset),
         "--output",
-        str(root / "out" / "final_report.yml"),
+        str(output),
     ]
     result = subprocess.run(command, cwd=root, text=True, capture_output=True, check=False)
     if result.returncode:
@@ -271,7 +272,7 @@ def _run_final_report(root: Path, config_path: Path, dataset: Path) -> None:
 
 
 class ScriptEngineOrchestrator:
-    def __init__(self, root: Path, config_path: Path, state_path: Path):
+    def __init__(self, root: Path, config_path: Path, state_path: Path, options: ScriptEngineOptions | None = None):
         self.root = root.resolve()
         self.config_path = config_path.resolve()
         self.state_path = state_path.resolve()
@@ -280,42 +281,68 @@ class ScriptEngineOrchestrator:
         if not self.config.scriptengine:
             raise OrchestrationError("ece4-scriptengine requires the scriptengine configuration section")
         self.contract = self.config.scriptengine
+        self.options = options or ScriptEngineOptions()
+        self._experiment_layout: ExperimentLayout | None = None
         self._state_lock = RLock()
         self._dataset_lock = RLock()
-        self.runner = ScriptEngineRunner(self.root, self.config, self.contract)
+        self.runner = ScriptEngineRunner(self.root, self.config, self.contract, options=self.options)
         self.dataset = self.state_dir / "measurements.csv"
         self.processor = LuciaProcessor(
             self.root,
             self.config,
-            self.contract,
             self.runner.remote,
             self.config_path,
+            options=self.options,
             dataset_lock=self._dataset_lock,
             artifact_root=self.state_dir / "artifacts",
         )
 
+    def _layout(self) -> ExperimentLayout:
+        if self._experiment_layout is None:
+            self._experiment_layout = self.runner.experiment_layout()
+        return self._experiment_layout
+
+    def _input_digest(self, layout: ExperimentLayout) -> str:
+        digest = hashlib.sha256()
+        digest.update(workflow_digest(self.config_path, self.config).encode())
+        digest.update(layout.source_digest.encode())
+        return digest.hexdigest()
+
     def initialize(self) -> dict[str, Any]:
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        input_digest = workflow_digest(self.config_path, self.config)
+        layout = self._layout()
+        input_digest = self._input_digest(layout)
         if self.state_path.exists():
             state = read_state(self.state_path)
             assert_compatible(state, input_digest)
             return state
         state_key = hashlib.sha256(str(self.state_path).encode("utf8")).hexdigest()[:8]
         workflow_id = f"scriptengine-{state_key}-{input_digest[:8]}"
-        jobs = build_initial_jobs(self.config, self.contract, self.state_dir, workflow_id)
+        jobs = build_initial_jobs(self.config, layout, self.state_dir, workflow_id)
         state = create_state(workflow_id, input_digest, jobs)
+        state["experiment_layout"] = {
+            "run_root": layout.run_root,
+            "start_date": layout.start_date,
+            "source_digest": layout.source_digest,
+        }
         save_state(self.state_path, state)
         render_graph(state, self.state_dir)
         return state
 
     def preflight(self) -> dict[str, Any]:
         result = self.runner.preflight()
-        return {"project_root": result.project_root, "warnings": list(result.warnings)}
+        self._experiment_layout = ExperimentLayout(result.run_root, result.start_date, result.experiment_digest)
+        return {
+            "project_root": result.project_root,
+            "run_root": result.run_root,
+            "start_date": result.start_date,
+            "experiment_digest": result.experiment_digest,
+            "warnings": list(result.warnings),
+        }
 
     def status(self) -> dict[str, Any]:
         state = read_state(self.state_path)
-        assert_compatible(state, workflow_digest(self.config_path, self.config))
+        assert_compatible(state, self._input_digest(self._layout()))
         return state
 
     def _save_graph(self, state: dict[str, Any]) -> None:
@@ -420,7 +447,7 @@ class ScriptEngineOrchestrator:
             job["runtime_id"] = runtime_id
             job["remote_runtime"] = None
             job.pop("job_id", None)
-            job["run_dir"] = task_run_dir(self.contract, self.contract.project_root, job["id"], runtime_id)
+            job["run_dir"] = task_run_dir(self._layout(), job["id"], runtime_id)
 
     def _run_job(self, state: dict[str, Any], job: dict[str, Any]) -> None:
         if job["kind"] == "preflight":
@@ -436,22 +463,19 @@ class ScriptEngineOrchestrator:
             self._transition(state, job["id"], "completed", **result)
         elif job["kind"] == "load_balance":
             _generate_candidates(self.root, self.config, int(job["iteration"]), self.state_dir, self.dataset)
-            _update_balancing_jobs(state, int(job["iteration"]), self.state_dir, self.config, self.contract)
+            _update_balancing_jobs(state, int(job["iteration"]), self.state_dir, self._layout())
             self._transition(state, job["id"], "completed")
         elif job["kind"] == "final_report":
-            _run_final_report(self.root, self.config_path, self.dataset)
-            self._transition(state, job["id"], "completed", report=str(self.root / "out" / "final_report.yml"))
+            report = self.state_dir / "final_report.yml"
+            _run_final_report(self.root, self.config_path, self.dataset, report)
+            self._transition(state, job["id"], "completed", report=str(report))
         else:
             raise OrchestrationError(f"unknown workflow job kind: {job['kind']}")
         self._save_graph(state)
 
     def run(self, retry_failed: bool = False, stop_after: str | None = None) -> dict[str, Any]:
         state = self.initialize()
-        simulation_workers = max(
-            self.contract.max_parallel_simulations,
-            self.config.scalability.members,
-            self.config.balancing.members,
-        )
+        simulation_workers = max(self.config.scalability.members, self.config.balancing.members)
         simulation_executor = ThreadPoolExecutor(
             max_workers=simulation_workers,
             thread_name_prefix="autolb-simulation",
@@ -544,6 +568,20 @@ class ScriptEngineOrchestrator:
             post_executor.shutdown(wait=True)
 
 
+def _positive_float(value: str) -> float:
+    parsed = float(value)
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be positive")
+    return parsed
+
+
+def _nonnegative_int(value: str) -> int:
+    parsed = int(value)
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be non-negative")
+    return parsed
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run AutoLB directly through EC-Earth 4 ScriptEngine.")
     parser.add_argument("--case", required=True, choices=("ece4-scriptengine",))
@@ -556,15 +594,37 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--graph", action="store_true")
     parser.add_argument("--retry-failed", action="store_true")
     parser.add_argument("--stop-after", help="Stop after completing this job, useful for a first integration run")
+    parser.add_argument("--poll-interval-seconds", type=_positive_float, default=30.0)
+    parser.add_argument("--submission-timeout-seconds", type=_positive_float, default=300.0)
+    parser.add_argument("--run-timeout-seconds", type=_positive_float, default=86400.0)
+    parser.add_argument("--lucia-script", type=Path, default=Path("deps/lucia-lite/lucia_lite_v2.py"))
+    parser.add_argument("--lucia-average", type=_nonnegative_int, nargs=3, metavar=("A", "B", "C"), default=(30, 30, 128))
     return parser.parse_args()
+
+
+def _default_state_path(root: Path, config_path: Path) -> Path:
+    _, config, _ = resolve_case(root, "ece4-scriptengine", config_path)
+    if not config.scriptengine:
+        raise OrchestrationError("ece4-scriptengine requires the scriptengine configuration section")
+    output_local = Path(config.scriptengine.output_local)
+    if not output_local.is_absolute():
+        output_local = root / output_local
+    return output_local / "scriptengine" / "state.json"
 
 
 def main() -> None:
     args = parse_args()
     root = args.rootdir.resolve()
-    config_path = args.config or root / "config" / "ecearth4-scriptengine.yml"
-    state_path = args.state or root / "out" / "scriptengine" / "state.json"
-    orchestrator = ScriptEngineOrchestrator(root, config_path, state_path)
+    config_path = (args.config or root / "config" / "ecearth4-scriptengine.yml").resolve()
+    state_path = args.state.resolve() if args.state else _default_state_path(root, config_path)
+    options = ScriptEngineOptions(
+        poll_interval_seconds=args.poll_interval_seconds,
+        submission_timeout_seconds=args.submission_timeout_seconds,
+        run_timeout_seconds=args.run_timeout_seconds,
+        lucia_script=args.lucia_script,
+        lucia_average=tuple(args.lucia_average),
+    )
+    orchestrator = ScriptEngineOrchestrator(root, config_path, state_path, options)
     if args.preflight:
         print(json.dumps(orchestrator.preflight(), indent=2))
         return
