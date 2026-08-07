@@ -35,26 +35,6 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def observed_rank_ranges(rows: list[dict[str, str]], components: list[str]) -> dict[str, dict[str, int]]:
-    return {
-        component: {
-            "min": min(int(row["nproc"]) for row in rows if row["component_name"] == component),
-            "max": max(int(row["nproc"]) for row in rows if row["component_name"] == component),
-        }
-        for component in components
-    }
-
-
-def extrapolation(candidate: dict[str, int], ranges: dict[str, dict[str, int]], components: list[str]) -> dict[str, dict[str, int]]:
-    return {
-        component: {
-            "below_observed": max(0, ranges[component]["min"] - int(candidate[component])),
-            "above_observed": max(0, int(candidate[component]) - ranges[component]["max"]),
-        }
-        for component in components
-    }
-
-
 def main() -> None:
     args = parse_args()
     if args.case != "balancer":
@@ -68,8 +48,7 @@ def main() -> None:
     excluded = residual_outliers(rows, config.components.balanced, preliminary)
     models = fit_models(rows, config.components.balanced, excluded)
     candidates = select_candidates(config, models, rows, excluded, case=spec.name)
-    ranges = observed_rank_ranges(rows, config.components.balanced)
-    global_bounds = component_rank_bounds(config, rows, models, spec.name)
+    physical_bounds = component_rank_bounds(config, rows, models, spec.name)
 
     component_balance = measured_component_balance(rows, config.components.balanced)
     coupled = [row for row in rows if row["component_name"] == "coupled"]
@@ -104,7 +83,6 @@ def main() -> None:
             "predicted_chsy": float(sum(exponential(ranks[component], *models[component][1]) for component in ranks)),
             "predicted_balance_ratio": component_sypd_balance(component_sypd),
             "balance_target_met": candidate["balance_target_met"],
-            "rank_extrapolation": extrapolation(candidate, ranges, config.components.balanced),
         })
 
     source_digest = hashlib.sha256(dataset.read_bytes()).hexdigest()
@@ -119,11 +97,15 @@ def main() -> None:
             "weight": config.balancing.balance_weight,
             "enforced": balance_enforced,
         },
-        "observed_rank_ranges": ranges,
-        "rank_exploration": config.balancing.rank_exploration,
-        "bounded_global_rank_ranges": {
+        "selection_policy": {
+            "tts": config.balancing.tts,
+            "ets": config.ets,
+            "candidate_balance_target": config.balancing.balance_target_sypd_ratio,
+            "minimum_candidate_rank_distance": config.balancing.minimum_candidate_rank_distance,
+        },
+        "physical_rank_ranges": {
             component: {"min": bounds[0], "max": bounds[1]}
-            for component, bounds in global_bounds.items()
+            for component, bounds in physical_bounds.items()
         },
         "excluded_fit_outliers": [list(key) for key in sorted(excluded)],
         "best_measured": {

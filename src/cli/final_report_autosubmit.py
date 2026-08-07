@@ -52,6 +52,7 @@ def prediction_quality_entry(candidate_data: dict, validation: dict, config) -> 
             "optimizer_samples": config.balancing.optimizer_samples,
             "optimizer_random_seed": config.balancing.optimizer_random_seed,
             "local_refinement_steps": config.balancing.local_refinement_steps,
+            "minimum_candidate_rank_distance": config.balancing.minimum_candidate_rank_distance,
             "candidate_strategies": [candidate.get("strategy", "global_search") for candidate in candidate_data["candidates"]],
         },
         "metrics": summary["metrics"],
@@ -165,6 +166,12 @@ def main() -> None:
     load_distribution = artifact_dir / "final_load_distribution.yml"
     write_load_distribution(load_distribution, Path(best["packing"]))
     report = {
+        "selection_policy": {
+            "tts": config.balancing.tts,
+            "ets": config.ets,
+            "candidate_balance_target": config.balancing.balance_target_sypd_ratio,
+            "minimum_candidate_rank_distance": config.balancing.minimum_candidate_rank_distance,
+        },
         "best_measured": best,
         "balance": {
             "metric": "min(component SYPD) / max(component SYPD)",

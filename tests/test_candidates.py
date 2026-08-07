@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from src.cli.run_load_balancer_autosubmit import candidate_ranks, component_rank_bounds, local_refinement_candidates, minimum_packing, pack_rank_candidates
+from src.cli.run_load_balancer_autosubmit import candidate_ranks, component_rank_bounds, local_refinement_candidates, minimum_packing, pack_rank_candidates, select_candidates
 from src.config.config_manager import ConfigManager
 from src.packing import build_packing
 
@@ -48,7 +48,34 @@ def test_candidates_explore_physical_scriptengine_ranks_beyond_observations():
         upper_bounds={component: bound[1] for component, bound in bounds.items()},
         rows=rows,
     )
-    assert packed[0]["rank_extrapolation"]["oifs"]["above_observed"] > 0
+    assert "rank_extrapolation" not in packed[0]
+
+
+def test_selection_excludes_measured_and_nearby_rank_layouts(monkeypatch):
+    import src.cli.run_load_balancer_autosubmit as candidate_module
+
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    config.balancing.members = 2
+    config.balancing.balance_target_sypd_ratio = 0.0
+    config.balancing.minimum_candidate_rank_distance = 0.05
+    models = {
+        "oifs": ((10.0, 0.5, 0.0), (1.0, 0.0)),
+        "nemo": ((10.0, 0.5, 0.0), (1.0, 0.0)),
+    }
+    rows = [
+        {"phase": "balancing", "iteration": "1", "member": "1", "chunk": "1", "component_name": component, "nproc": str(rank)}
+        for component, rank in {"oifs": 196, "nemo": 95}.items()
+    ]
+    ranked = [
+        (0.9, {"nodes": 8, "oifs": 196, "nemo": 95}),
+        (0.8, {"nodes": 8, "oifs": 197, "nemo": 91}),
+        (0.7, {"nodes": 8, "oifs": 175, "nemo": 120}),
+        (0.6, {"nodes": 7, "oifs": 160, "nemo": 140}),
+    ]
+    monkeypatch.setattr(candidate_module, "ranked_candidates", lambda *args, **kwargs: ranked)
+
+    selected = select_candidates(config, models, rows, set(), case="ece4-scriptengine")
+    assert [(candidate["oifs"], candidate["nemo"]) for candidate in selected] == [(175, 120), (160, 140)]
 
 
 def test_outlier_identity_is_qualified_by_phase_and_iteration():

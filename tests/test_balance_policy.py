@@ -45,10 +45,10 @@ def test_measured_objective_defaults_to_tts_ets_not_component_balance():
 def test_shipped_profiles_use_performance_only_selection(name):
     config = ConfigManager.load_config(ROOT / "config" / name)
     assert config.balancing.balance_weight == 0.0
-    assert config.balancing.rank_exploration == "physical"
+    assert config.balancing.minimum_candidate_rank_distance > 0
 
 
-def test_zero_balance_weight_does_not_gate_candidate_selection(monkeypatch):
+def test_candidate_selection_prioritizes_predicted_balance_without_changing_final_scoring(monkeypatch):
     config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
     config.balancing.balance_weight = 0.0
     models = {
@@ -62,8 +62,8 @@ def test_zero_balance_weight_does_not_gate_candidate_selection(monkeypatch):
     ]
     monkeypatch.setattr(candidate_module, "ranked_candidates", lambda *args, **kwargs: ranked)
     selected = candidate_module.select_candidates(config, models, [], set(), case="balancer")
-    assert (selected[0]["oifs"], selected[0]["nemo"]) == (10, 1)
-    assert not selected[0]["balance_target_met"]
+    assert (selected[0]["oifs"], selected[0]["nemo"]) == (1, 1)
+    assert selected[0]["balance_target_met"]
 
 
 def test_final_diagnostic_marks_an_earlier_winner(tmp_path):
@@ -93,6 +93,8 @@ def test_final_diagnostic_marks_an_earlier_winner(tmp_path):
     assert "SIM_BALANCING_0_1" in svg
     assert "SELECTED WINNER" not in svg
     assert "WINNER" in svg
+    assert "Selection policy: TTS 75%" in svg
+    assert "ETS 25%" in svg
 
 
 def test_balance_transfer_keeps_the_same_packing_budget(tmp_path):
@@ -117,7 +119,7 @@ def test_balance_transfer_keeps_the_same_packing_budget(tmp_path):
     target = max(candidates, key=lambda candidate: candidate["balance_step"])
     assert target["oifs"] > ranks["oifs"]
     assert target["nemo"] < ranks["nemo"]
-    assert target["allow_balance_extrapolation"]
+    assert "allow_balance_extrapolation" not in target
     target_packing = build_packing(config, 5, {name: target[name] for name in ranks})
     assert target_packing.idle_cores == packing.idle_cores
     assert 4 * target["oifs"] + target["nemo"] == 4 * ranks["oifs"] + ranks["nemo"]

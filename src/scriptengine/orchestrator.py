@@ -181,7 +181,6 @@ def _write_candidates(root: Path, iteration: int, config: WorkflowConfig, models
             "strategy": candidate.get("strategy", "global_search"),
             "refinement_source": candidate.get("refinement_source"),
             "balance_step": candidate.get("balance_step"),
-            "rank_extrapolation": candidate.get("rank_extrapolation"),
             "predicted_score": candidate["predicted_score"],
             "predicted_balance_ratio": candidate["predicted_balance_ratio"],
             "balance_target_met": candidate["balance_target_met"],

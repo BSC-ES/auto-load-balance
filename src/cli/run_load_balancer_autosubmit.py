@@ -155,30 +155,6 @@ def coupled_surrogate(rows: list[dict[str, str]], models, allocation: dict[str, 
     return float(base_sypd * sypd_factor), float(base_chsy * chsy_factor), float(cpl_cost)
 
 
-def observed_rank_ranges(rows: list[dict[str, str]], components: list[str]) -> dict[str, dict[str, int]]:
-    """Return independently observed component rank ranges."""
-    if not rows:
-        return {}
-    return {
-        component: {
-            "min": min(int(row["nproc"]) for row in rows if row["component_name"] == component),
-            "max": max(int(row["nproc"]) for row in rows if row["component_name"] == component),
-        }
-        for component in components
-    }
-
-
-def rank_extrapolation(ranks: dict[str, int], ranges: dict[str, dict[str, int]]) -> dict[str, dict[str, int]]:
-    """Quantify rank changes outside measured component ranges."""
-    return {
-        component: {
-            "below_observed": max(0, values["min"] - int(ranks[component])),
-            "above_observed": max(0, int(ranks[component]) - values["max"]),
-        }
-        for component, values in ranges.items()
-    }
-
-
 def physical_rank_upper_bounds(config, lower_bounds: dict[str, int], case: CaseName) -> dict[str, int]:
     """Return the largest individually packable rank for each component."""
     components = config.components.balanced
@@ -210,27 +186,13 @@ def physical_rank_upper_bounds(config, lower_bounds: dict[str, int], case: CaseN
     return upper_bounds
 
 
-def component_rank_bounds(config, rows, models, case: CaseName = "ece4-as4") -> dict[str, tuple[int, int]]:
-    """Return observed or full physical rank bounds for candidate search."""
+def component_rank_bounds(config, _rows, _models, case: CaseName = "ece4-as4") -> dict[str, tuple[int, int]]:
+    """Return the full physically packable rank domain for candidate search."""
     components = config.components.balanced
     minimum = 1 if case == "ece3-as3" else config.scalability.min_nodes
-    observed = observed_rank_ranges(rows, components)
-    if config.balancing.rank_exploration == "physical":
-        lower_bounds = {name: minimum for name in components}
-        physical = physical_rank_upper_bounds(config, lower_bounds, case)
-        return {name: (lower_bounds[name], physical[name]) for name in components}
-    if not observed:
-        lower_bounds = {name: minimum for name in components}
-        physical = physical_rank_upper_bounds(config, lower_bounds, case)
-        return {name: (lower_bounds[name], physical[name]) for name in components}
-    lower_sypd = {name: float(amdahl(observed[name]["min"], *models[name][0])) for name in components}
-    bottleneck = min(lower_sypd.values())
-    lower_bounds = {}
-    for name, values in observed.items():
-        fast = lower_sypd[name] >= bottleneck * config.balancing.fast_component_sypd_ratio
-        exploratory_lower = math.floor(values["min"] * (1 - config.balancing.extrapolation_margin)) if fast else values["min"]
-        lower_bounds[name] = max(minimum, exploratory_lower)
-    return {name: (lower_bounds[name], observed[name]["max"]) for name in components}
+    lower_bounds = {name: minimum for name in components}
+    physical = physical_rank_upper_bounds(config, lower_bounds, case)
+    return {name: (lower_bounds[name], physical[name]) for name in components}
 
 
 def minimum_packing(config, ranks: dict[str, int], case: CaseName = "ece4-as4"):
@@ -338,6 +300,36 @@ def score_rank_allocations(config, models, allocations: list[dict[str, int]]) ->
     ), reverse=True, key=lambda item: item[0])
 
 
+def prioritize_predicted_balance(config, models, ranked: list[tuple[float, dict[str, int]]]) -> list[tuple[float, dict[str, int]]]:
+    """Keep TTS/ETS ordering while proposing target-balanced layouts first."""
+    eligible, fallback = [], []
+    for item in ranked:
+        balance = component_sypd_balance(predicted_component_sypd(config, models, item[1]))
+        (eligible if balance >= config.balancing.balance_target_sypd_ratio else fallback).append(item)
+    return [*eligible, *fallback]
+
+
+def rank_distance(first: dict[str, int], second: dict[str, int], components: list[str]) -> float:
+    """Return the largest relative component-rank change between two layouts."""
+    return max(
+        abs(int(first[component]) - int(second[component]))
+        / max(1, int(first[component]), int(second[component]))
+        for component in components
+    )
+
+
+def measured_rank_layouts(rows: list[dict[str, str]], components: list[str]) -> list[dict[str, int]]:
+    """Return complete, unique component-rank layouts already measured."""
+    grouped: dict[SampleKey, dict[str, int]] = {}
+    for row in rows:
+        component = row.get("component_name", "").lower()
+        if component not in components or not row.get("nproc"):
+            continue
+        grouped.setdefault(sample_key(row), {})[component] = int(row["nproc"])
+    layouts = [layout for layout in grouped.values() if set(layout) == set(components)]
+    return list({tuple(layout[component] for component in components): layout for layout in layouts}.values())
+
+
 def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None, count: int | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Return feasible rank-only global candidates, including physical extremes."""
     if set(config.components.balanced) != {"oifs", "nemo"}:
@@ -374,17 +366,19 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
             raw.append(allocation)
     if len(raw) < count:
         raise ValueError("optimizer did not produce enough feasible rank allocations")
-    oifs_span = bounds["oifs"][1] - bounds["oifs"][0]
-    minimum_separation = max(1, min(16, oifs_span // max(1, count - 1)))
-    ranked = score_rank_allocations(config, models, raw)
-    for separation in range(minimum_separation, 0, -1):
-        selected = []
-        for _, allocation in ranked:
-            if all(abs(allocation["oifs"] - candidate["oifs"]) >= separation for candidate in selected):
-                selected.append({**allocation, "strategy": "global_search"})
-            if len(selected) == count:
-                return selected
-    raise ValueError("optimizer did not produce enough distinct candidates")
+    ranked = prioritize_predicted_balance(config, models, score_rank_allocations(config, models, raw))
+    selected = []
+    for _, allocation in ranked:
+        if all(
+            rank_distance(allocation, candidate, config.components.balanced) > 0
+            and rank_distance(allocation, candidate, config.components.balanced)
+            >= config.balancing.minimum_candidate_rank_distance
+            for candidate in selected
+        ):
+            selected.append({**allocation, "strategy": "global_search"})
+        if len(selected) == count:
+            return selected
+    raise ValueError("optimizer did not produce enough rank-distinct candidates")
 
 
 def fill_proportionally(
@@ -426,7 +420,6 @@ def pack_rank_candidates(
 ) -> list[dict[str, int]]:
     """Backend adapter: ScriptEngine packs ranks; AS3 only derives a full-node request."""
     packed, seen = [], set()
-    observed = observed_rank_ranges(rows or [], config.components.balanced)
     for candidate in requested:
         try:
             if case == "ece3-as3":
@@ -441,8 +434,7 @@ def pack_rank_candidates(
                     nodes = int(candidate["fixed_nodes"])
                     packing = build_packing(config, nodes, ranks)
                 else:
-                    candidate_bounds = None if candidate.get("allow_balance_extrapolation") else upper_bounds
-                    ranks, packing = fill_proportionally(config, candidate, case, candidate_bounds)
+                    ranks, packing = fill_proportionally(config, candidate, case, upper_bounds)
                     nodes = packing.nodes
         except PackingError:
             continue
@@ -451,12 +443,9 @@ def pack_rank_candidates(
             seen.add(key)
             metadata = {
                 name: candidate[name]
-                for name in ("balance_step", "balance_target", "allow_balance_extrapolation", "fixed_nodes")
+                for name in ("balance_step", "balance_target", "fixed_nodes")
                 if name in candidate
             }
-            extrapolated = rank_extrapolation(ranks, observed) if observed else {}
-            if any(value for component in extrapolated.values() for value in component.values()):
-                metadata["rank_extrapolation"] = extrapolated
             packed.append({"nodes": nodes, **ranks, "strategy": candidate.get("strategy", "global_search"), "refinement_source": candidate.get("refinement_source"), **metadata})
     return packed
 
@@ -611,7 +600,6 @@ def balance_transfer_candidates(config, rows: list[dict[str, str]], models, excl
             "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]},
             "balance_step": step,
             "balance_target": config.balancing.balance_target_sypd_ratio,
-            "allow_balance_extrapolation": True,
             "fixed_nodes": nodes,
         }
         for step, _, trial in selected
@@ -630,23 +618,25 @@ def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[
 
 def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
                       infeasible: set[tuple[int, int, int]] | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
-    """Select distinct candidates, optionally preferring the SYPD-balance target."""
+    """Select target-balanced, rank-distinct candidates without remeasuring layouts."""
     infeasible = infeasible or set()
     ranked = ranked_candidates(config, models, rows, excluded, case)
     scored = [
         (score, candidate, component_sypd_balance(predicted_component_sypd(config, models, candidate)))
         for score, candidate in ranked
     ]
-    if config.balancing.balance_weight > 0:
-        eligible = [item for item in scored if item[2] >= config.balancing.balance_target_sypd_ratio]
-        fallback = [item for item in scored if item[2] < config.balancing.balance_target_sypd_ratio]
-        ordered = [*eligible, *fallback]
-    else:
-        ordered = scored
+    eligible = [item for item in scored if item[2] >= config.balancing.balance_target_sypd_ratio]
+    fallback = [item for item in scored if item[2] < config.balancing.balance_target_sypd_ratio]
+    historical = measured_rank_layouts(rows, config.components.balanced)
+    minimum_distance = max(config.balancing.minimum_candidate_rank_distance, 1e-12)
     selected = []
-    for score, candidate, balance in ordered:
+    for score, candidate, balance in [*eligible, *fallback]:
         key = (candidate["nodes"], candidate["oifs"], candidate["nemo"])
-        if key in infeasible or any(key == (item["nodes"], item["oifs"], item["nemo"]) for item in selected):
+        layouts = [*historical, *selected]
+        if key in infeasible or any(
+            rank_distance(candidate, layout, config.components.balanced) < minimum_distance
+            for layout in layouts
+        ):
             continue
         selected.append({
             **candidate,
@@ -656,7 +646,7 @@ def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[
         })
         if len(selected) == config.balancing.members:
             return selected
-    raise ValueError("packing adapter did not produce enough distinct feasible candidates")
+    raise ValueError("packing adapter did not produce enough rank-distinct feasible candidates")
 
 def first_iteration_candidates(config, rows: list[dict[str, str]], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Directly transfer cores from the faster component to the observed bottleneck."""
@@ -706,7 +696,11 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
             balancing_iterations = [selected_iteration, *balancing_iterations]
     workflow_rows = 1 + len(balancing_iterations)
     fig = plt.figure(figsize=(15, 9.5 + workflow_rows * 1.85), constrained_layout=True)
-    fig.suptitle("AutoLB Performance and Resource Dashboard", fontsize=18, fontweight="bold")
+    fig.suptitle(
+        f"AutoLB Performance and Resource Dashboard\nSelection policy: TTS {config.balancing.tts:.0%} · ETS {config.ets:.0%}",
+        fontsize=18,
+        fontweight="bold",
+    )
     fig.set_constrained_layout_pads(w_pad=.08, h_pad=.14, hspace=.10, wspace=.08)
     columns = 3 if show_candidates else 2
     grid = GridSpec(2 + workflow_rows, columns, figure=fig, height_ratios=[1, 1] + [.85] * workflow_rows)
@@ -957,7 +951,6 @@ def main() -> None:
                        "balance_target_met": candidate["balance_target_met"],
                        "balance_step": candidate.get("balance_step"),
                        "refinement_source": candidate.get("refinement_source"),
-                       "rank_extrapolation": candidate.get("rank_extrapolation"),
                        "nodes": nodes, "ranks": ranks, "packing": str(path), "predictions": predictions, "predicted_coupled_sypd": float(predicted_sypd), "predicted_coupled_chsy": float(predicted_chsy), "predicted_cpl_cost": None})
     output = workflow / "out" / f"candidates_{args.iteration}.yml"
     output.write_text(yaml.safe_dump({"case": case, "config": str(config_path), "iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
@@ -971,6 +964,7 @@ def main() -> None:
         "joint_scaling_regressions": [dict(zip(("phase", "iteration", "member", "chunk"), key)) for key in sorted(regressions)],
         "excluded_fit_outliers": [dict(zip(("phase", "iteration", "member", "chunk"), key)) for key in sorted(excluded)],
         "fit_parameters": {name: {"sypd_amdahl": [float(value) for value in values[0]], "chsy_exponential": [float(value) for value in values[1]]} for name, values in models.items()},
+        "candidate_minimum_rank_distance": config.balancing.minimum_candidate_rank_distance,
         "candidates": result,
         "autosubmit_jobs": str(jobs_path),
         "note": "Coupled rows are retained for diagnostics and final ranking; component models use only their matching component rows.",

@@ -113,8 +113,8 @@ The analysis records a source checksum, measured component-SYPD balance, and fea
 - Autosubmit 4 uses `configuration` for OpenIFS threading and `packing_rules` for ScriptEngine placement.
 - Autosubmit 3 uses `fixed_processes` and whole-node raw-MPI allocations; it does not use packing settings.
 - `tts` weights time-to-solution and `ets` weights energy-to-solution (`ets = 1 - tts` when set to `auto`).
-- Balance is `min(component SYPD) / max(component SYPD)` and is reported diagnostically. Candidate and final measured selection use only the configured TTS/ETS performance objective; every shipped profile sets `balance_weight: 0.0`.
-- `rank_exploration: physical` searches packable allocations through the configured node envelope, beyond observed ranks; extrapolated ranks are recorded in candidate artifacts and must be validated by a SIM before selection. Predictions never win: final selection ranks only Lucia-measured coupled samples.
+- Balance is `min(component SYPD) / max(component SYPD)`. Candidate proposals first target `balance_target_sypd_ratio`, then use TTS/ETS ordering; the final measured winner uses TTS/ETS because every shipped profile sets `balance_weight: 0.0`.
+- Candidate search always spans the full physically packable node envelope, independently of observed component ranks. `minimum_candidate_rank_distance` prevents remeasuring identical or nearby rank layouts. Predictions never win: final selection ranks only Lucia-measured coupled samples.
 - `optimizer_samples` controls internal candidate exploration; it does **not** submit that many simulations.
 
 The Autosubmit graph generator preserves the copied experiment’s `SYNCHRONIZE`, `CONFIG_SETUP`, and `REMOTE_SETUP` jobs and adds only AutoLB-managed jobs.

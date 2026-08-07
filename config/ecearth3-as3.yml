@@ -38,12 +38,11 @@ balancing:
   ets: auto
   optimizer_samples: 3000
   optimizer_random_seed: 42
-  extrapolation_margin: 0.25
-  # Explore packable rank allocations across the configured node envelope.
-  rank_exploration: physical
-  fast_component_sypd_ratio: 1.1
-  # Component balance is diagnostic only; selection uses TTS/ETS.
+  # Search the full packable domain, independently of measured component ranks.
+  minimum_candidate_rank_distance: 0.05
+  # Candidate proposals prioritize this predicted component-SYPD ratio; the final winner uses TTS/ETS.
   balance_weight: 0.0
+  balance_target_sypd_ratio: 0.9
 
 env:
   modules: ESMValTool pydantic NCO
