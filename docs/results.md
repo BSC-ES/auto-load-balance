@@ -1,0 +1,174 @@
+# Understanding results
+
+AutoLB separates actual model observations from model-based proposals. Start with the final report, then use the measurement CSV and packing files for independent analysis.
+
+## Where results are written
+
+| Mode | Main output location |
+| --- | --- |
+| `ece4-as4` | `<EXPERIMENT_ROOT>/auto_lb_workflow/out/` |
+| `ece3-as3` | `<EXPERIMENT_ROOT>/auto_lb_workflow/out/` |
+| `ece4-scriptengine` | Directory derived from the chosen state path; by default `.out/scriptengine/state/` |
+| `balancer` | The `--output-dir` supplied on the command line |
+
+The exact direct ScriptEngine state directory is `<state-file parent>/<state-file stem>/`. For example, `results/study-a.json` writes workflow artifacts below `results/study-a/`.
+
+## What to inspect first
+
+1. **`final_report.yml`** — machine-readable final recommendation, selection settings, every measured coupled configuration, and prediction-quality summaries.
+2. **`final_report.png` / `.svg`** — visual dashboard. The selected measured layout is marked **WINNER**.
+3. **`final_load_distribution.yml`** — node groups for the selected EC-Earth 4 taskset packing.
+4. **`measurements.csv`** — complete underlying Lucia Lite data, including each measured component and coupled row.
+
+## Measured versus predicted information
+
+| Artifact or field | Status | How to use it |
+| --- | --- | --- |
+| `measurements.csv` | **Measured** | Primary source for scientific/performance analysis. Every row comes from Lucia Lite post-processing of a completed model chunk. |
+| `final_report.yml` → `best_measured` | **Measured** | Final recommendation. It is always selected from measured coupled rows. |
+| `final_report.yml` → `candidates` | **Measured** | Historical coupled samples evaluated for final selection; despite the key name, these are actual observations. |
+| `candidates_<N>.yml` → `predictions` | **Predicted** | Per-component and coupled SYPD/CHSY estimates used to choose layouts for validation. Current candidate files leave predicted coupling cost as `null`. |
+| `lb_audit_<N>.yml` | **Derived/predicted** | Fit and candidate-generation record; audit detail differs by integration. |
+| `prediction_validation_<N>.yml` | **Comparison** | Prediction-versus-measurement errors after candidate simulations complete. Coupling-cost measurements are retained, but their error is empty when the source candidate had no coupling-cost prediction. |
+| standalone `analysis.yml` → `candidates` | **Predicted** | Read-only proposals; they have not been validated by that command. |
+
+AutoLB never promotes an unmeasured candidate to `best_measured`.
+
+## The complete measurement dataset
+
+`measurements.csv` accumulates Lucia Lite rows. Its row identity is:
+
+```text
+phase + iteration + member + chunk + component_name
+```
+
+Reprocessing a matching identity replaces that row rather than appending a duplicate. Component aliases are normalized, for example OpenIFS/ATMIFS becomes `oifs` and OceanX becomes `nemo`.
+
+### Columns
+
+| Column | Meaning | Unit / type |
+| --- | --- | --- |
+| `phase` | `scalability` or `balancing` | text |
+| `iteration` | Scalability uses `1`; balancing starts at `1` | integer-like text |
+| `member` | AutoLB layout number within the phase/iteration | integer-like text |
+| `chunk` | Model chunk/leg analyzed by Lucia Lite | integer-like text |
+| `packing` | Path to the allocation file used for the layout | path |
+| `component_name` | Component (`oifs`, `nemo`, fixed component if reported, or `coupled`) | text |
+| `nproc` | MPI ranks | count |
+| `nthreads` | Threads per MPI rank | count |
+| `ncores` | `nproc × nthreads` | CPU cores |
+| `number_ts` | Coupling steps analyzed | count |
+| `exec_time` | Useful component/coupled execution time | seconds |
+| `waiting_time` | Accumulated coupling waiting time | seconds |
+| `interpo_time` | Accumulated interpolation time | seconds |
+| `sending_time` | Accumulated coupling-send time | seconds |
+| `sypd` | Simulated years per elapsed day | simulated years/day |
+| `chsy` | Core-hours per simulated year | core-hours/simulated year |
+| `cpl_cost` | Coupling-cost contribution; coupled row is total coupling cost | percent |
+
+A `coupled` row summarizes the concurrently coupled model. It is the row used for final TTS/ETS selection. Component rows are used to fit scalability models and calculate the component-SYPD balance ratio.
+
+If a simulation has several chunks, `measurements.csv` retains one row per chunk. The final report averages `sypd`, `chsy`, and `cpl_cost` across chunks for the same phase, iteration, member, and component before selecting the winner.
+
+## Allocation and workflow artifacts
+
+| Artifact | Contents |
+| --- | --- |
+| `packings/*.yml` | Nodes, ScriptEngine taskset `groups` where applicable, per-component `ranks`, `cores`, `idle_cores`, `processors`, and `allocated_cores`. |
+| `final_load_distribution.yml` | Only the selected packing's `nodes` and taskset groups; use this as the concise EC-Earth 4 allocation record. |
+| `candidates_<N>.yml` | Members selected for validation in balancing iteration `N`: strategy, rank map, nodes, packing path, predicted metrics, predicted score, predicted component balance, and provenance of local refinement when present. |
+| `lb_audit_<N>.yml` | Candidate-generation record. Autosubmit output includes fit parameters, excluded outliers, candidate details, and the generated job file; direct ScriptEngine output records case, sample count, exclusions, and candidate count. |
+| `prediction_validation_<N>.yml` | For every candidate and component, predicted and measured SYPD/CHSY/coupling cost, absolute and relative error, plus metric MAPE and member-rank comparison when enough measurements exist. |
+| `diagnostics_<N>.png` / `.svg` | Component fit curves, measured points, proposed candidates, random-search Pareto view, allocation view, and measured workflow dashboard. |
+| `final_report.png` / `.svg` | Final dashboard containing all measured phases and the selected winner. It also explains prediction-quality MAPE and whether predicted/measured coupled-SYPD winners match. |
+
+### Packing files
+
+A packing file records the allocation actually requested by AutoLB. For EC-Earth 4 it has compact taskset groups such as:
+
+```yaml
+nodes: 8
+groups:
+  - {nodes: 1, nemo: 9, oifs: 25, rnfm: 1, xios: 1}
+  - {nodes: 7, nemo: 10, oifs: 25, xios: 1}
+ranks:
+  oifs: 200
+  nemo: 79
+  xios: 8
+  rnfm: 1
+cores:
+  oifs: 800
+  nemo: 79
+  xios: 8
+  rnfm: 1
+idle_cores: 8
+```
+
+The exact groups vary by allocation. For an EC-Earth 3 raw-MPI packing, `groups` is empty and `fixed_processes` records ranks that are not optimized. When the EC-Earth 3 ocean decomposition changes a requested NEMO count, the file may include both `requested_ranks` and the measured-effective `ranks`.
+
+## Final report fields
+
+`final_report.yml` contains:
+
+| Field | Meaning |
+| --- | --- |
+| `selection_policy` | `tts`, derived `ets`, candidate balance target, and minimum rank distance. |
+| `best_measured` | The selected coupled row, including phase/iteration/member/chunk, packing, ranks/cores from its measurement, measured SYPD/CHSY/coupling cost, objective, and balance information. |
+| `balance` | Component-balance definition, target, whether balance was enforced, and whether eligible measured layouts existed. |
+| `candidates` | All coupled measurements considered by final selection, with their derived objective and balance fields. |
+| `diagnostics` | Path to the final dashboard. |
+| `load_distribution` | Path to the selected taskset group file. |
+| `prediction_validation` | Per-iteration paths and validation summaries. |
+| `prediction_quality` | Per-iteration MAPE, rank comparison, candidate-search settings, and `match`, `differs`, or `unavailable` coupled-SYPD winner status. |
+
+The final objective is calculated within the available measured coupled comparison set. A high objective means the configured TTS/ETS preference favored that measured layout over the other measured layouts; it is not an absolute physical efficiency scale.
+
+## Mode-specific supporting artifacts
+
+### Autosubmit 4
+
+```text
+out/autosubmit/
+├── manifest.yml
+├── jobs_<EXPID>.yml
+├── packings/
+└── templates/
+```
+
+`manifest.yml` maps planned task names to phase, iteration, member, nodes, packing, runtime name, and initial allocation. `out/logs/` contains copied Lucia input/output material from post-processing; `lb_log_<N>.out` captures each local AutoLB optimization job.
+
+### Autosubmit 3
+
+```text
+out/as3/
+├── packings/
+└── templates/
+```
+
+The generated templates contain the raw OIFS/NEMO rank exports for each AutoLB simulation. `out/logs/` and the common results files have the same roles as in Autosubmit 4.
+
+### Direct ScriptEngine
+
+```text
+<STATE.json>                  # chosen with --state
+<STATE_STEM>/
+├── workflow.dot / workflow.svg
+├── inputs/
+├── artifacts/
+└── [common result artifacts]
+```
+
+The JSON state records job dependencies, status, attempt count, Slurm IDs, run locations, input digest, and generated-report paths. `workflow.dot`/`.svg` show waiting, queued, running, completed, failed, or cancelled nodes. `inputs/` contains generated per-task ScriptEngine overlays; `artifacts/` contains downloaded Lucia input logs/tables used to construct the measurements.
+
+## Use the data independently
+
+For external analysis, read `measurements.csv` rather than transcribing plot values. Useful analyses include:
+
+- compare component and coupled SYPD across node counts;
+- compare CHSY against throughput for measured layouts;
+- group by `phase`, `iteration`, `member`, and `chunk` to evaluate variability;
+- inspect `waiting_time`, `interpo_time`, `sending_time`, and `cpl_cost` for coupling behavior;
+- compare `candidates_<N>.yml` predictions with `prediction_validation_<N>.yml` measurements;
+- reproduce the final choice from `final_report.yml` and the recorded selection policy.
+
+Retain the profile, generated packing, measurement CSV, and final report together for reproducibility. Paths embedded in output files may be absolute paths from the run host; use the data fields and copied artifacts rather than assuming those paths are portable.

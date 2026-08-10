@@ -1,0 +1,90 @@
+# Getting started
+
+## What AutoLB needs
+
+AutoLB operates on a working EC-Earth configuration. It changes the resource allocation used for AutoLB simulations; it does not compile EC-Earth or create a scientific experiment definition for you.
+
+Before starting, have:
+
+- a working EC-Earth experiment or a compiled EC-Earth 4 project;
+- access to the HPC scheduler used by that experiment;
+- the workflow manager required by your mode (Autosubmit 3, Autosubmit 4, or ScriptEngine);
+- a Python environment available to the host that runs AutoLB, with `numpy`, `scipy`, `PyYAML`, Pydantic v2, and `matplotlib` available;
+- Git and the Lucia Lite submodule.
+
+The repository currently has no packaged application installer or pinned runtime dependency file. Use the Python/module environment normally used for the chosen EC-Earth integration, and check it before launching a workflow:
+
+```bash
+python -c 'import numpy, scipy, yaml, pydantic, matplotlib; print("AutoLB Python dependencies available")'
+```
+
+For Autosubmit cases, the `env.modules` value in the selected AutoLB profile is loaded by the generated AutoLB post-processing and optimization jobs. For the direct ScriptEngine case, the local AutoLB process must itself use a suitable Python environment.
+
+## Install AutoLB
+
+```bash
+git clone --recurse-submodules <AutoLB-repository-url>
+cd auto_lb_workflow
+```
+
+If the repository was cloned without submodules:
+
+```bash
+git submodule update --init --recursive
+```
+
+Run all `python -m src.cli...` commands from the repository root unless a mode-specific guide says otherwise.
+
+## Pick a mode
+
+| EC-Earth setup | Case | Profile | First guide |
+| --- | --- | --- | --- |
+| EC-Earth 4 with Autosubmit 4 | `ece4-as4` | `config/ecearth4-as4.yml` | [Run with Autosubmit 4](running/ece4-as4.md) |
+| EC-Earth 3 with Autosubmit 3 | `ece3-as3` | `config/ecearth3-as3.yml` | [Run with Autosubmit 3](running/ece3-as3.md) |
+| EC-Earth 4 compiled project with direct ScriptEngine use | `ece4-scriptengine` | `config/ecearth4-scriptengine.yml` | [Run directly through ScriptEngine](running/ece4-scriptengine.md) |
+| Existing measurements only | `balancer` | Supply an EC-Earth 4 packing profile | [Run the standalone balancer](running/balancer.md) |
+
+Do not use `ece4-scriptengine` merely because EC-Earth 4 is installed: choose it only when AutoLB should own direct ScriptEngine/Slurm orchestration. If Autosubmit already owns the experiment, use the matching Autosubmit mode.
+
+## Understand the amount of work
+
+AutoLB creates this number of distinct model layouts:
+
+```text
+scalability.members + balancing.members × balancing.iterations
+```
+
+With the shipped profiles this is:
+
+| Profile | Scalability layouts | Balancing layouts | Total layouts |
+| --- | ---: | ---: | ---: |
+| `ecearth4-as4.yml` | 5 | 3 × 2 | 11 |
+| `ecearth3-as3.yml` | 4 | 3 × 2 | 10 |
+| `ecearth4-scriptengine.yml` | 5 | 3 × 2 | 11 |
+
+A layout can contain multiple model chunks according to the copied Autosubmit experiment or the authoritative ScriptEngine experiment configuration. Therefore the layout count is not always the scheduler job or model-leg count.
+
+## Shortest safe first run
+
+1. Copy a known working experiment if you use Autosubmit, or identify a compiled EC-Earth 4 project if you use direct ScriptEngine.
+2. Copy and adapt the matching profile. Do not change the balanced component list unless you also have a supported integration for it; the current candidate generator is implemented for `oifs` and `nemo`.
+3. Generate or initialize without submitting simulations:
+   - Autosubmit 4: run the generator without `--write` and inspect its output.
+   - Autosubmit 3: render the generator output without `--write`.
+   - Direct ScriptEngine: use `--preflight`, then `--initialize`.
+4. Review node counts, packing files, and the generated graph/job configuration.
+5. Start the workflow only after that review.
+
+Use the mode-specific guide for exact commands and monitoring.
+
+## Configuration first
+
+The profiles in `config/` are validated strictly: unknown keys are rejected and several cross-field constraints are enforced. The important relationships are:
+
+- one MPI rank is one process;
+- OIFS core use is `oifs MPI ranks × omp_num_threads` in EC-Earth 4 profiles;
+- node capacity includes balanced and fixed/unbalanced components plus reserved idle cores;
+- `ets` must be `auto` or exactly `1 - tts`;
+- the final selected configuration is measured, not predicted.
+
+Read [Configuration](configuration.md) before changing resource or objective settings.

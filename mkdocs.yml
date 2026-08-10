@@ -1,13 +1,18 @@
-site_name: AutoLB
+site_name: Auto Load-Balance Workflow
+site_description: Measured-data-driven load balancing for coupled EC-Earth simulations
 
 theme:
   name: material
 
 nav:
   - Home: index.md
-  - Quickstart: quickstart.md
+  - Getting started: getting-started.md
   - Configuration: configuration.md
-  - Operations: operations.md
-  - Architecture: architecture.md
-  - Development: development.md
-  - Documentation how-to: howto-documentation.md
+  - Running AutoLB:
+      - EC-Earth 4 + Autosubmit 4: running/ece4-as4.md
+      - EC-Earth 3 + Autosubmit 3: running/ece3-as3.md
+      - EC-Earth 4 + ScriptEngine: running/ece4-scriptengine.md
+      - Standalone balancer: running/balancer.md
+  - Results: results.md
+  - Methodology: methodology.md
+  - Reference: reference.md
