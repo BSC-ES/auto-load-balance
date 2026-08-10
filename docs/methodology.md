@@ -82,6 +82,16 @@ model simulations
 
 The strategies are combined before final candidate selection. A refinement proposal is not automatically preferred over a global-search proposal; all valid packed proposals are scored with the same predicted TTS/ETS policy.
 
+The activation criteria are:
+
+| Strategy | Activated when | Decision basis |
+| --- | --- | --- |
+| `global_search` | Every balancing iteration | Fitted models and the full physically packable rank domain. |
+| `local_refinement` | Complete balancing measurements exist and the best measured balancing layout is below `balance_target_sypd_ratio` | Measured component SYPD identifies the bottleneck and donor. |
+| `balance_transfer` | The `local_refinement` condition applies, the case is EC-Earth 4, and there are exactly two balanced components | Same-node/resource-preserving transfers are evaluated with fitted models. |
+
+In a fresh workflow, the first balancing iteration normally has only `global_search` proposals because no balancing layout has been measured yet. In later iterations, refinement proposals are added when their conditions are met. `balance_weight` changes candidate scoring but does not enable or disable a strategy; `local_refinement_steps` controls the second transfer size once local refinement is active.
+
 ### Global search
 
 Global search spans the full rank domain that can physically fit inside `scalability.max_nodes`. The domain is independent of the ranks already observed in the scalability study. The search always evaluates packable boundary allocations and fills the remaining search budget with deterministic random samples controlled by `optimizer_samples` and `optimizer_random_seed`.
