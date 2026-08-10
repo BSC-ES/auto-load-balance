@@ -259,7 +259,7 @@ ets: auto
 | `method` | required non-empty string | The active workflow uses function fitting regardless of this label. Set it to `function_fit`. |
 | `optimizer_samples` | positive integer | Number of internal random rank allocations evaluated in the model search. It does **not** submit this many simulations. |
 | `optimizer_random_seed` | integer | Seed for deterministic random sampling. Keep it fixed when comparing repeated searches. |
-| `local_refinement_steps` | optional positive integer; default `5` | Magnitude used for local rank-transfer proposals around a measured imbalance. It is considered only when applicable measurements exist. |
+| `local_refinement_steps` | optional positive integer; default `5` | Second transfer size tested by local refinement. The active path tests transfer sizes `1` and this value; it does not test every intermediate size. |
 | `minimum_candidate_rank_distance` | number in `[0, 1]`; default `0.05` | Minimum relative rank separation from historical and already selected layouts. It avoids remeasuring identical or near-identical rank layouts. |
 
 The global search spans the full physically packable rank domain implied by `max_nodes`, node capacity, and fixed allocations; observed ranks do not narrow that domain. Packing remains the final feasibility check.

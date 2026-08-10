@@ -63,21 +63,67 @@ Fits guide candidate selection; simulations remain necessary.
 
 Before the final fit, AutoLB identifies residual outliers. It can also exclude a scalability sample when every balanced component simultaneously shows a marked SYPD regression and CHSY increase. Exclusions are recorded in the optimization audit.
 
-## 4. Candidate search and packing
+## 4. Candidate generation and packing
 
-AutoLB searches rank allocations across the full domain that can physically fit inside the configured maximum node count. It does not restrict the domain to ranks already observed in the scalability study.
+At each balancing iteration, AutoLB combines measured observations, fitted component models, and the backend packing rules to generate the next layouts. The active candidate generator produces three kinds of proposals:
 
-For each candidate, AutoLB:
+```text
+measured balancing rows
+        ↓
+  ┌───────────────┬──────────────────┬──────────────┐
+  │ balance        │ local refinement  │ global       │
+  │ transfer       │                  │ search       │
+  └───────────────┴──────────────────┴──────────────┘
+        ↓
+backend packing, predicted scoring, spacing and selection
+        ↓
+model simulations
+```
 
-1. evaluates fitted component SYPD and CHSY;
-2. rejects layouts that cannot be packed under the configured cores, threads, fixed components, and reserved cores;
-3. prioritizes candidates that meet the configured predicted component-balance target;
-4. excludes layouts that duplicate or are too close to a measured/selected rank allocation;
-5. materializes a valid packing for the chosen candidates.
+The strategies are combined before final candidate selection. A refinement proposal is not automatically preferred over a global-search proposal; all valid packed proposals are scored with the same predicted TTS/ETS policy.
 
-`optimizer_samples` controls the internal random search size, not the number of submitted model simulations. A fixed `optimizer_random_seed` makes that random sampling repeatable for identical inputs.
+### Global search
 
-After balancing measurements exist, AutoLB may also propose local rank-transfer or same-resource balance-transfer candidates around the best measured layout. Their provenance is recorded in `candidates_<N>.yml`.
+Global search spans the full rank domain that can physically fit inside `scalability.max_nodes`. The domain is independent of the ranks already observed in the scalability study. The search always evaluates packable boundary allocations and fills the remaining search budget with deterministic random samples controlled by `optimizer_samples` and `optimizer_random_seed`.
+
+For each rank map, AutoLB predicts:
+
+- coupled SYPD as the minimum predicted SYPD of the balanced components;
+- coupled CHSY as the sum of their predicted component CHSY values;
+- component balance as `min(component SYPD) / max(component SYPD)`.
+
+It ranks the sampled maps with the predicted TTS/ETS score, orders maps meeting `balance_target_sypd_ratio` before other maps, and keeps rank-distinct maps. `optimizer_samples` is the number of internal allocations evaluated; it is not the number of submitted simulations.
+
+### Local refinement
+
+Local refinement is a measured-data-driven transfer around the best measured balancing layout. It is attempted only when complete balancing measurements exist and the incumbent's measured component-SYPD balance is below `balance_target_sypd_ratio`.
+
+The procedure is:
+
+1. select the measured balancing layout with the highest current measured objective;
+2. identify the bottleneck component with the lowest measured SYPD and the donor component with the highest measured SYPD;
+3. transfer resources from the donor to the bottleneck;
+4. test transfer sizes `1` and `local_refinement_steps`;
+5. pass the resulting rank maps through the normal packing and spacing filters.
+
+Transfers preserve the resource quantum. For EC-Earth 4, an OIFS rank costs `omp_num_threads` cores and a NEMO rank costs one core. The transfer therefore uses the least common multiple of the two component costs: for four OIFS threads, one transfer unit adds one OIFS rank and removes four NEMO ranks, or the reverse. EC-Earth 3 uses one core per rank.
+
+`local_refinement_steps` is a second transfer size, not the number of intermediate steps to test. A value of `5` therefore tests one transfer unit and a five-unit transfer. The strategy does not perform an exhaustive line search. Candidates record `strategy: local_refinement` and the measured iteration/member used as `refinement_source`.
+
+### Same-resource balance transfer
+
+The `balance_transfer` strategy is used only for EC-Earth 4 with two balanced components. It starts from the same type of measured incumbent and keeps its node count and idle-core count fixed. It enumerates resource-preserving transfers from the faster component to the bottleneck, validates each packing, and evaluates predicted component balance.
+
+If a trial reaches the configured balance target, the first such trial is the pivot. Otherwise, the trial with the highest predicted balance is the pivot. AutoLB emits the one-unit transfer, a midpoint when available, and the pivot. These candidates record `strategy: balance_transfer`, `balance_step`, `balance_target`, and `fixed_nodes`. This strategy is not used by the EC-Earth 3 raw-MPI adapter.
+
+### Backend packing and candidate selection
+
+Rank maps are converted to backend-specific allocations before they are scored again:
+
+- **EC-Earth 4:** ordinary global-search and local-refinement maps receive a minimum feasible node packing, then remaining usable cores are filled proportionally between OIFS and NEMO. A `balance_transfer` map keeps the incumbent node count fixed.
+- **EC-Earth 3:** the raw-MPI adapter derives a whole-node request after adding `fixed_processes`; it does not create ScriptEngine taskset groups.
+
+Packing failures, rank upper bounds, duplicate packed layouts, historical layouts, and layouts closer than `minimum_candidate_rank_distance` are rejected. The remaining candidates are ordered by predicted score. Candidates meeting the predicted balance target are considered first; other candidates are fallback options. AutoLB writes the selected `balancing.members` proposals and their strategy metadata to `candidates_<N>.yml` and the audit file.
 
 ## 5. Time-to-solution and core-hour preference
 
