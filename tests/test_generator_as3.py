@@ -1,0 +1,71 @@
+import configparser
+from pathlib import Path
+
+from scripts.generate_autosubmit3_workflow import generate
+from src.config.config_manager import ConfigManager
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG_PATH = ROOT / "config" / "ecearth3-as3.yml"
+CONFIG = ConfigManager.load_config(CONFIG_PATH)
+
+
+def experiment_fixture(tmp_path: Path) -> Path:
+    experiment = tmp_path / "abfc"
+    conf = experiment / "conf"
+    conf.mkdir(parents=True)
+    (conf / "expdef_abfc.conf").write_text(
+        "[DEFAULT]\nEXPID = abfc\nHPCARCH = marenostrum5\n\n"
+        "[experiment]\nMEMBERS = fc00\nNUMCHUNKS = 1\n",
+        encoding="utf8",
+    )
+    (conf / "jobs_abfc.conf").write_text(
+        "[SIM]\n"
+        "FILE = templates/original_sim.tmpl.sh\n"
+        "DEPENDENCIES = REMOTE_SETUP\n"
+        "RUNNING = member\n"
+        "WALLCLOCK = 07:30\n"
+        "PLATFORM = MN5_CUSTOM\n"
+        "QUEUE = custom_queue\n"
+        "CHECK = custom_check\n"
+        "NOTIFY_ON = FAILED\n"
+        "CUSTOM_DIRECTIVES = #SBATCH --exclusive\n"
+        "MEMORY = custom_memory\n",
+        encoding="utf8",
+    )
+    runtime = experiment / "proj" / "auto-ecearth3" / "sources" / "runtime" / "autosubmit"
+    runtime.mkdir(parents=True)
+    (runtime / "ece-esm.sh").write_text(
+        "source ./ecconf.cfg\n\nconfigure\n",
+        encoding="utf8",
+    )
+    localsetup = experiment / "proj" / "auto-ecearth3" / "templates"
+    localsetup.mkdir(parents=True)
+    (localsetup / "localsetup.tmpl.sh").write_text(
+        "function config_validator() {\n  echo original\n}\n",
+        encoding="utf8",
+    )
+    return experiment
+
+
+def test_as3_generator_preserves_original_sim_attributes(tmp_path):
+    experiment = experiment_fixture(tmp_path)
+    rendered = generate(experiment, CONFIG_PATH)
+    jobs = configparser.RawConfigParser()
+    jobs.optionxform = str
+    jobs.read_string(rendered)
+
+    for name in ("SIM_SCALABILITY_1", "SIM_BALANCING_1_1"):
+        assert jobs.get(name, "WALLCLOCK") == "07:30"
+        assert jobs.get(name, "PLATFORM") == "MN5_CUSTOM"
+        assert jobs.get(name, "QUEUE") == "custom_queue"
+        assert jobs.get(name, "CHECK") == "custom_check"
+        assert jobs.get(name, "NOTIFY_ON") == "FAILED"
+        assert jobs.get(name, "CUSTOM_DIRECTIVES") == "#SBATCH --exclusive"
+        assert jobs.get(name, "MEMORY") == "custom_memory"
+        assert jobs.get(name, "RUNNING") == "chunk"
+        assert jobs.get(name, "FILE") != "templates/original_sim.tmpl.sh"
+
+    assert jobs.get("SIM_SCALABILITY_1", "DEPENDENCIES") == "INI SIM_SCALABILITY_1-1"
+    assert jobs.getint("SIM_SCALABILITY_1", "PROCESSORS") == 4 * CONFIG.platform.cores_per_node
+    assert jobs.get("SIM_BALANCING_1_1", "DEPENDENCIES") == "INI LOAD_BALANCE_1 SIM_BALANCING_1_1-1"
+    assert jobs.getint("SIM_BALANCING_1_1", "PROCESSORS") == 10 * CONFIG.platform.cores_per_node

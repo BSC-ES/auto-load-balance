@@ -73,17 +73,46 @@ def foundation_job(existing: dict[str, object], name: str) -> dict[str, object]:
     return merge_job(existing, managed)
 
 
-def sim_job(template: str, packing_path: Path, processors: int, dependencies: str) -> dict[str, object]:
-    return {
+def inherited_sim_job(existing_jobs: dict[str, dict[str, object]], task: str) -> dict[str, object]:
+    """Return the copied experiment's SIM properties for an AutoLB SIM."""
+    phase_names = (
+        ["SIM_SCALABILITY_1", "SIM_SCALABILITY", "SIM"]
+        if task.startswith("SIM_SCALABILITY_")
+        else ["SIM_BALANCING_1_1", "SIM_BALANCING_1", "SIM_BALANCING", "SIM"]
+    )
+    names = [task, *phase_names]
+    names.extend(
+        name for name in sorted(existing_jobs)
+        if name.startswith("SIM") and not name.startswith("POST_") and name not in names
+    )
+    for name in names:
+        job = existing_jobs.get(name)
+        if isinstance(job, dict):
+            return copy.deepcopy(job)
+    return {}
+
+
+def sim_job(
+    template: str,
+    processors: int,
+    dependencies: str,
+    inherited: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Build an AutoLB SIM while retaining non-AutoLB source properties."""
+    result = copy.deepcopy(inherited or {})
+    result.setdefault("WALLCLOCK", "02:00")
+    result.setdefault("CHECK", "on_submission")
+    result.setdefault("QUEUE", "gp_debug")
+    result.setdefault("CUSTOM_DIRECTIVES", "#SBATCH --hint=nomultithread")
+    # AutoLB must own the executable, dependency graph, allocation and AS4 job
+    # cardinality. All other fields come from the copied SIM definition.
+    result.update({
         "FILE": template,
         "DEPENDENCIES": dependencies,
         "RUNNING": "member",
-        "WALLCLOCK": "02:00",
         "PROCESSORS": processors,
-        "CHECK": "on_submission",
-        "QUEUE": "gp_debug",
-        "CUSTOM_DIRECTIVES": "#SBATCH --hint=nomultithread",
-    }
+    })
+    return result
 
 
 def post_job(sim_name: str, template: str) -> dict[str, object]:
@@ -143,7 +172,12 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         job_template = f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh"
         jobs[task] = merge_job(
             existing_jobs.get(task),
-            sim_job(job_template, packing_path, packing.allocated_cores, "CONFIG_SETUP REMOTE_SETUP"),
+            sim_job(
+                job_template,
+                packing.allocated_cores,
+                "CONFIG_SETUP REMOTE_SETUP",
+                inherited_sim_job(existing_jobs, task),
+            ),
         )
         post_name = f"POST_LUCIA_SCALABILITY_{member}"
         post_template = template_dir / f"{post_name.lower()}.tmpl.sh"
@@ -187,7 +221,12 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
             )
             jobs[task] = merge_job(
                 existing_jobs.get(task),
-                sim_job(f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh", packing_path, balancing_processors, load_balance),
+                sim_job(
+                    f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh",
+                    balancing_processors,
+                    load_balance,
+                    inherited_sim_job(existing_jobs, task),
+                ),
             )
             post_name = f"POST_LUCIA_BALANCING_{iteration}_{member}"
             post_template = template_dir / f"{post_name.lower()}.tmpl.sh"

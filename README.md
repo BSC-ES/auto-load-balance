@@ -111,7 +111,7 @@ The analysis records a source checksum, measured component-SYPD balance, and fea
 - Candidate search always spans the full physically packable rank domain, independently of observed component ranks. This is shared by `ece3-as3`, `ece4-as4`, `ece4-scriptengine`, and `balancer`; only each adapter's physical packing envelope differs. `minimum_candidate_rank_distance` prevents remeasuring identical or nearby rank layouts. Predictions never win: final selection ranks only Lucia-measured coupled samples.
 - `optimizer_samples` controls internal candidate exploration; it does **not** submit that many simulations.
 
-The Autosubmit graph generator preserves the copied experiment’s `SYNCHRONIZE`, `CONFIG_SETUP`, and `REMOTE_SETUP` jobs and adds only AutoLB-managed jobs.
+The Autosubmit graph generators preserve the copied experiment’s `SYNCHRONIZE`, `CONFIG_SETUP`, and `REMOTE_SETUP` jobs. In both Autosubmit 3 and 4, every generated AutoLB `SIM` inherits non-AutoLB properties from the copied experiment’s original `SIM` definition, including queue, wallclock, platform, checks, notifications, directives, and memory settings. AutoLB overrides only the executable file, dependency graph, execution mode, and processor allocation; defaults are added only when the source definition omits them.
 
 ## Results
 

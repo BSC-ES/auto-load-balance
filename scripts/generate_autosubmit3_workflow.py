@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import copy
 import re
 import sys
 from pathlib import Path
@@ -28,6 +29,48 @@ def section(lines: list[str], name: str, **values: object) -> None:
     lines.extend((f"[{name}]", *(f"{key} = {value}" for key, value in values.items()), ""))
 
 
+def inherited_sim_values(parser: configparser.RawConfigParser, task: str) -> dict[str, str]:
+    """Return the copied experiment's SIM properties for an AutoLB SIM."""
+    phase_names = (
+        ["SIM_SCALABILITY_1", "SIM_SCALABILITY", "SIM"]
+        if task.startswith("SIM_SCALABILITY_")
+        else ["SIM_BALANCING_1_1", "SIM_BALANCING_1", "SIM_BALANCING", "SIM"]
+    )
+    names = [task, *phase_names]
+    names.extend(
+        name for name in parser.sections()
+        if name.startswith("SIM") and not name.startswith("POST_") and name not in names
+    )
+    for name in names:
+        if parser.has_section(name):
+            return {key: value for key, value in parser.items(name)}
+    return {}
+
+
+def sim_section(
+    lines: list[str],
+    name: str,
+    inherited: dict[str, str],
+    *,
+    file: str,
+    dependencies: str,
+    processors: int,
+) -> None:
+    """Emit an AS3 SIM with AutoLB-owned fields overlaid on source properties."""
+    values = copy.deepcopy(inherited)
+    values.setdefault("WALLCLOCK", "02:00")
+    values.setdefault("CHECK", "on_submission")
+    values.setdefault("QUEUE", "gp_debug")
+    # AS3 requires chunk execution for Lucia's per-chunk accounting.
+    values.update({
+        "FILE": file,
+        "DEPENDENCIES": dependencies,
+        "RUNNING": "chunk",
+        "PROCESSORS": processors,
+    })
+    section(lines, name, **values)
+
+
 def sim_values(nodes: int, config) -> tuple[int, int, int]:
     """EC-Earth3 baseline: half a node for IFS, remainder for NEMO, fixed ranks."""
     total = nodes * config.platform.cores_per_node
@@ -44,6 +87,9 @@ def generate(root: Path, config_path: Path) -> str:
     expdef = configparser.ConfigParser(); expdef.optionxform = str
     expdef.read(root / "conf" / f"expdef_{root.name}.conf")
     expid = expdef["DEFAULT"]["EXPID"]
+    baseline = configparser.RawConfigParser()
+    baseline.optionxform = str
+    baseline.read(root / "conf" / f"jobs_{expid}.conf")
     members = expdef["experiment"]["MEMBERS"].split()
     nchunks = int(expdef["experiment"]["NUMCHUNKS"])
     if nchunks < 1:
@@ -89,7 +135,14 @@ def generate(root: Path, config_path: Path) -> str:
         template.write_text(f"export MY_IFS_NPROC={ifs}\nexport MY_NEM_NPROC={nemo}\n" + body, encoding="utf8")
         allocation = raw_allocation(config, nodes, {"oifs": ifs, "nemo": nemo})
         write_raw_allocation(packing_dir / f"scalability_{member}.yml", allocation)
-        section(lines, sim, FILE=str(template), DEPENDENCIES=f"INI {sim}-1", RUNNING="chunk", WALLCLOCK="02:00", PROCESSORS=processors, CHECK="on_submission", QUEUE="gp_debug")
+        sim_section(
+            lines,
+            sim,
+            inherited_sim_values(baseline, sim),
+            file=str(template),
+            dependencies=f"INI {sim}-1",
+            processors=processors,
+        )
         section(lines, post, FILE=str(post_template), PLATFORM="LOCAL", DEPENDENCIES=sim, RUNNING="member", WALLCLOCK="00:15", CHECK="true")
         post_scalability.append(post)
     previous=" ".join(post_scalability)
@@ -103,7 +156,14 @@ def generate(root: Path, config_path: Path) -> str:
             template = template_dir / f"{sim}.tmpl.sh"
             body = template_body.replace("source ./ecconf.cfg\n\nconfigure", f"source ./ecconf.cfg\n\nconfigure\nexport run_dir=\"${{CURRENT_ROOTDIR}}/${{run_start_date_as}}/${{member}}/runtime_{sim}\"", 1)
             template.write_text("export MY_IFS_NPROC=1\nexport MY_NEM_NPROC=1\n" + body, encoding="utf8")
-            section(lines, sim, FILE=str(template), DEPENDENCIES=f"INI {load} {sim}-1", RUNNING="chunk", WALLCLOCK="02:00", PROCESSORS=max_processors, CHECK="on_submission", QUEUE="gp_debug")
+            sim_section(
+                lines,
+                sim,
+                inherited_sim_values(baseline, sim),
+                file=str(template),
+                dependencies=f"INI {load} {sim}-1",
+                processors=max_processors,
+            )
             section(lines, post, FILE=str(post_template), PLATFORM="LOCAL", DEPENDENCIES=sim, RUNNING="member", WALLCLOCK="00:15", CHECK="true")
             posts.append(post)
         previous=" ".join(posts)

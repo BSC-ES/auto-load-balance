@@ -22,6 +22,18 @@ def experiment_fixture(tmp_path: Path, unmanaged: bool = False) -> Path:
             "SYNCHRONIZE": {"FILE": "templates/synchronize.tmpl.sh"},
             "CONFIG_SETUP": {"FILE": "templates/config_setup.tmpl.sh"},
             "REMOTE_SETUP": {"FILE": "sources/runtime/compilation.sh"},
+            "SIM": {
+                "FILE": "templates/original_sim.tmpl.sh",
+                "DEPENDENCIES": "REMOTE_SETUP",
+                "RUNNING": "member",
+                "WALLCLOCK": "07:30",
+                "PLATFORM": "MN5_CUSTOM",
+                "QUEUE": "custom_queue",
+                "CHECK": "custom_check",
+                "NOTIFY_ON": "FAILED",
+                "CUSTOM_DIRECTIVES": "#SBATCH --exclusive",
+                "MEMORY": "custom_memory",
+            },
         }
     }
     if unmanaged:
@@ -53,6 +65,29 @@ def test_scalability_templates_embed_groups_and_threads(tmp_path):
     assert "%AUTOLB_GROUPS%" not in template
     assert "%AUTOLB_OIFS_THREADS%" not in template
     assert "base64 --decode" in template
+
+
+def test_generator_preserves_original_sim_attributes(tmp_path):
+    experiment = experiment_fixture(tmp_path)
+    output, _ = generate(experiment, CONFIG_PATH, tmp_path / "output")
+    jobs = yaml.safe_load(output.read_text())["JOBS"]
+
+    for name in ("SIM_SCALABILITY_1", "SIM_BALANCING_1_1"):
+        job = jobs[name]
+        assert job["WALLCLOCK"] == "07:30"
+        assert job["PLATFORM"] == "MN5_CUSTOM"
+        assert job["QUEUE"] == "custom_queue"
+        assert job["CHECK"] == "custom_check"
+        assert job["NOTIFY_ON"] == "FAILED"
+        assert job["CUSTOM_DIRECTIVES"] == "#SBATCH --exclusive"
+        assert job["MEMORY"] == "custom_memory"
+        assert job["RUNNING"] == "member"
+        assert job["FILE"] != "templates/original_sim.tmpl.sh"
+
+    assert jobs["SIM_SCALABILITY_1"]["DEPENDENCIES"] == "CONFIG_SETUP REMOTE_SETUP"
+    assert jobs["SIM_SCALABILITY_1"]["PROCESSORS"] == 4 * CONFIG.platform.cores_per_node
+    assert jobs["SIM_BALANCING_1_1"]["DEPENDENCIES"] == "LOAD_BALANCE_1"
+    assert jobs["SIM_BALANCING_1_1"]["PROCESSORS"] == 20 * CONFIG.platform.cores_per_node
 
 
 def test_generator_preserves_unmanaged_job_attributes(tmp_path):
