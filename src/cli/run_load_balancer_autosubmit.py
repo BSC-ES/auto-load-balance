@@ -862,8 +862,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     workflow_axis.text(arrow_x + .07, workflow_rows / 2, "Workflow direction", rotation=90, va="center", ha="left", fontsize=8, color="#6c757d")
     for axis in [*fit_axes[0], *fit_axes[1], *([pareto_axis, allocation_axis] if show_candidates else [])]: axis.spines[["top", "right"]].set_visible(False)
     if footnote:
-        workflow_axis.text(width / 2, -.25, "Prediction-quality confidence", ha="center", va="center", fontsize=12, fontweight="bold", color="#1f2937")
-        workflow_axis.text(width / 2, -.43, footnote.replace("Prediction quality — ", ""), ha="center", va="center", fontsize=9, color="#4b5563")
+        workflow_axis.text(width / 2, -.25, "Prediction quality (guidance only)", ha="center", va="center", fontsize=12, fontweight="bold", color="#1f2937")
+        workflow_axis.text(width / 2, -.43, footnote, ha="center", va="center", fontsize=9, color="#4b5563")
     output_index = iteration if output_index is None else output_index
     output_stem = output_stem or f"diagnostics_{output_index}"
     fig.savefig(output_dir / f"{output_stem}.png", dpi=180)

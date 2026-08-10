@@ -45,6 +45,15 @@ def prediction_quality_entry(candidate_data: dict, validation: dict, config) -> 
     """Summarize search settings and coupled prediction-selection quality."""
     summary = validation["summary"]
     coupled_sypd = summary["ranking"].get("coupled.sypd", {})
+    predicted_winner = coupled_sypd.get("predicted_best_member")
+    measured_winner = coupled_sypd.get("measured_best_member")
+    winner_status = (
+        "match"
+        if predicted_winner is not None and measured_winner is not None and predicted_winner == measured_winner
+        else "differs"
+        if predicted_winner is not None and measured_winner is not None
+        else "unavailable"
+    )
     return {
         "iteration": candidate_data["iteration"],
         "complete": summary["complete"],
@@ -58,25 +67,37 @@ def prediction_quality_entry(candidate_data: dict, validation: dict, config) -> 
         "metrics": summary["metrics"],
         "ranking": summary["ranking"],
         "selection": {
-            "predicted_sypd_winner": coupled_sypd.get("predicted_best_member"),
-            "measured_sypd_winner": coupled_sypd.get("measured_best_member"),
-            "sypd_winner_match": coupled_sypd.get("predicted_best_member") == coupled_sypd.get("measured_best_member"),
+            "predicted_sypd_winner": predicted_winner,
+            "measured_sypd_winner": measured_winner,
+            "sypd_winner_match": winner_status == "match",
+            "sypd_winner_status": winner_status,
         },
     }
 
 
 def prediction_quality_footnote(entries: list[dict]) -> str | None:
-    """Build a compact final-dashboard footnote from validation summaries."""
+    """Build a compact, self-explanatory final-dashboard note."""
     if not entries:
         return None
     parts = []
     for entry in entries:
         metric = entry["metrics"].get("coupled", {}).get("sypd", {})
         mape = metric.get("mean_absolute_percentage_error")
-        if mape is not None:
-            match = "match" if entry["selection"]["sypd_winner_match"] else "mismatch"
-            parts.append(f"I{entry['iteration']}: coupled SYPD MAPE {mape:.1f}% ({match})")
-    return "Prediction quality — " + " · ".join(parts) if parts else None
+        if mape is None:
+            continue
+        status = entry["selection"].get("sypd_winner_status")
+        if status is None:
+            match = entry["selection"].get("sypd_winner_match")
+            status = "match" if match is True else "differs" if match is False else "unavailable"
+        parts.append(f"I{entry['iteration']}: coupled SYPD {mape:.1f}% error ({status})")
+    if not parts:
+        return None
+    return (
+        "MAPE = mean absolute percentage error (lower is better); "
+        "winner match means predicted and measured best SYPD agree; "
+        "final selection uses measured results. "
+        + " · ".join(parts)
+    )
 
 
 def aggregate_simulation_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
