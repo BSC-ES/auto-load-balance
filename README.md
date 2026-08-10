@@ -30,26 +30,6 @@ Predictions guide which layouts to test; they never become the final winner by t
 
 The shipped profiles target OIFS and NEMO on MareNostrum 5-style CPU nodes. Review and adapt the appropriate profile before submitting work.
 
-## Start here
-
-Clone AutoLB with its Lucia Lite dependency, then read the [getting-started guide](docs/getting-started.md):
-
-```bash
-git clone --recurse-submodules <AutoLB-repository-url>
-cd auto_lb_workflow
-```
-
-For a direct ScriptEngine preflight after configuring the profile:
-
-```bash
-python -m src.cli.run_ece4_scriptengine \
-  --case ece4-scriptengine \
-  --config config/ecearth4-scriptengine.yml \
-  --preflight
-```
-
-This command checks the direct-run prerequisites without submitting a Slurm simulation.
-
 ## Documentation
 
 The complete user documentation is in [`docs/`](docs/index.md):
