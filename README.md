@@ -31,17 +31,18 @@ The `balancer` standalone reads an existing measurement table and writes a predi
 
 ### EC-Earth 4 + Autosubmit 4
 
-> **Reference experiment: `abdi`**
+> **Reference experiment `EXPID`: `abdi`**
 >
-> `abdi` is the working Autosubmit 4 / auto-ecearth4 MN5 example to copy. It is a test template, not a production experiment.
+> `abdi` is a working Autosubmit 4 / auto-ecearth4 MN5 example to copy. It is a test template, not a production experiment.
 
-On the Autosubmit host, create a test experiment by copying `abdi`:
+On the Autosubmit host, create a test experiment by copying your original `EXPID` (e.g., `abdi`):
 
 ```bash
-module load autosubmit/4.1.16-conda
+module load autosubmit
 autosubmit expid --copy abdi --HPC marenostrum5 --description "AutoLB EC-Earth 4 test"
-# Save the returned experiment ID as EXPID.
 ```
+
+Save the returned experiment ID as `EXPID`.
 
 Clone AutoLB into that experiment and initialise its dependencies:
 
@@ -55,7 +56,6 @@ Adapt `config/ecearth4-as4.yml` to the copied EC-Earth configuration, then gener
 
 ```bash
 python scripts/generate_autosubmit_workflow.py --write
-autosubmit inspect -f $EXPID
 ```
 
 Run it:
@@ -73,17 +73,15 @@ Autosubmit executes the graph autonomously. Monitor it with `autosubmit monitor 
 Copy `abfc`, clone AutoLB, and adapt `config/ecearth3-as3.yml`. Generate the graph and run it:
 
 ```bash
-python scripts/generate_autosubmit3_workflow.py \
-  --experiment-root /esarchive/autosubmit/$EXPID --write
+python scripts/generate_autosubmit3_workflow.py --experiment-root /esarchive/autosubmit/$EXPID --write
 autosubmit run $EXPID
 ```
 
 ### EC-Earth 4 + ScriptEngine-only
 
-Use the compiled EC-Earth project and configure `config/ecearth4-scriptengine.yml`. Run a read-only preflight and create the local workflow graph before submitting jobs:
+Clone `auto_lb_workflow` on your local computer. Use a previously compiled EC-Earth project on the HPC host. Configure `config/ecearth4-scriptengine.yml`. Create the local workflow graph before submitting jobs:
 
 ```bash
-python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine --preflight
 python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine --initialize
 python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine
 # For a first integration test, add: --stop-after SIM_SCALABILITY_1
@@ -93,14 +91,10 @@ The local AutoLB process owns the workflow state; ScriptEngine submits and runs 
 
 ### Balancer standalone
 
-Analyze an existing measurement table without modifying it or submitting work:
+Clone `auto_lb_workflow` on your local computer. Analyze an existing measurement table without modifying it or submitting work:
 
 ```bash
-python -m src.cli.run_balancer \
-  --case balancer \
-  --config config/ecearth4-scriptengine.yml \
-  --dataset out/scriptengine/validation9/measurements.csv \
-  --output-dir out/balancer/validation9
+python -m src.cli.run_balancer --case balancer --config config/ecearth4-scriptengine.yml --dataset out/measurements.csv --output-dir out/
 ```
 
 The analysis records a source checksum, measured component-SYPD balance, and feasible same-resource transfer candidates.
