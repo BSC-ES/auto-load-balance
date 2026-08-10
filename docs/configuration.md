@@ -10,7 +10,7 @@ AutoLB profiles are YAML files under `config/`. They describe the computational 
 
 Case selection is made on the command line, not in YAML. All profile keys are validated strictly; unknown keys are rejected.
 
-## Read this first: ranks, cores, threads, and nodes
+## Terminology
 
 AutoLB uses these terms consistently:
 
@@ -80,7 +80,7 @@ dev:
   toy_model: false
 ```
 
-Use this only as a resource-model example. Match its values to the EC-Earth experiment you will run.
+These values are examples. Match them to the EC-Earth experiment.
 
 ## Components
 
@@ -144,7 +144,7 @@ packing_rules:
 
 | Key | Type and unit | Meaning |
 | --- | --- | --- |
-| `layout` | `heterogeneous` or `homogeneous` | Required profile label. The current packer validates this value but does not expose a separate placement algorithm selected by it; keep the shipped `heterogeneous` value unless a supported workflow change is available. |
+| `layout` | `heterogeneous` or `homogeneous` | Required profile label. The current packer validates it but does not select a placement algorithm from it; use `heterogeneous`. |
 | `per_node` | mapping of component → non-negative ranks, except `idle` | Fixed allocation applied on every node. `idle` is reserved **cores**, not MPI ranks. |
 | `once` | mapping of component → non-negative ranks | Fixed allocation placed once across the node allocation. `idle` is not allowed here. |
 
@@ -197,7 +197,7 @@ Examples from the shipped profiles:
 | EC-Earth 3 + Autosubmit 3 | `4, 6, 8, 10` |
 | Direct ScriptEngine | `4, 5, 6, 7, 8` |
 
-The direct ScriptEngine profile deliberately ships a 4–8-node envelope. Enlarging it changes what can be submitted; it does not establish that the model will run reliably at a larger scale.
+The direct ScriptEngine profile uses a 4–8-node envelope. Increasing it permits larger submissions but does not show that the model is reliable at larger scales.
 
 ## Balancing and objective settings
 
@@ -256,7 +256,7 @@ ets: auto
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `method` | required non-empty string | The shipped value is `function_fit`. The supported workflow path uses function fitting regardless of this label; no alternative value is currently validated by the active CLI. Keep `function_fit`. |
+| `method` | required non-empty string | The active workflow uses function fitting regardless of this label. Set it to `function_fit`. |
 | `optimizer_samples` | positive integer | Number of internal random rank allocations evaluated in the model search. It does **not** submit this many simulations. |
 | `optimizer_random_seed` | integer | Seed for deterministic random sampling. Keep it fixed when comparing repeated searches. |
 | `local_refinement_steps` | optional positive integer; default `5` | Magnitude used for local rank-transfer proposals around a measured imbalance. It is considered only when applicable measurements exist. |
@@ -281,13 +281,13 @@ Candidate proposals are ordered to try predicted layouts meeting the target firs
 
 **Shipped value:** `ESMValTool pydantic NCO`.
 
-This whitespace-separated module list is loaded by the generated Autosubmit load-balance and Lucia post-processing jobs. It is required in every shipped profile. Adapt it to the modules that provide AutoLB's Python and command-line dependencies on the Autosubmit host. The direct ScriptEngine adapter uses `scriptengine.conda_prefix` remotely; ensure its local AutoLB process also has the required Python dependencies.
+Autosubmit jobs load this module list for AutoLB and Lucia Lite. Adapt it to the modules available on the Autosubmit host. Direct ScriptEngine uses `scriptengine.conda_prefix` on the remote host; the local AutoLB process still needs its Python dependencies.
 
 ### `dev.toy_model`
 
 **Type:** boolean; default `false`.
 
-Keep `false` for EC-Earth production workflows. The currently supported Autosubmit and direct ScriptEngine post-processing commands run Lucia with `--toy_model false`; changing this field does not enable a supported scientific toy-model workflow.
+Keep `false` for EC-Earth workflows. Supported post-processing invokes Lucia with `--toy_model false`; changing this field does not enable a toy-model workflow.
 
 ## Direct ScriptEngine settings
 
@@ -325,14 +325,14 @@ scriptengine:
 | `slurm.qos` | non-empty string | Scheduler QoS passed to ScriptEngine. |
 | `slurm.wallclock_min` | digits-only string | Wallclock limit in minutes. Quote it in YAML, for example `"120"`; `HH:MM` syntax is not accepted by the current validator. |
 
-`--preflight` checks the configured remote paths and creates the remote output directory if necessary, but does not submit a model simulation. The direct workflow stores an input digest; after changing the profile or authoritative experiment YAML, use a new `--state` path instead of resuming the old state.
+`--initialize` reads the authoritative experiment YAML, creates local state and the workflow graph, and does not submit a model simulation. The direct workflow stores an input digest; after changing the profile or authoritative experiment YAML, use a new `--state` path.
 
-## Safe configuration workflow
+## Configuration workflow
 
 1. Start with the profile matching the selected case.
 2. Change only values that describe the copied experiment and target allocation.
-3. Validate by running a dry generation or direct preflight/initialization before model submission.
+3. Validate by running a dry generation or direct initialization before model submission.
 4. Inspect generated `packings/*.yml`: `allocated_cores` must equal `nodes × cores_per_node` for packing-based cases.
-5. Preserve the profile used with a scientific result. Candidate output and direct state include configuration/provenance references, but the profile itself remains the human-readable allocation contract.
+5. Keep the profile with the result. Candidate output and direct state include provenance; the profile records the allocation contract.
 
 For operational commands, see the [mode-specific running guides](index.md#choose-an-execution-mode).

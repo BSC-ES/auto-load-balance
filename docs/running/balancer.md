@@ -1,10 +1,10 @@
 # Standalone balancer
 
-Use case `balancer` to analyze an existing AutoLB/Lucia measurement CSV without submitting any simulations. It fits the configured component models, identifies the best measured coupled layout, and writes predicted next layouts for independent review.
+Use `balancer` to analyze an AutoLB/Lucia measurement CSV without submitting simulations. It fits component models, identifies the best measured coupled layout, and writes predicted layouts.
 
-## When to use it
+## Use this mode
 
-Use this mode when you already have measurements from a completed or partial study and want to:
+Use it to:
 
 - inspect the best measured layout under a different TTS/ETS preference;
 - produce new, packable candidate proposals without altering the original dataset;
@@ -54,7 +54,7 @@ The command writes:
 <ANALYSIS_OUTPUT>/analysis.yml
 ```
 
-It reads the dataset but does not modify it. The output includes a SHA-256 digest of the input dataset for provenance.
+It reads but does not modify the dataset. The output includes its SHA-256 digest.
 
 ## Interpret the output
 
@@ -67,4 +67,4 @@ It reads the dataset but does not modify it. The output includes a SHA-256 diges
 - `balance_policy` and `selection_policy`: the objective and balance settings used;
 - `dataset_sha256`: identity of the input data.
 
-A proposed candidate is not a final recommendation until it has been run and appended to a measurement dataset. See [Results](../results.md#measured-versus-predicted-information).
+A candidate becomes eligible for final selection only after it has been run and added to the measurement dataset. See [Results](../results.md#measured-versus-predicted-information).

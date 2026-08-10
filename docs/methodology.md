@@ -13,7 +13,7 @@ Component performance fits
         ↓
 Feasible candidate search
         ↓
-Real candidate simulations
+Candidate simulations
         ↓
 Updated measurements
         ↓
@@ -59,7 +59,7 @@ For each balanced component, AutoLB fits:
   CHSY(n) = a × exp(b × n)
   ```
 
-The models are guides for candidate selection. They are not treated as a substitute for a model simulation.
+Fits guide candidate selection; simulations remain necessary.
 
 Before the final fit, AutoLB identifies residual outliers. It can also exclude a scalability sample when every balanced component simultaneously shows a marked SYPD regression and CHSY increase. Exclusions are recorded in the optimization audit.
 
@@ -67,7 +67,7 @@ Before the final fit, AutoLB identifies residual outliers. It can also exclude a
 
 AutoLB searches rank allocations across the full domain that can physically fit inside the configured maximum node count. It does not restrict the domain to ranks already observed in the scalability study.
 
-For each internal candidate, it:
+For each candidate, AutoLB:
 
 1. evaluates fitted component SYPD and CHSY;
 2. rejects layouts that cannot be packed under the configured cores, threads, fixed components, and reserved cores;
@@ -88,31 +88,31 @@ score = tts × normalized SYPD
       + ets × (1 − normalized CHSY)
 ```
 
-`ets` is derived as `1 - tts`. The score is normalized within the layouts being compared, so it is useful for ranking that run's alternatives rather than as an absolute efficiency quantity.
+`ets` is derived as `1 - tts`. The score ranks alternatives in that run; it is not an absolute efficiency measure.
 
 The component-balance ratio is always calculated. With the shipped `balance_weight: 0.0`, it guides candidate ordering but does not alter final selection. If `balance_weight` is greater than zero, AutoLB adds balance to the score and first considers measured layouts meeting `balance_target_sypd_ratio` when such layouts exist.
 
 ## 6. Validation and iteration
 
-Each selected candidate is a real EC-Earth simulation. Lucia Lite measures it and AutoLB appends the result to the common dataset. The next balancing iteration fits all accumulated component measurements and proposes a new set of candidates.
+AutoLB runs each selected candidate as an EC-Earth simulation. Lucia Lite measures it and AutoLB appends the result to the common dataset. The next balancing iteration fits all accumulated component measurements and proposes a new set of candidates.
 
-Prediction-validation files compare the saved candidate predictions to measurements after candidates run. They report absolute errors, relative errors, MAPE, and ranking agreement where enough candidates are available. The final dashboard labels prediction quality as guidance only.
+Prediction-validation files compare saved predictions with measurements. They report absolute and relative errors, MAPE, and ranking agreement when enough candidates are available. Prediction quality does not select the final winner.
 
 ## 7. Final recommendation
 
-At the end of the configured balancing iterations, AutoLB aggregates repeated chunks for each simulation and scores every measured coupled layout under the configured policy. The winner in `final_report.yml` is therefore a real observed configuration.
+At the end of the balancing iterations, AutoLB averages repeated chunks and scores every measured coupled layout under the configured policy. The winner in `final_report.yml` is a measured configuration.
 
-This distinction matters:
+Final selection:
 
 ```text
-Predicted candidate → useful hypothesis for the next run
+Predicted candidate → proposal for validation
 Measured coupled layout → eligible final recommendation
 ```
 
 ## Scientific use and limits
 
-- Use an experiment length and chunk schedule representative of the performance regime you care about.
-- Treat a recommendation as valid for the measured model configuration, platform, compiler/runtime setup, and load pattern; rerun validation after meaningful changes.
+- Use an experiment length and chunk schedule representative of the target workload.
+- A recommendation applies to the measured model configuration, platform, compiler/runtime setup, and load pattern. Rerun validation after meaningful changes.
 - The current supported candidate generator optimizes exactly OIFS and NEMO.
 - The shipped packing profiles target 112-core MareNostrum 5-style nodes.
 - A higher balance ratio can reduce component mismatch, but it does not automatically maximize the configured TTS/ETS objective.

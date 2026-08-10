@@ -1,2 +1,1 @@
-# Pin tested versions after the first documentation build.
 mkdocs-material

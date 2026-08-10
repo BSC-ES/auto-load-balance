@@ -1,6 +1,6 @@
 # Reference
 
-This page collects commands and details that are useful during a run but are not the normal starting point. See the [running guides](index.md#choose-an-execution-mode) for the recommended sequence.
+Commands and file details for running and inspecting AutoLB are listed here. See the [running guides](index.md#choose-an-execution-mode) for procedures.
 
 ## Primary commands
 
@@ -41,11 +41,11 @@ python -m src.cli.run_ece4_scriptengine \
   [--rootdir <AUTO_LB_ROOT>] \
   [--config <PROFILE>] \
   [--state <STATE.json>] \
-  [--preflight | --initialize | --status | --graph | --retry-failed] \
+  [--initialize | --status | --graph | --retry-failed] \
   [--stop-after <JOB_ID>]
 ```
 
-No mode flag starts or resumes the workflow. Supply the same `--config` and `--state` on every invocation when you use non-default paths.
+Without an action flag, the command starts or resumes the workflow. Use the same `--config` and `--state` on every invocation when using non-default paths.
 
 ### Standalone balancer
 
@@ -63,7 +63,6 @@ It writes `<OUTPUT_DIR>/analysis.yml` and never submits work.
 
 | Option | Default | Meaning |
 | --- | ---: | --- |
-| `--preflight` | — | Check remote paths, ScriptEngine executable, output write access, and authoritative experiment layout; no model submission. |
 | `--initialize` | — | Create local state, scalability packings, and graph; no model submission. |
 | `--status` | — | Print persisted job states after checking state compatibility. |
 | `--graph` | — | Render/update the graph from state and print its paths. |
@@ -79,7 +78,7 @@ Common job IDs are `SIM_SCALABILITY_1`, `POST_LUCIA_SCALABILITY_1`, `LOAD_BALANC
 
 ## Workflow-internal commands
 
-The following commands are invoked by generated Autosubmit jobs or the direct workflow. Scientists normally do not run them manually, but they are useful for diagnosis and reproducible post-processing.
+Generated jobs and the direct workflow use the following commands. Run them manually for diagnosis or post-processing.
 
 | Command | Role |
 | --- | --- |
@@ -141,7 +140,7 @@ The raw-MPI adapter requests whole nodes. `fixed_processes` are added to balance
 
 ## Provenance and reproducibility
 
-Keep these together for any result you publish or compare:
+For reproducibility, retain:
 
 1. the profile YAML used for the run;
 2. `measurements.csv` and its Lucia Lite raw artifacts where available;

@@ -10,7 +10,6 @@ Use case `ece4-as4` when a copied EC-Earth 4 experiment is already managed by Au
 - AutoLB is cloned as `<EXPERIMENT_ROOT>/auto_lb_workflow`, including its submodules.
 - The copied experiment's ScriptEngine and scheduler configuration match the node capacity and OpenMP setup in `config/ecearth4-as4.yml`.
 
-Do not use the example experiment identifiers from development history as a production template. Start from an experiment that represents the model resolution, components, chunk schedule, and machine configuration you intend to study.
 
 ## Configure
 
@@ -30,7 +29,7 @@ Check, in particular:
 
 See [Configuration](../configuration.md) before changing the allocation model.
 
-## Generate and review first
+## Generate and inspect
 
 Run the generator **without** `--write`:
 
@@ -40,7 +39,7 @@ python scripts/generate_autosubmit_workflow.py \
   --config config/ecearth4-as4.yml
 ```
 
-This creates reviewable artifacts below:
+Artifacts are written to:
 
 ```text
 <EXPERIMENT_ROOT>/auto_lb_workflow/out/autosubmit/
@@ -60,7 +59,7 @@ The generator starts from the copied setup-job definitions and inherits non-Auto
 
 ## Apply the generated graph
 
-When the review is satisfactory, replace the AutoLB job configuration atomically:
+Apply the generated graph:
 
 ```bash
 python scripts/generate_autosubmit_workflow.py \
@@ -75,11 +74,11 @@ This writes:
 <EXPERIMENT_ROOT>/conf/jobs_<EXPID>.yml
 ```
 
-Then use your normal Autosubmit validation/inspection procedure for the copied experiment before running it.
+Validate the copied experiment with Autosubmit before running it.
 
 ## Run and monitor
 
-Start the Autosubmit experiment using the standard Autosubmit command for your installation:
+Run the Autosubmit experiment:
 
 ```bash
 autosubmit run <EXPID>
@@ -98,7 +97,7 @@ FINAL_REPORT
 
 The shipped profile creates 5 scalability layouts and 3 balancing layouts in each of 2 iterations: 11 distinct layouts. The copied experiment's chunk schedule determines how many model chunks/legs each layout runs.
 
-## Find results
+## Results
 
 AutoLB writes results in:
 
@@ -106,7 +105,7 @@ AutoLB writes results in:
 <EXPERIMENT_ROOT>/auto_lb_workflow/out/
 ```
 
-Start with:
+Key files:
 
 - `final_report.yml` — selected measured layout and objective;
 - `final_report.png` / `.svg` — dashboard of measured workflow performance;

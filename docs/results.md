@@ -1,6 +1,6 @@
 # Understanding results
 
-AutoLB separates actual model observations from model-based proposals. Start with the final report, then use the measurement CSV and packing files for independent analysis.
+AutoLB separates measured observations from model proposals. Use the final report, measurement CSV, and packing files.
 
 ## Where results are written
 
@@ -13,12 +13,12 @@ AutoLB separates actual model observations from model-based proposals. Start wit
 
 The exact direct ScriptEngine state directory is `<state-file parent>/<state-file stem>/`. For example, `results/study-a.json` writes workflow artifacts below `results/study-a/`.
 
-## What to inspect first
+## Primary files
 
 1. **`final_report.yml`** — machine-readable final recommendation, selection settings, every measured coupled configuration, and prediction-quality summaries.
 2. **`final_report.png` / `.svg`** — visual dashboard. The selected measured layout is marked **WINNER**.
 3. **`final_load_distribution.yml`** — node groups for the selected EC-Earth 4 taskset packing.
-4. **`measurements.csv`** — complete underlying Lucia Lite data, including each measured component and coupled row.
+4. **`measurements.csv`** — underlying Lucia Lite data for each measured component and coupled row.
 
 ## Measured versus predicted information
 
@@ -32,9 +32,8 @@ The exact direct ScriptEngine state directory is `<state-file parent>/<state-fil
 | `prediction_validation_<N>.yml` | **Comparison** | Prediction-versus-measurement errors after candidate simulations complete. Coupling-cost measurements are retained, but their error is empty when the source candidate had no coupling-cost prediction. |
 | standalone `analysis.yml` → `candidates` | **Predicted** | Read-only proposals; they have not been validated by that command. |
 
-AutoLB never promotes an unmeasured candidate to `best_measured`.
 
-## The complete measurement dataset
+## Measurement dataset
 
 `measurements.csv` accumulates Lucia Lite rows. Its row identity is:
 
@@ -160,7 +159,7 @@ The generated templates contain the raw OIFS/NEMO rank exports for each AutoLB s
 
 The JSON state records job dependencies, status, attempt count, Slurm IDs, run locations, input digest, and generated-report paths. `workflow.dot`/`.svg` show waiting, queued, running, completed, failed, or cancelled nodes. `inputs/` contains generated per-task ScriptEngine overlays; `artifacts/` contains downloaded Lucia input logs/tables used to construct the measurements.
 
-## Use the data independently
+## External analysis
 
 For external analysis, read `measurements.csv` rather than transcribing plot values. Useful analyses include:
 
@@ -171,4 +170,4 @@ For external analysis, read `measurements.csv` rather than transcribing plot val
 - compare `candidates_<N>.yml` predictions with `prediction_validation_<N>.yml` measurements;
 - reproduce the final choice from `final_report.yml` and the recorded selection policy.
 
-Retain the profile, generated packing, measurement CSV, and final report together for reproducibility. Paths embedded in output files may be absolute paths from the run host; use the data fields and copied artifacts rather than assuming those paths are portable.
+Keep the profile, generated packing, measurement CSV, and final report together. Paths in output files may be absolute paths from the run host; use the data fields and copied artifacts when moving results.

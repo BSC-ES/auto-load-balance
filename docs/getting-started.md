@@ -44,7 +44,7 @@ Run all `python -m src.cli...` commands from the repository root unless a mode-s
 | EC-Earth 4 compiled project with direct ScriptEngine use | `ece4-scriptengine` | `config/ecearth4-scriptengine.yml` | [Run directly through ScriptEngine](running/ece4-scriptengine.md) |
 | Existing measurements only | `balancer` | Supply an EC-Earth 4 packing profile | [Run the standalone balancer](running/balancer.md) |
 
-Do not use `ece4-scriptengine` merely because EC-Earth 4 is installed: choose it only when AutoLB should own direct ScriptEngine/Slurm orchestration. If Autosubmit already owns the experiment, use the matching Autosubmit mode.
+Use `ece4-scriptengine` only when AutoLB should submit through ScriptEngine/Slurm. If Autosubmit owns the experiment, use the matching Autosubmit mode.
 
 ## Understand the amount of work
 
@@ -64,20 +64,20 @@ With the shipped profiles this is:
 
 A layout can contain multiple model chunks according to the copied Autosubmit experiment or the authoritative ScriptEngine experiment configuration. Therefore the layout count is not always the scheduler job or model-leg count.
 
-## Shortest safe first run
+## First run
 
 1. Copy a known working experiment if you use Autosubmit, or identify a compiled EC-Earth 4 project if you use direct ScriptEngine.
 2. Copy and adapt the matching profile. Do not change the balanced component list unless you also have a supported integration for it; the current candidate generator is implemented for `oifs` and `nemo`.
-3. Generate or initialize without submitting simulations:
+3. Before submitting simulations:
    - Autosubmit 4: run the generator without `--write` and inspect its output.
    - Autosubmit 3: render the generator output without `--write`.
-   - Direct ScriptEngine: use `--preflight`, then `--initialize`.
+   - Direct ScriptEngine: use `--initialize`.
 4. Review node counts, packing files, and the generated graph/job configuration.
 5. Start the workflow only after that review.
 
 Use the mode-specific guide for exact commands and monitoring.
 
-## Configuration first
+## Configuration
 
 The profiles in `config/` are validated strictly: unknown keys are rejected and several cross-field constraints are enforced. The important relationships are:
 

@@ -33,9 +33,9 @@ The EC-Earth 3 case uses raw MPI ranks rather than ScriptEngine taskset packing.
 
 Do not add EC-Earth 4 `configuration` or `packing_rules` to this profile. See [Configuration](../configuration.md#ec-earth-3-fixed-mpi-processes).
 
-## Render and inspect the graph
+## Generate and inspect
 
-Render the generated Autosubmit 3 job configuration first:
+Generate the Autosubmit 3 job configuration without `--write`:
 
 ```bash
 python scripts/generate_autosubmit3_workflow.py \
@@ -57,7 +57,7 @@ For AutoLB `SIM` jobs, the generator inherits non-AutoLB attributes from the cop
 
 ## Write the graph
 
-When the output is correct:
+Apply the generated graph:
 
 ```bash
 python scripts/generate_autosubmit3_workflow.py \
@@ -72,7 +72,7 @@ This replaces:
 <EXPERIMENT_ROOT>/conf/jobs_<EXPID>.conf
 ```
 
-The Autosubmit 3 generator creates the AutoLB foundation and analysis jobs as a static graph. Compare the written configuration with the copied experiment and use your site's normal Autosubmit validation before run submission.
+The Autosubmit 3 generator creates the AutoLB foundation and analysis jobs as a static graph. Validate the written configuration with Autosubmit before submitting it.
 
 ## Run and monitor
 
@@ -91,7 +91,7 @@ LOCAL_SETUP → SYNCHRONIZE → REMOTE_SETUP → INI
 
 The shipped profile creates 4 scalability layouts (`4, 6, 8, 10` nodes) and 3 balancing layouts in each of 2 iterations: 10 layouts. The copied experiment's `NUMCHUNKS` controls the model chunks processed for each layout.
 
-## Find results
+## Results
 
 The main results are under:
 
@@ -99,15 +99,15 @@ The main results are under:
 <EXPERIMENT_ROOT>/auto_lb_workflow/out/
 ```
 
-Read `final_report.yml`, `final_report.png`, `final_load_distribution.yml`, and `measurements.csv` first. Generated raw-MPI allocation files are stored in `out/as3/packings/`.
+Key files are `final_report.yml`, `final_report.png`, `final_load_distribution.yml`, and `measurements.csv`. Generated raw-MPI allocation files are stored in `out/as3/packings/`.
 
 If ELPiN changes the requested NEMO decomposition, AutoLB updates the recorded packing with the effective measured NEMO rank count and retains `requested_ranks` for provenance.
 
 See [Understanding results](../results.md).
 
-## Failed balancing candidate
+## Recover a failed candidate
 
-The normal workflow does not automatically replace a failed Autosubmit 3 candidate. An advanced recovery command exists:
+The workflow does not replace failed Autosubmit 3 candidates automatically. To replace one:
 
 ```bash
 python -m src.cli.recover_failed_autosubmit3_candidate \

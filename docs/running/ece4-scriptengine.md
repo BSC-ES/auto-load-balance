@@ -1,6 +1,6 @@
 # EC-Earth 4 + direct ScriptEngine
 
-Use case `ece4-scriptengine` when you have an already compiled EC-Earth 4 project on an HPC system and want AutoLB to run the complete scaling and balancing workflow through ScriptEngine, without Autosubmit.
+Use `ece4-scriptengine` for a compiled EC-Earth 4 project launched through ScriptEngine instead of Autosubmit.
 
 AutoLB runs locally, connects to the configured host through SSH, and submits each simulation through ScriptEngine/Slurm. It keeps a durable local state file so a later invocation can reconcile and resume the workflow.
 
@@ -40,26 +40,9 @@ Also configure the shared component, threading, node-packing, scalability, and b
 
 Read [Configuration](../configuration.md#direct-scriptengine-settings) before starting. In particular, `wallclock_min` is a digits-only minute count, and `platform.cores_per_node` must agree with the remote allocation capacity.
 
-## Preflight: no model submission
+## Initialize
 
-Run a remote prerequisite check:
-
-```bash
-python -m src.cli.run_ece4_scriptengine \
-  --case ece4-scriptengine \
-  --config config/ecearth4-scriptengine.yml \
-  --preflight
-```
-
-It checks the remote project, ScriptEngine runtime, platform file, experiment YAML, `se` executable, and write access to `output_remote`; it also resolves the experiment run root and start date. It does not submit a Slurm model simulation. It may create the configured remote output directory to verify write access.
-
-A normal workflow run performs the same check as its first `MODEL_BUILT` step, so `--preflight` is recommended for early diagnosis rather than a separate mandatory state transition.
-
-Fix all reported errors before initialization.
-
-## Initialize and inspect the local workflow
-
-For a named, isolated workflow state, choose a new JSON path before the first run:
+For an isolated workflow, choose a new JSON state path:
 
 ```bash
 python -m src.cli.run_ece4_scriptengine \
@@ -69,9 +52,11 @@ python -m src.cli.run_ece4_scriptengine \
   --initialize
 ```
 
-`--initialize` creates the state, initial scalability packings, and workflow graph without submitting simulations. It reads the remote authoritative experiment YAML to create a compatible state.
+`--initialize` reads the authoritative experiment YAML and creates local state, scalability packings, and the workflow graph. It does not submit simulations. During a normal run, the first `MODEL_BUILT` step checks the remote project, ScriptEngine, platform and experiment files, executable, and output directory.
 
-Inspect it:
+## Inspect the local workflow
+
+Inspect the initialized state:
 
 ```bash
 python -m src.cli.run_ece4_scriptengine \
@@ -103,11 +88,11 @@ python -m src.cli.run_ece4_scriptengine \
   --stop-after SIM_SCALABILITY_1
 ```
 
-This is a real ScriptEngine/Slurm submission. It is useful for verifying the platform, runtime, and Lucia inputs before the complete study. The state remains resumable.
+This submits one ScriptEngine/Slurm simulation and leaves the state resumable.
 
-## Run the complete workflow
+## Run the workflow
 
-After review, run or resume the same state:
+Start or resume the same state:
 
 ```bash
 python -m src.cli.run_ece4_scriptengine \
@@ -119,7 +104,7 @@ python -m src.cli.run_ece4_scriptengine \
 The workflow performs:
 
 ```text
-MODEL_BUILT preflight
+MODEL_BUILT
 → scalability simulations and Lucia processing
 → LOAD_BALANCE_1
 → balancing simulations and Lucia processing
@@ -173,7 +158,7 @@ Advanced timing controls are available as CLI overrides:
 
 Their defaults are documented in [Reference](../reference.md#direct-scriptengine-options).
 
-## Find results
+## Results
 
 All outputs for a named state are under its state directory, for example:
 
