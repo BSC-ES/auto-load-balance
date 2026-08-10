@@ -32,80 +32,81 @@ The shipped profiles target OIFS and NEMO on MareNostrum 5-style CPU nodes. Revi
 
 ## Quick start
 
-The commands below assume an AutoLB checkout with its submodules. Use a copied, representative experiment for either Autosubmit mode; do not alter a protected production experiment.
-
 ### EC-Earth 4 + Autosubmit 4
 
-Place AutoLB at `<EXPERIMENT_ROOT>/auto_lb_workflow`, configure `config/ecearth4-as4.yml`, then generate, review, and apply the graph:
+> **Reference experiment `EXPID`: `abdi`**
+>
+> `abdi` is a working Autosubmit 4 / auto-ecearth4 MN5 example to copy. It is a test template, not a production experiment.
+
+On the Autosubmit host, create a test experiment by copying your original `EXPID` (e.g., `abdi`):
 
 ```bash
-cd <EXPERIMENT_ROOT>/auto_lb_workflow
-python scripts/generate_autosubmit_workflow.py \
-  --experiment-root <EXPERIMENT_ROOT> \
-  --config config/ecearth4-as4.yml
-# Review out/autosubmit/jobs_<EXPID>.yml, manifest.yml, and packings/.
-python scripts/generate_autosubmit_workflow.py \
-  --experiment-root <EXPERIMENT_ROOT> \
-  --config config/ecearth4-as4.yml \
-  --write
-autosubmit run <EXPID>
+module load autosubmit
+autosubmit expid --copy abdi --HPC marenostrum5 --description "AutoLB EC-Earth 4 test"
 ```
+
+Save the returned experiment ID as `EXPID`.
+
+Clone AutoLB into that experiment and initialise its dependencies:
+
+```bash
+cd /esarchive/autosubmit/$EXPID
+git clone --recurse-submodules https://gitlab.earth.bsc.es/ces/hpc-for-es-team/auto_lb_workflow.git
+cd auto_lb_workflow
+```
+
+Adapt `config/ecearth4-as4.yml` to the copied EC-Earth configuration, then generate and inspect the AutoLB graph:
+
+```bash
+python scripts/generate_autosubmit_workflow.py --write
+```
+
+Run it:
+
+```bash
+autosubmit run $EXPID
+```
+
+Autosubmit executes the graph autonomously. Monitor it with `autosubmit monitor $EXPID` or the Autosubmit GUI.
 
 See [EC-Earth 4 + Autosubmit 4](docs/running/ece4-as4.md).
 
 ### EC-Earth 3 + Autosubmit 3
 
-Place AutoLB at `<EXPERIMENT_ROOT>/auto_lb_workflow`, configure `config/ecearth3-as3.yml`, and make sure the copied experiment has completed its local setup/create stage:
+> **Reference experiment: `abfc`**
+
+Copy `abfc`, clone AutoLB, and adapt `config/ecearth3-as3.yml`. Generate the graph and run it:
 
 ```bash
-cd <EXPERIMENT_ROOT>/auto_lb_workflow
-python scripts/generate_autosubmit3_workflow.py \
-  --experiment-root <EXPERIMENT_ROOT> \
-  --config config/ecearth3-as3.yml
-# Review the rendered jobs and out/as3/ packings/templates.
-python scripts/generate_autosubmit3_workflow.py \
-  --experiment-root <EXPERIMENT_ROOT> \
-  --config config/ecearth3-as3.yml \
-  --write
-autosubmit run <EXPID>
+python scripts/generate_autosubmit3_workflow.py --experiment-root /esarchive/autosubmit/$EXPID --write
+autosubmit run $EXPID
 ```
 
 See [EC-Earth 3 + Autosubmit 3](docs/running/ece3-as3.md).
 
 ### EC-Earth 4 + ScriptEngine-only
 
-Configure `config/ecearth4-scriptengine.yml` for the compiled remote project, then use a new local state path for the study:
+Clone `auto_lb_workflow` on your local computer. Use a previously compiled EC-Earth project on the HPC host. Configure `config/ecearth4-scriptengine.yml`. Create the local workflow graph before submitting jobs:
 
 ```bash
-python -m src.cli.run_ece4_scriptengine \
-  --case ece4-scriptengine \
-  --config config/ecearth4-scriptengine.yml \
-  --state <LOCAL_OUTPUT>/study.json \
-  --preflight
-python -m src.cli.run_ece4_scriptengine \
-  --case ece4-scriptengine \
-  --config config/ecearth4-scriptengine.yml \
-  --state <LOCAL_OUTPUT>/study.json \
-  --initialize
-python -m src.cli.run_ece4_scriptengine \
-  --case ece4-scriptengine \
-  --config config/ecearth4-scriptengine.yml \
-  --state <LOCAL_OUTPUT>/study.json
+python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine --initialize
+python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine
+# For a first integration test, add: --stop-after SIM_SCALABILITY_1
 ```
+
+The local AutoLB process owns the workflow state; ScriptEngine submits and runs each independent simulation on the configured HPC host. AutoLB derives the run root and start date from the configured ScriptEngine experiment YAML and creates isolated task descendants. Without `--state`, direct state is stored under `scriptengine.output_local` (`.out/` in the shipped profile).
 
 See [EC-Earth 4 + ScriptEngine](docs/running/ece4-scriptengine.md).
 
 ### Balancer standalone
 
-Analyze an existing measurement dataset without submitting a model simulation:
+Clone `auto_lb_workflow` on your local computer. Analyze an existing measurement table without modifying it or submitting work:
 
 ```bash
-python -m src.cli.run_balancer \
-  --case balancer \
-  --config config/ecearth4-as4.yml \
-  --dataset <STUDY_OUTPUT>/measurements.csv \
-  --output-dir <ANALYSIS_OUTPUT>
+python -m src.cli.run_balancer --case balancer --config config/ecearth4-scriptengine.yml --dataset out/measurements.csv --output-dir out/
 ```
+
+The analysis records a source checksum, measured component-SYPD balance, and feasible same-resource transfer candidates.
 
 See [Standalone balancer](docs/running/balancer.md).
 
