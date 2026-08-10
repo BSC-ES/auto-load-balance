@@ -6,7 +6,7 @@ AutoLB operates on a working EC-Earth configuration. It changes the resource all
 
 Before starting, have:
 
-- a working EC-Earth experiment or a compiled EC-Earth 4 project;
+- a working EC-Earth 3 or 4 experiment with Autosubmit, or a compiled EC-Earth 4 project;
 - access to the HPC scheduler used by that experiment;
 - the workflow manager required by your mode (Autosubmit 3, Autosubmit 4, or ScriptEngine);
 - a Python environment available to the host that runs AutoLB, with `numpy`, `scipy`, `PyYAML`, Pydantic v2, and `matplotlib` available;
@@ -25,12 +25,6 @@ For Autosubmit cases, the `env.modules` value in the selected AutoLB profile is 
 ```bash
 git clone --recurse-submodules <AutoLB-repository-url>
 cd auto_lb_workflow
-```
-
-If the repository was cloned without submodules:
-
-```bash
-git submodule update --init --recursive
 ```
 
 Run all `python -m src.cli...` commands from the repository root unless a mode-specific guide says otherwise.
@@ -63,6 +57,8 @@ With the shipped profiles this is:
 | `ecearth4-scriptengine.yml` | 5 | 3 × 2 | 11 |
 
 A layout can contain multiple model chunks according to the copied Autosubmit experiment or the authoritative ScriptEngine experiment configuration. Therefore the layout count is not always the scheduler job or model-leg count.
+
+Adjust the simulation length to save resources.
 
 ## First run
 
