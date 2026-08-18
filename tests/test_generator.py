@@ -68,6 +68,7 @@ def test_scalability_templates_embed_groups_and_threads(tmp_path):
     assert "base64 --decode" in template
     assert "autolb-slurm-accounting" in template
     assert "autolb-simulation-status" in template
+    assert "lpjg: 1" in template
     assert "SIM_SCALABILITY_" in template
 
 

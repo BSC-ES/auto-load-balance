@@ -35,7 +35,7 @@ create_config() {
         *) echo "Unsupported chunk unit: ${chunksizeunit}" >&2; return 2 ;;
     esac
     enddate=$(date -u -d "${startdate} + $(( nchunks * chunksize )) ${chunksizeunit}" +%Y%m%d)
-    printf '%b\n' "- base.context:\n    experiment:\n      base_dir: '\173\173se.cli.cwd\175\175/../..'\n      run_dir: '\173\173scratch\175\175/${startdate}/${member}/runtime_${tasktype}'\n      schedule:\n        all: !rrule >\n          DTSTART:${startdate}\n          RRULE:FREQ=${frequency};UNTIL=${enddate};INTERVAL=${chunksize}\n        nlegs: 1\n    job:\n      cores_per_task:\n        oifs: %AUTOLB_OIFS_THREADS%\n        nemo: 1\n        xios: 1\n        rnfm: 1\n      oifs:\n        omp_num_threads: %AUTOLB_OIFS_THREADS%\n        omp_stacksize: \"64M\"\n      groups: ${AUTOLB_GROUPS}"
+    printf '%b\n' "- base.context:\n    experiment:\n      base_dir: '\173\173se.cli.cwd\175\175/../..'\n      run_dir: '\173\173scratch\175\175/${startdate}/${member}/runtime_${tasktype}'\n      schedule:\n        all: !rrule >\n          DTSTART:${startdate}\n          RRULE:FREQ=${frequency};UNTIL=${enddate};INTERVAL=${chunksize}\n        nlegs: 1\n    job:\n      cores_per_task:\n        oifs: %AUTOLB_OIFS_THREADS%\n        nemo: 1\n        xios: 1\n        rnfm: 1\n        lpjg: 1\n      oifs:\n        omp_num_threads: %AUTOLB_OIFS_THREADS%\n        omp_stacksize: \"64M\"\n      groups: ${AUTOLB_GROUPS}"
 }
 
 cd "${EXP_ROOTDIR}"
