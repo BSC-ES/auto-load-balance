@@ -90,7 +90,7 @@ These values are examples. Match them to the EC-Earth experiment.
 
 **Shipped value:** `oifs`, `nemo`.
 
-Only these components receive candidate rank changes. The active candidate generator requires exactly the two names `oifs` and `nemo`; a different list will fail candidate generation. Do not add a third balanced component as a configuration-only change.
+Only these components receive candidate rank changes. The active candidate generator supports either `oifs` alone or the `oifs`, `nemo` pair. A sole `oifs` component is appropriate for atmosphere-only configurations such as AMIP: AutoLB searches OIFS rank counts, while the forcing and I/O components remain fixed in `packing_rules`. With one balanced component there is no inter-component resource-transfer refinement. Do not add a third balanced component as a configuration-only change.
 
 ### `components.unbalanced`
 

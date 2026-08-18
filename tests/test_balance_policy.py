@@ -99,6 +99,25 @@ def test_final_diagnostic_marks_an_earlier_winner(tmp_path):
     assert "EDP N/A" in svg
 
 
+
+def test_single_oifs_diagnostics_render(tmp_path):
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
+    config.components.balanced = ["oifs"]
+    rows = []
+    for member, nodes, ranks, sypd, chsy in ((1, 4, 80, 10.0, 300.0), (2, 6, 120, 14.0, 400.0), (3, 8, 160, 16.0, 550.0)):
+        packing = tmp_path / f"packing_{member}.yml"
+        write_packing(packing, build_packing(config, nodes, {"oifs": ranks}))
+        for component, nproc in (("oifs", ranks), ("coupled", ranks + nodes + 1)):
+            rows.append({"phase": "scalability", "iteration": "1", "member": str(member), "chunk": "1", "component_name": component, "nproc": str(nproc), "sypd": str(sypd), "chsy": str(chsy), "cpl_cost": "1", "packing": str(packing)})
+    models = {"oifs": ((100.0, 0.9, 1e-5), (1.0, 1e-4))}
+    write_diagnostics(
+        tmp_path, rows, [{"nodes": 4, "oifs": 100, "strategy": "global_search"}], models,
+        [({"nodes": 4, "oifs": 80}, 10.0, 300.0)], set(), 1, config,
+        output_dir=tmp_path, candidate_dir=tmp_path,
+    )
+    assert "OIFS 80" in (tmp_path / "diagnostics_1.svg").read_text(encoding="utf8")
+
+
 def test_balance_transfer_keeps_the_same_packing_budget(tmp_path):
     config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
     ranks = {"oifs": 104, "nemo": 133}

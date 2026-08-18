@@ -183,3 +183,16 @@ def test_local_refinement_transfers_oifs_core_quanta_from_nemo(tmp_path):
     assert candidates[0]["strategy"] == "local_refinement"
     assert "nodes" not in candidates[0]
     assert (candidates[0]["oifs"], candidates[0]["nemo"]) == (205, 169)
+
+
+
+def test_single_component_candidates_remain_rank_distinct_after_packing():
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
+    config.components.balanced = ["oifs"]
+    models = {"oifs": ((100.0, 0.9, 1e-5), (1.0, 1e-4))}
+
+    requested = candidate_ranks(config, models, 100, count=config.balancing.members)
+    packed = pack_rank_candidates(config, models, requested)
+
+    assert len(packed) == config.balancing.members
+    assert len({(candidate["nodes"], candidate["oifs"]) for candidate in packed}) == len(packed)

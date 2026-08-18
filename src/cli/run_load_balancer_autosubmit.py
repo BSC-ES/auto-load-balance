@@ -360,8 +360,8 @@ def measured_rank_layouts(rows: list[dict[str, str]], components: list[str]) -> 
 
 def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None, count: int | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Return feasible rank-only global candidates, including physical extremes."""
-    if set(config.components.balanced) != {"oifs", "nemo"}:
-        raise ValueError("the function-fit candidate generator currently supports oifs and nemo")
+    if set(models) != set(config.components.balanced):
+        raise ValueError("function-fit models must cover every balanced component")
     count = count or config.balancing.members
     rng = random.Random(config.balancing.optimizer_random_seed)
     bounds = full_physical_rank_bounds(config, case)
@@ -411,10 +411,12 @@ def fill_proportionally(
     upper_bounds: dict[str, int] | None = None,
 ):
 
-    """Map a rank pair to its minimum-node ScriptEngine packing and fill usable cores proportionally."""
+    """Map rank allocations to a minimum-node packing and fill shared residual cores."""
     ranks = {name: requested[name] for name in config.components.balanced}
-    original = ranks.copy()
     packing = minimum_packing(config, ranks, case)
+    if len(ranks) == 1:
+        return ranks, packing
+    original = ranks.copy()
     reserved = config.packing_rules.per_node.get("idle", 0) if config.packing_rules else 0
     while packing.idle_cores > packing.nodes * reserved:
         choices = []
@@ -461,7 +463,7 @@ def pack_rank_candidates(
                     nodes = packing.nodes
         except PackingError:
             continue
-        key = (nodes, ranks["oifs"], ranks["nemo"])
+        key = (nodes, *(ranks[component] for component in config.components.balanced))
         if key not in seen:
             seen.add(key)
             metadata = {
@@ -536,6 +538,8 @@ def measured_objective(
 def local_refinement_candidates(config, rows: list[dict[str, str]], models, excluded: set[SampleKey], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Return spaced rank-only transfers from measured faster to bottleneck component."""
     components = config.components.balanced
+    if len(components) < 2:
+        return []
     by_key = {(sample_key(row), row["component_name"]): row for row in rows}
     coupled = [row for row in rows if row["component_name"] == "coupled" and row["phase"] == "balancing" and sample_key(row) not in excluded]
     if not coupled:
@@ -640,7 +644,7 @@ def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[
 
 
 def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
-                      infeasible: set[tuple[int, int, int]] | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
+                      infeasible: set[tuple[int, ...]] | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Select target-balanced, rank-distinct candidates without remeasuring layouts."""
     infeasible = infeasible or set()
     ranked = ranked_candidates(config, models, rows, excluded, case)
@@ -654,7 +658,7 @@ def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[
     minimum_distance = max(config.balancing.minimum_candidate_rank_distance, 1e-12)
     selected = []
     for score, candidate, balance in [*eligible, *fallback]:
-        key = (candidate["nodes"], candidate["oifs"], candidate["nemo"])
+        key = (candidate["nodes"], *(candidate[component] for component in config.components.balanced))
         layouts = [*historical, *selected]
         if key in infeasible or any(
             rank_distance(candidate, layout, config.components.balanced) < minimum_distance
@@ -707,7 +711,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     from matplotlib.gridspec import GridSpec
     from matplotlib.patches import FancyBboxPatch
 
-    components = ["oifs", "nemo"]
+    components = config.components.balanced
     winner_rows = {row["component_name"]: row for row in rows if selected is not None and sample_key(row) == selected and row["component_name"] in components}
     selected_coupled = next((row for row in rows if selected is not None and sample_key(row) == selected and row["component_name"] == "coupled"), None)
     observed_iterations = [int(row["iteration"]) for row in rows if row["phase"] == "balancing"]
@@ -769,9 +773,13 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
             pareto_axis.annotate(f"C{index}", point, xytext=(4, -10), textcoords="offset points", va="top")
         pareto_axis.set(title="Random-search Pareto space", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
         pareto_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); pareto_axis.grid(alpha=.2)
-        labels, oifs_cores = [f"B{iteration}.{i + 1}" for i in range(len(candidates))], [candidate["oifs"] * component_cost(config, "oifs", case) for candidate in candidates]
-        allocation_axis.bar(labels, oifs_cores, label="OIFS cores", color="#2878b5")
-        allocation_axis.bar(labels, [candidate["nemo"] for candidate in candidates], bottom=oifs_cores, label="NEMO cores", color="#e6ab02")
+        labels = [f"B{iteration}.{i + 1}" for i in range(len(candidates))]
+        bottom = np.zeros(len(candidates))
+        colors = ("#2878b5", "#e6ab02", "#7570b3", "#66a61e")
+        for index, component in enumerate(components):
+            cores = np.array([candidate[component] * component_cost(config, component, case) for candidate in candidates])
+            allocation_axis.bar(labels, cores, bottom=bottom, label=f"{component.upper()} cores", color=colors[index % len(colors)])
+            bottom += cores
         allocation_axis.set(title="Candidate allocations", ylabel="cores"); allocation_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); allocation_axis.grid(alpha=.2)
     candidate_metadata = {}
     for candidate_path in candidate_dir.glob("candidates_*.yml"):
@@ -808,7 +816,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         workflow_axis.text(x + .5, y + .15, strategy, ha="center", va="center", fontsize=6.2)
         workflow_axis.text(x + .5, y + .08, f"score {score}" if separator else footer, ha="center", va="center", fontsize=6.2, fontweight=("bold" if edge != "none" else "normal"))
     def measured_box(x, y, key, row, title, metadata):
-        oifs, nemo = int(component_rows[(key, "oifs")]["nproc"]), int(component_rows[(key, "nemo")]["nproc"])
+        ranks = " · ".join(f"{component.upper()} {int(component_rows[(key, component)]['nproc'])}" for component in components)
         nodes = yaml.safe_load(Path(row["packing"]).read_text(encoding="utf8"))["nodes"]
         score = measured_scores[key]
         strategy = metadata.get("strategy", "scalability")
@@ -820,7 +828,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         label = " · WINNER" if winner else flag
         edp = edp_value(row)
         edp_text = f"EDP {edp:.2e}" if edp is not None else "EDP N/A"
-        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f}\nCPL {float(row['cpl_cost']):.2f} · {edp_text}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#12355b" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
+        job_box(x, y, title, f"{ranks}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f}\nCPL {float(row['cpl_cost']):.2f} · {edp_text}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#12355b" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
         return source
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index
@@ -851,9 +859,11 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 predicted_sypd = min(predicted_rates.values())
                 predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
                 strategy = candidate.get("strategy", "global_search").replace("_", " ")
-                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"OIFS {candidate['oifs']} · NEMO {candidate['nemo']}\ntotal {total_ranks} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f}", strategy, "#d9e7f5")
+                candidate_ranks_text = " · ".join(f"{component.upper()} {candidate[component]}" for component in components)
+                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"{candidate_ranks_text}\ntotal {total_ranks} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f}", strategy, "#d9e7f5")
             elif phase == "balancing" and show_candidates:
-                job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", "OIFS - · NEMO -\ntotal - MPI\n- nodes · - cores", "Awaiting prediction", "SYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
+                empty_ranks = " · ".join(f"{component.upper()} -" for component in components)
+                job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", f"{empty_ranks}\ntotal - MPI\n- nodes · - cores", "Awaiting prediction", "SYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
         workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
     for target, source in lineage:
         if source in positions:
@@ -939,7 +949,11 @@ def main() -> None:
     models = fit_models(rows, config.components.balanced, excluded)
     registry_path = workflow / "out" / "infeasible_layouts.yml"
     registry = yaml.safe_load(registry_path.read_text(encoding="utf8")) if registry_path.exists() else {"layouts": []}
-    infeasible = {(int(item["nodes"]), int(item["oifs"]), int(item["nemo"])) for item in registry.get("layouts", [])}
+    infeasible = {
+        (int(item["nodes"]), *(int(item[component]) for component in config.components.balanced))
+        for item in registry.get("layouts", [])
+        if all(component in item for component in config.components.balanced)
+    }
     candidates = select_candidates(config, models, rows, excluded, infeasible, case)
     write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples, case, rows), excluded, args.iteration, config, case=case)
     packing_dir = workflow / "out" / ("as3" if case == "ece3-as3" else "autosubmit") / "packings"

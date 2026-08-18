@@ -119,6 +119,11 @@ def _initial_balanced_cores(config: WorkflowConfig, capacities: list[int]) -> di
         return {component: quotient + (index < remainder) for index, component in enumerate(balanced)}
 
     threads = _component_cost(config, "oifs")
+    if balanced == ["oifs"]:
+        oifs_cores = sum((capacity // threads) * threads for capacity in capacities)
+        if oifs_cores == 0:
+            raise PackingError("insufficient cores for one threaded OIFS rank")
+        return {"oifs": oifs_cores}
     oifs_cores = (available // len(balanced) // threads) * threads
     if oifs_cores == 0:
         raise PackingError("insufficient cores for one threaded OIFS rank")

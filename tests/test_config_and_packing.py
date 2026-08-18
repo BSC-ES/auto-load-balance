@@ -57,3 +57,20 @@ def test_packing_groups_are_written_in_compact_taskset_format(tmp_path):
     text = output.read_text()
     assert "groups:\n  - {nodes:" in text
     assert yaml.safe_load(text)["nodes"] == 9
+
+
+
+def test_single_oifs_packing_uses_each_node_capacity():
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
+    config.components.balanced = ["oifs"]
+
+    packing = build_packing(config, 6)
+
+    assert packing.ranks["oifs"] > 0
+    assert packing.allocated_cores == 6 * config.platform.cores_per_node
+    layouts = [
+        {name: value for name, value in group.items() if name != "nodes"}
+        for group in packing.groups
+        for _ in range(group["nodes"])
+    ]
+    assert all(layout["oifs"] > 0 for layout in layouts)
