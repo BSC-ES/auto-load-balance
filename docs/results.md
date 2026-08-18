@@ -64,8 +64,17 @@ Reprocessing a matching identity replaces that row rather than appending a dupli
 | `sypd` | Simulated years per elapsed day | simulated years/day |
 | `chsy` | Core-hours per simulated year | core-hours/simulated year |
 | `cpl_cost` | Coupling-cost contribution; coupled row is total coupling cost | percent |
+| `slurm_job_id` | Slurm job used for an attributable energy observation | text; coupled row only |
+| `slurm_elapsed_seconds` | Slurm elapsed time used for EDP | seconds; coupled row only |
+| `energy_joules` | Slurm-reported job energy | joules; coupled row only |
+| `energy_source` | Energy-accounting source | normally `slurm_sacct`; coupled row only |
+| `energy_scope` | Accounting boundary | `slurm_job_total`; coupled row only |
+| `energy_joules_per_simulated_year` | Measured energy normalized by simulated work | J/simulated year; coupled row only |
+| `delay_seconds_per_simulated_year` | Measured elapsed time normalized by simulated work | s/simulated year; coupled row only |
+| `edp_joule_seconds_per_simulated_year_squared` | Specific energy-delay product | J s/simulated year²; coupled row only |
+| `edp_status` | `available` or the reason for `N/A` | text; coupled row only |
 
-A `coupled` row summarizes the concurrently coupled model. It is the row used for final TTS/ETS selection. Component rows are used to fit scalability models and calculate the component-SYPD balance ratio.
+A `coupled` row summarizes the concurrently coupled model. It is the row used for final TTS/ETS selection. Component rows are used to fit scalability models and calculate the component-SYPD balance ratio. EDP is attached to coupled rows only and never participates in selection.
 
 If a simulation has several chunks, `measurements.csv` retains one row per chunk. The final report averages `sypd`, `chsy`, and `cpl_cost` across chunks for the same phase, iteration, member, and component before selecting the winner.
 
@@ -119,8 +128,9 @@ The exact groups vary by allocation. For an EC-Earth 3 raw-MPI packing, `groups`
 | `load_distribution` | Path to the selected taskset group file. |
 | `prediction_validation` | Per-iteration paths and validation summaries. |
 | `prediction_quality` | Per-iteration MAPE, rank comparison, candidate-search settings, and `match`, `differs`, or `unavailable` coupled-SYPD winner status. |
+| `energy_delay_product` | Measured specific EDP availability, unit, selected-layout value/status, and an explicit statement that EDP is reporting-only. |
 
-The final objective is calculated within the available measured coupled comparison set. A high objective means the configured TTS/ETS preference favored that measured layout over the other measured layouts; it is not an absolute physical efficiency scale.
+The final objective is calculated within the available measured coupled comparison set. A high objective means the configured TTS/ETS preference favored that measured layout over the other measured layouts; it is not an absolute physical efficiency scale. EDP is separate from this objective.
 
 ## Mode-specific supporting artifacts
 

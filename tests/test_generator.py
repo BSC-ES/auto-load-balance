@@ -65,6 +65,7 @@ def test_scalability_templates_embed_groups_and_threads(tmp_path):
     assert "%AUTOLB_GROUPS%" not in template
     assert "%AUTOLB_OIFS_THREADS%" not in template
     assert "base64 --decode" in template
+    assert "autolb-slurm-accounting" in template
 
 
 def test_generator_preserves_original_sim_attributes(tmp_path):

@@ -82,7 +82,7 @@ Generated jobs and the direct workflow use the following commands. Run them manu
 
 | Command | Role |
 | --- | --- |
-| `python -m src.cli.collect_metrics_autosubmit` | Validate a Lucia table against a packing and upsert it into `measurements.csv`. Required arguments identify case, packing, table, dataset, phase, iteration, member, and chunk. |
+| `python -m src.cli.collect_metrics_autosubmit` | Validate a Lucia table and upsert it into `measurements.csv`. Optional `--slurm-job-id`, `--slurm-host`, and `--slurm-user` collect coupled EDP from Slurm; failure records `N/A` without failing the workflow. |
 | `python -m src.cli.run_load_balancer_autosubmit` | Fit models, generate/pack balancing candidates for one Autosubmit iteration, update pending job processor counts, and write candidates/audit artifacts. |
 | `python -m src.cli.validate_predictions_autosubmit` | Compare a `candidates_<N>.yml` file with measured rows and write prediction validation YAML. |
 | `python -m src.cli.final_report_autosubmit` | Select the final measured layout and write report, distribution, diagnostics, and validation summaries. |

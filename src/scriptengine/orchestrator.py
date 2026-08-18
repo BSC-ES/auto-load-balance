@@ -361,7 +361,12 @@ class ScriptEngineOrchestrator:
     def _run_post_lucia(self, state: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
         simulation = state["jobs"][job["simulation"]]
         task = _task_from_job(simulation)
-        return self.processor.process(task, Path(simulation["packing"]), self.dataset)
+        return self.processor.process(
+            task,
+            Path(simulation["packing"]),
+            self.dataset,
+            simulation.get("slurm_accounting"),
+        )
 
     def _schedule_post_lucia(
         self,

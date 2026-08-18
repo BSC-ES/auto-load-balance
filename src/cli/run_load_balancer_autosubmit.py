@@ -17,6 +17,7 @@ import yaml
 from ..config.cases import CASE_NAMES, CaseName, resolve_case
 from ..allocation import raw_allocation, write_raw_allocation
 from ..metrics.dataset import canonical_component
+from ..metrics.edp import edp_value
 from ..packing import PackingError, build_packing, write_packing
 
 
@@ -719,7 +720,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     workflow_rows = 1 + len(balancing_iterations)
     fig = plt.figure(figsize=(15, 9.5 + workflow_rows * 1.85), constrained_layout=True)
     fig.suptitle(
-        f"AutoLB Performance and Resource Dashboard\nSelection policy: TTS {config.balancing.tts:.0%} · ETS {config.ets:.0%}",
+        f"AutoLB Performance and Resource Dashboard\nSelection policy: TTS {config.balancing.tts:.0%} · ETS {config.ets:.0%} · EDP reporting only",
         fontsize=18,
         fontweight="bold",
     )
@@ -817,7 +818,9 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         flag = " · excluded fit outlier" if key in excluded else ""
         winner = key == selected
         label = " · WINNER" if winner else flag
-        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f} · CPL {float(row['cpl_cost']):.2f}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#12355b" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
+        edp = edp_value(row)
+        edp_text = f"EDP {edp:.2e}" if edp is not None else "EDP N/A"
+        job_box(x, y, title, f"OIFS {oifs} · NEMO {nemo}\ntotal {int(row['nproc'])} MPI\n{nodes} nodes · {nodes * config.platform.cores_per_node} cores", "Measured", f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f}\nCPL {float(row['cpl_cost']):.2f} · {edp_text}", f"{provenance} · score {score:.3f}{label}", plt.cm.RdYlGn(score), "#12355b" if winner else "#c1121f" if key in excluded else "none", 3.5 if winner or key in excluded else 2)
         return source
     for row_index, (label, phase, phase_iteration) in enumerate(phase_rows):
         y = workflow_rows - 1 - row_index

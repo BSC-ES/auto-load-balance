@@ -10,6 +10,7 @@ from typing import Any
 
 from ..cli.collect_metrics_autosubmit import validate_table
 from ..metrics.dataset import append_table, canonical_component
+from ..metrics.edp import edp_metadata, slurm_energy_from_mapping
 from ..config.models import WorkflowConfig
 from .configs import ScriptEngineTask
 from .options import ScriptEngineOptions
@@ -57,12 +58,19 @@ class LuciaProcessor:
             raise PostProcessingError(f"Lucia timeline directories are missing: {remote_root}")
         return chunks
 
-    def process(self, task: ScriptEngineTask, packing_path: Path, dataset_path: Path) -> dict[str, Any]:
+    def process(
+        self,
+        task: ScriptEngineTask,
+        packing_path: Path,
+        dataset_path: Path,
+        slurm_accounting: dict[str, object] | None = None,
+    ) -> dict[str, Any]:
         task_root = self.artifact_root / task.name
         task_root.mkdir(parents=True, exist_ok=True)
         tables: list[Path] = []
         rows_count = 0
-        for chunk in self._chunks(task):
+        chunks = self._chunks(task)
+        for chunk in chunks:
             log_dir = task_root / f"log_{chunk:03d}"
             log_dir.mkdir(parents=True, exist_ok=True)
             remote_log = f"{task.run_dir}/log/{chunk:03d}"
@@ -89,6 +97,22 @@ class LuciaProcessor:
             table = log_dir / "lucia_lite_results" / "table.csv"
             self._validate_complete(table, packing_path)
             validate_table(table, packing_path, self.config_path, "ece4-scriptengine")
+            with table.open(newline="", encoding="utf8") as stream:
+                coupled = next(
+                    (row for row in csv.DictReader(stream)
+                     if canonical_component(row.get("component_name", "")) == "coupled"),
+                    None,
+                )
+            if len(chunks) != 1:
+                coupled_metadata = edp_metadata(None, None, "one Slurm job spans multiple Lucia chunks")
+            else:
+                status = str((slurm_accounting or {}).get("status", "Slurm energy unavailable"))
+                reason = status.removeprefix("N/A: ")
+                coupled_metadata = edp_metadata(
+                    coupled.get("sypd") if coupled else None,
+                    slurm_energy_from_mapping(slurm_accounting),
+                    reason,
+                )
             with self.dataset_lock or nullcontext():
                 rows_count += append_table(table, dataset_path, {
                     "phase": task.phase,
@@ -96,7 +120,7 @@ class LuciaProcessor:
                     "member": task.member,
                     "chunk": chunk,
                     "packing": str(packing_path),
-                })
+                }, coupled_metadata=coupled_metadata)
             tables.append(table)
         return {"tables": [str(path) for path in tables], "rows": rows_count}
 

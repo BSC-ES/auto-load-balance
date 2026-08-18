@@ -102,6 +102,16 @@ def generate(root: Path, config_path: Path) -> str:
     # Copy the resolved Auto-EC-Earth3 script into the outer AS template so
     # Autosubmit expands its remaining %...% job placeholders on submission.
     template_body = runtime_script.read_text(encoding="utf8")
+
+    def sim_body(member: int, task: str) -> str:
+        replacement = (
+            "source ./ecconf.cfg\n\nconfigure\n"
+            f"export run_dir=\"${{CURRENT_ROOTDIR}}/${{run_start_date_as}}/${{member}}/runtime_{task}\"\n"
+            "mkdir -p \"${run_dir}\"\n"
+            "printf 'job_id=%s\\n' \"${SLURM_JOB_ID:-}\" > \"${run_dir}/autolb-slurm-accounting\""
+        )
+        return template_body.replace("source ./ecconf.cfg\n\nconfigure", replacement, 1)
+
     output_dir = root / "auto_lb_workflow" / "out" / "as3"
     template_dir = output_dir / "templates"; template_dir.mkdir(parents=True, exist_ok=True)
     packing_dir = output_dir / "packings"; packing_dir.mkdir(parents=True, exist_ok=True)
@@ -131,7 +141,7 @@ def generate(root: Path, config_path: Path) -> str:
         ifs, nemo, processors = sim_values(nodes, config)
         sim=f"SIM_SCALABILITY_{member}"; post=f"POST_LUCIA_SCALABILITY_{member}"
         template = template_dir / f"{sim}.tmpl.sh"
-        body = template_body.replace("source ./ecconf.cfg\n\nconfigure", f"source ./ecconf.cfg\n\nconfigure\nexport run_dir=\"${{CURRENT_ROOTDIR}}/${{run_start_date_as}}/${{member}}/runtime_{sim}\"", 1)
+        body = sim_body(member, sim)
         template.write_text(f"export MY_IFS_NPROC={ifs}\nexport MY_NEM_NPROC={nemo}\n" + body, encoding="utf8")
         allocation = raw_allocation(config, nodes, {"oifs": ifs, "nemo": nemo})
         write_raw_allocation(packing_dir / f"scalability_{member}.yml", allocation)
@@ -154,7 +164,7 @@ def generate(root: Path, config_path: Path) -> str:
         for member in range(1, config.balancing.members + 1):
             sim=f"SIM_BALANCING_{iteration}_{member}"; post=f"POST_LUCIA_BALANCING_{iteration}_{member}"
             template = template_dir / f"{sim}.tmpl.sh"
-            body = template_body.replace("source ./ecconf.cfg\n\nconfigure", f"source ./ecconf.cfg\n\nconfigure\nexport run_dir=\"${{CURRENT_ROOTDIR}}/${{run_start_date_as}}/${{member}}/runtime_{sim}\"", 1)
+            body = sim_body(member, sim)
             template.write_text("export MY_IFS_NPROC=1\nexport MY_NEM_NPROC=1\n" + body, encoding="utf8")
             sim_section(
                 lines,

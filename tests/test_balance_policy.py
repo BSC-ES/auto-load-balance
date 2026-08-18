@@ -95,6 +95,8 @@ def test_final_diagnostic_marks_an_earlier_winner(tmp_path):
     assert "WINNER" in svg
     assert "Selection policy: TTS 75%" in svg
     assert "ETS 25%" in svg
+    assert "EDP reporting only" in svg
+    assert "EDP N/A" in svg
 
 
 def test_balance_transfer_keeps_the_same_packing_budget(tmp_path):

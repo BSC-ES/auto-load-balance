@@ -69,3 +69,5 @@ def test_as3_generator_preserves_original_sim_attributes(tmp_path):
     assert jobs.getint("SIM_SCALABILITY_1", "PROCESSORS") == 4 * CONFIG.platform.cores_per_node
     assert jobs.get("SIM_BALANCING_1_1", "DEPENDENCIES") == "INI LOAD_BALANCE_1 SIM_BALANCING_1_1-1"
     assert jobs.getint("SIM_BALANCING_1_1", "PROCESSORS") == 10 * CONFIG.platform.cores_per_node
+    template = experiment / "auto_lb_workflow" / "out" / "as3" / "templates" / "SIM_SCALABILITY_1.tmpl.sh"
+    assert "autolb-slurm-accounting" in template.read_text(encoding="utf8")

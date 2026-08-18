@@ -13,6 +13,7 @@ CHUNKSIZEUNIT="${CHUNKSIZEUNIT:-%EXPERIMENT.CHUNKSIZEUNIT%}"
 CHUNKSIZE="${CHUNKSIZE:-%EXPERIMENT.CHUNKSIZE%}"
 NUMCHUNKS="${NUMCHUNKS:-%EXPERIMENT.NUMCHUNKS%}"
 MEMBER="${MEMBER:-%MEMBER%}"
+HPCROOTDIR="${HPCROOTDIR:-%HPCROOTDIR%}"
 AUTOLB_GROUPS="%AUTOLB_GROUPS%"
 
 if [[ -z "${AUTOLB_GROUPS}" ]]; then
@@ -98,3 +99,9 @@ create_config "${STARTDATE}" "${MEMBER}" "${TASKTYPE}" "${CHUNKSIZE}" "${CHUNKSI
 se ${SE_PARAMETERS} "${base_config}" \
     "${EXPID}_${STARTDATE}_${MEMBER}_config_SIM.yml" \
     "../platforms/${CURRENT_PLATFORM}-${PLATFORM_COMPILERS}.yml" "${config}" scriptlib/main.yml
+
+# Keep the model Slurm job ID beside its runtime. Post-processing reads this
+# optional receipt and reports EDP as N/A if Slurm energy is unavailable.
+accounting_dir="${HPCROOTDIR}/${STARTDATE}/${MEMBER}/runtime_${TASKTYPE}"
+mkdir -p "${accounting_dir}"
+printf 'job_id=%s\n' "${SLURM_JOB_ID:-}" > "${accounting_dir}/autolb-slurm-accounting"

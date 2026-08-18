@@ -13,10 +13,20 @@ def canonical_component(name: str) -> str:
     return COMPONENT_ALIASES.get(name.strip().lower(), name.strip().lower())
 
 
-def append_table(table_path: Path, dataset_path: Path, metadata: Mapping[str, object]) -> int:
+def append_table(
+    table_path: Path,
+    dataset_path: Path,
+    metadata: Mapping[str, object],
+    coupled_metadata: Mapping[str, object] | None = None,
+) -> int:
     """Upsert one Lucia table by phase/iteration/member/chunk/component identity."""
     with table_path.open(newline="", encoding="utf8") as stream:
-        rows = [{**metadata, **row, "component_name": canonical_component(row["component_name"])} for row in csv.DictReader(stream)]
+        rows = []
+        for table_row in csv.DictReader(stream):
+            row = {**metadata, **table_row, "component_name": canonical_component(table_row["component_name"])}
+            if row["component_name"] == "coupled" and coupled_metadata:
+                row.update(coupled_metadata)
+            rows.append(row)
     if not rows:
         raise ValueError(f"Lucia table is empty: {table_path}")
     required = {"component_name", "nproc", "nthreads", "ncores", "sypd", "chsy", "cpl_cost"}

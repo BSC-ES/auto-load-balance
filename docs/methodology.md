@@ -39,6 +39,24 @@ Lucia Lite analyzes model coupling timelines for each completed chunk. AutoLB re
 
 SYPD measures throughput. CHSY is a core-hour efficiency metric and is used by AutoLB as its energy-to-solution proxy; it is not a direct electrical energy measurement.
 
+### Energy-delay product: reporting only
+
+When Slurm reports measured job energy, AutoLB derives a coupled, work-normalized energy-delay product (EDP):
+
+```text
+specific energy = joules / simulated year
+specific delay  = elapsed seconds / simulated year
+EDP             = specific energy × specific delay
+```
+
+The unit is `J s / simulated_year²`; lower is better. EDP is reported only. It does not enter candidate prediction, candidate ranking, the TTS/ETS objective, or final selection. If Slurm energy cannot be attributed to a Lucia chunk, AutoLB records `N/A` and continues normally.
+
+EDP complements SYPD and CHSY because it uses measured joules and delay together. It is not equivalent to CHSY: `CHSY × (24 / SYPD)` is a core-hour-delay proxy, not electrical energy. Slurm's `ConsumedEnergyRaw` is useful only when its energy scope is known; SchedMD notes that it reflects a job's real energy consumption only for exclusive allocations.
+
+Raw EDP compares the operational cost of advancing a simulated year, but different resolutions or scientific configurations are not equivalent workloads. To compare optimization benefit across independent experiments, use a fixed measured baseline in each experiment and calculate `EDP_baseline / EDP_candidate`. AutoLB does not yet choose or store such a baseline automatically.
+
+Sources: [Laros et al., *Energy Delay Product*](https://doi.org/10.1007/978-1-4471-4492-2_8); [Patrou et al., speedup-energy-delay for HPC](https://arxiv.org/html/2505.21758v1); [Slurm `sacct` energy fields](https://slurm.schedmd.com/sacct.html).
+
 ## 3. Component scalability models
 
 For each balanced component, AutoLB fits:

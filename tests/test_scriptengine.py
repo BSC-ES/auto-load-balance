@@ -23,6 +23,7 @@ from src.scriptengine.configs import (
 from src.scriptengine.graph import render_graph
 from src.scriptengine.options import ScriptEngineOptions
 from src.scriptengine.orchestrator import ScriptEngineOrchestrator, _default_state_path, build_initial_jobs
+from src.scriptengine.runner import ScriptEngineRunner
 from src.scriptengine.post import LuciaProcessor
 from src.scriptengine.remote import parse_sacct, parse_submission_id, parse_squeue_state
 from src.scriptengine.state import create_state, ready_jobs, transition
@@ -256,6 +257,23 @@ def test_lucia_discovers_all_completed_chunks():
     )
     processor = LuciaProcessor(ROOT, config, FakeRemote(), CONFIG_PATH)
     assert processor._chunks(task) == [1, 3]
+
+
+def test_slurm_energy_accounting_is_optional():
+    class FakeRemote:
+        def run(self, _command, **_kwargs):
+            return SimpleNamespace(ok=True, stdout="123|3600|3600\n", stderr="")
+
+    config = ConfigManager.load_config(CONFIG_PATH)
+    runner = ScriptEngineRunner(ROOT, config, config.scriptengine, remote=FakeRemote())
+
+    assert runner._slurm_accounting("123") == {
+        "status": "available",
+        "job_id": "123",
+        "elapsed_seconds": 3600.0,
+        "energy_joules": 3600.0,
+        "source": "slurm_sacct",
+    }
 
 
 def test_operational_overrides_have_safe_defaults_and_validation():

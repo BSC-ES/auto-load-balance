@@ -35,6 +35,21 @@ fi
 MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config/ecearth3-as3.yml")
 module load ${MODULE_LIST}
 
+edp_args=(--edp-unavailable-reason "Slurm job ID not available")
+if (( NCHUNKS == 1 )); then
+    accounting_remote="${HPCROOTDIR}/${SDATE}/${MEMBER}/runtime_${SIM_TASKTYPE}/autolb-slurm-accounting"
+    accounting_local="${AUTOLBWORKFLOWDIR}/out/logs/${PHASE}/slurm_${ITERATION}_${INSTANCE}.txt"
+    mkdir -p "$(dirname "${accounting_local}")"
+    if rsync --archive --compress "${HPCUSER}@${HPCHOST}:${accounting_remote}" "${accounting_local}" 2>/dev/null; then
+        slurm_job_id=$(sed -n 's/^job_id=//p' "${accounting_local}" | tail -1)
+        if [[ "${slurm_job_id}" =~ ^[0-9]+$ ]]; then
+            edp_args=(--slurm-job-id "${slurm_job_id}" --slurm-host "${HPCHOST}" --slurm-user "${HPCUSER}")
+        fi
+    fi
+else
+    edp_args=(--edp-unavailable-reason "one Slurm job may span multiple Lucia chunks")
+fi
+
 for ((chunk=1; chunk<=NCHUNKS; chunk++)); do
     target="${AUTOLBWORKFLOWDIR}/out/logs/${PHASE}/lucia_logs_${ITERATION}_${INSTANCE}_${chunk}"
     remote="${HPCROOTDIR}/${SDATE}/${MEMBER}/runtime_${SIM_TASKTYPE}/log/$(printf %03d "${chunk}")/"
@@ -56,7 +71,8 @@ for ((chunk=1; chunk<=NCHUNKS; chunk++)); do
         --packing "${PACKING}" \
         --table "${target}/lucia_lite_results/table.csv" \
         --dataset "${AUTOLBWORKFLOWDIR}/out/measurements.csv" \
-        --phase "${PHASE}" --iteration "${ITERATION}" --member "${INSTANCE}" --chunk "${chunk}"
+        --phase "${PHASE}" --iteration "${ITERATION}" --member "${INSTANCE}" --chunk "${chunk}" \
+        "${edp_args[@]}"
     if [[ "${PHASE}" == "balancing" ]]; then
         python -m src.cli.validate_predictions_autosubmit \
             --candidates "${AUTOLBWORKFLOWDIR}/out/candidates_${ITERATION}.yml" \

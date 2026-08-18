@@ -10,6 +10,7 @@ import yaml
 
 from ..config.cases import CASE_NAMES, resolve_case
 from ..metrics.prediction_validation import validate_predictions
+from ..metrics.edp import EDP_POLICY, EDP_UNIT, aggregate_edp, edp_value
 from .run_load_balancer_autosubmit import (
     fit_models,
     measured_component_balance,
@@ -112,8 +113,39 @@ def aggregate_simulation_rows(rows: list[dict[str, str]]) -> list[dict[str, str]
             values = [float(item[metric]) for item in group if item.get(metric) not in (None, "")]
             if values:
                 row[metric] = str(float(fmean(values)))
+        if row["component_name"].lower() == "coupled":
+            row.update(aggregate_edp(group))
         aggregated.append(row)
     return aggregated
+
+
+def edp_report(coupled: list[dict[str, str]], selected: dict[str, str]) -> dict:
+    available = [row for row in coupled if edp_value(row) is not None]
+    selected_value = edp_value(selected)
+    return {
+        "metric": "specific energy-delay product",
+        "unit": EDP_UNIT,
+        "selection_use": EDP_POLICY,
+        "available": bool(available),
+        "measured_samples_available": len(available),
+        "measured_samples_total": len(coupled),
+        "selected_measured": {
+            "value": selected_value,
+            "status": selected.get("edp_status", "N/A: Slurm energy unavailable"),
+            "energy_joules_per_simulated_year": (
+                float(selected["energy_joules_per_simulated_year"])
+                if selected_value is not None else None
+            ),
+            "delay_seconds_per_simulated_year": (
+                float(selected["delay_seconds_per_simulated_year"])
+                if selected_value is not None else None
+            ),
+        },
+        "unavailable_statuses": sorted({
+            row.get("edp_status", "N/A: Slurm energy unavailable")
+            for row in coupled if edp_value(row) is None
+        }),
+    }
 
 
 def main() -> None:
@@ -206,6 +238,7 @@ def main() -> None:
         "load_distribution": str(load_distribution),
         "prediction_validation": prediction_validation,
         "prediction_quality": prediction_quality,
+        "energy_delay_product": edp_report(coupled, best),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(yaml.safe_dump(report, sort_keys=False), encoding="utf8")

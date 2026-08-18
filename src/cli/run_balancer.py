@@ -10,6 +10,7 @@ import yaml
 
 from ..config.cases import CASE_NAMES, resolve_case
 from ..metrics.dataset import canonical_component
+from ..metrics.edp import EDP_POLICY, EDP_UNIT, edp_value
 from .run_load_balancer_autosubmit import (
     component_cost,
     full_physical_rank_bounds,
@@ -112,6 +113,11 @@ def main() -> None:
             "sample": list(sample_key(best)),
             "coupled_sypd": float(best["sypd"]),
             "coupled_chsy": float(best["chsy"]),
+            "energy_delay_product": {
+                "value": edp_value(best),
+                "status": best.get("edp_status", "N/A: Slurm energy unavailable"),
+                "unit": EDP_UNIT,
+            },
             "component_ranks": {component: int(row["nproc"]) for component, row in best_components.items()},
             "component_sypd": {component: float(row["sypd"]) for component, row in best_components.items()},
             "component_balance_ratio": component_balance.get(sample_key(best), 0.0),
@@ -119,6 +125,11 @@ def main() -> None:
             "balance_target_met": sample_key(best) in component_balance and component_balance[sample_key(best)] >= config.balancing.balance_target_sypd_ratio,
         },
         "measured_balance_converged": bool(eligible) if balance_enforced else None,
+        "energy_delay_product": {
+            "unit": EDP_UNIT,
+            "selection_use": EDP_POLICY,
+            "available": any(edp_value(row) is not None for row in coupled),
+        },
         "candidates": proposed,
     }
     args.output_dir.mkdir(parents=True, exist_ok=True)

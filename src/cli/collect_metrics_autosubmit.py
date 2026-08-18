@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -9,6 +10,7 @@ import yaml
 from ..config.cases import CASE_NAMES, CaseName, resolve_case
 from ..config.config_manager import ConfigManager
 from ..metrics.dataset import append_table, canonical_component
+from ..metrics.edp import edp_metadata, parse_slurm_energy
 
 
 def parse_args() -> argparse.Namespace:
@@ -22,7 +24,43 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--iteration", type=int, required=True)
     parser.add_argument("--member", type=int, required=True)
     parser.add_argument("--chunk", type=int, required=True)
+    parser.add_argument("--slurm-job-id", default="")
+    parser.add_argument("--slurm-host", default="")
+    parser.add_argument("--slurm-user", default="")
+    parser.add_argument("--edp-unavailable-reason", default="")
     return parser.parse_args()
+
+
+def coupled_sypd(table: Path) -> str | None:
+    with table.open(newline="", encoding="utf8") as stream:
+        for row in csv.DictReader(stream):
+            if canonical_component(row.get("component_name", "")) == "coupled":
+                return row.get("sypd")
+    return None
+
+
+def slurm_edp(args: argparse.Namespace) -> dict[str, str]:
+    if args.edp_unavailable_reason:
+        return edp_metadata(None, None, args.edp_unavailable_reason)
+    if not args.slurm_job_id:
+        return edp_metadata(None, None, "Slurm job ID not provided")
+    if not str(args.slurm_job_id).isdigit():
+        return edp_metadata(None, None, "invalid Slurm job ID")
+    command = [
+        "sacct", "-X", "-n", "-P", "-j", str(args.slurm_job_id),
+        "--format=JobIDRaw,ElapsedRaw,ConsumedEnergyRaw",
+    ]
+    if args.slurm_host:
+        target = f"{args.slurm_user}@{args.slurm_host}" if args.slurm_user else args.slurm_host
+        command = ["ssh", target, " ".join(command)]
+    try:
+        result = subprocess.run(command, text=True, capture_output=True, check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return edp_metadata(None, None, "Slurm accounting query failed")
+    if result.returncode:
+        return edp_metadata(None, None, "Slurm accounting query failed")
+    energy = parse_slurm_energy(result.stdout, str(args.slurm_job_id))
+    return edp_metadata(coupled_sypd(args.table), energy, "Slurm energy unavailable")
 
 
 def validate_table(table: Path, packing: Path, config_path: Path, case: CaseName = "ece4-as4") -> None:
@@ -71,7 +109,7 @@ def main() -> None:
         "member": args.member,
         "chunk": args.chunk,
         "packing": args.packing,
-    })
+    }, coupled_metadata=slurm_edp(args))
     print(f"Accumulated {rows} Lucia rows in {args.dataset}")
 
 
