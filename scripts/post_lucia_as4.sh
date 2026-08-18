@@ -11,6 +11,8 @@ ROOTDIR=%CURRENT_ROOTDIR%
 TASKTYPE="${TASKTYPE:-%TASKTYPE%}"
 PACKING=%AUTOLB_PACKING%
 AUTOLBWORKFLOWDIR="${ROOTDIR}/auto_lb_workflow"
+CONFIG_PATH="${AUTOLBWORKFLOWDIR}/out/autosubmit/config.yml"
+[[ -r "${CONFIG_PATH}" ]] || CONFIG_PATH="${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml"
 cd "${AUTOLBWORKFLOWDIR}"
 
 if [[ "${TASKTYPE}" =~ ^POST_LUCIA_SCALABILITY_([0-9]+)$ ]]; then
@@ -27,8 +29,28 @@ else
 fi
 
 SIM_TASKTYPE="${TASKTYPE/POST_LUCIA_/SIM_}"
-MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml")
+MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${CONFIG_PATH}")
 module load ${MODULE_LIST}
+
+status_remote="${HPCROOTDIR}/${SDATE}/${MEMBER}/runtime_${SIM_TASKTYPE}/autolb-simulation-status"
+status_local="${AUTOLBWORKFLOWDIR}/out/logs/${PHASE}/status_${ITERATION}_${INSTANCE}.txt"
+mkdir -p "$(dirname "${status_local}")"
+if rsync --archive --compress "${HPCUSER}@${HPCHOST}:${status_remote}" "${status_local}" 2>/dev/null \
+    && grep -qv '^exit_code=0$' "${status_local}"; then
+    python - "${AUTOLBWORKFLOWDIR}/out/skipped_simulations.yml" "${SIM_TASKTYPE}" "${PHASE}" "${ITERATION}" "${INSTANCE}" "${status_local}" <<'PY'
+from pathlib import Path
+import sys
+import yaml
+path = Path(sys.argv[1])
+task, phase, iteration, member, status = sys.argv[2:]
+entries = yaml.safe_load(path.read_text()) if path.exists() else []
+entries = [entry for entry in entries if entry.get("task") != task]
+entries.append({"task": task, "phase": phase, "iteration": int(iteration), "member": int(member), "status_file": status})
+path.write_text(yaml.safe_dump(entries, sort_keys=False))
+PY
+    echo "Skipping failed AutoLB scalability simulation ${SIM_TASKTYPE}; status: $(tr "\n" " " < "${status_local}")" >&2
+    exit 0
+fi
 
 edp_args=(--edp-unavailable-reason "Slurm job ID not available")
 if (( NCHUNKS == 1 )); then

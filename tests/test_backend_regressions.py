@@ -68,7 +68,10 @@ def test_case_entrypoints_select_the_matching_profile():
         text = (ROOT / "scripts" / name).read_text()
         assert f"config/{profile}.yml" in text
         assert f"--case {profile.replace('ecearth', 'ece').replace('-autosubmit3', '-as3').replace('-autosubmit4', '-as4')}" in text
-        assert "config.yml" not in text
+        if name.endswith("_as4.sh"):
+            assert "out/autosubmit/config.yml" in text
+        else:
+            assert "config.yml" not in text
 
 
 def test_as4_candidate_keeps_scriptengine_packing():

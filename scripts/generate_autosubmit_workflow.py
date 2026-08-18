@@ -148,6 +148,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
     jobs["SYNCHRONIZE"]["FILE"] = synchronize_file.replace("platforms/%DEFAULT.HPCARCH%", f"platforms/{hpcarch.lower()}").replace("%DEFAULT.EXPID%_experiment.yml", "")
     output = output.resolve()
     jobs["SYNCHRONIZE"]["FILE"] = " ".join((synchronize_file.replace("platforms/%DEFAULT.HPCARCH%", f"platforms/{hpcarch.lower()}") + f" {expid}_experiment.yml").split())
+    write_yaml(output / "config.yml", yaml.safe_load(config_path.read_text(encoding="utf8")))
     packing_dir = output / "packings"
     template_dir = output / "templates"
     base_sim_template = (REPOSITORY / "scripts" / "sim_autolb.tmpl.sh").read_text(encoding="utf8")

@@ -96,12 +96,26 @@ while i < len(lines):
 Path(sys.argv[2]).write_text("".join(out))
 PYBASE
 create_config "${STARTDATE}" "${MEMBER}" "${TASKTYPE}" "${CHUNKSIZE}" "${CHUNKSIZEUNIT}" "${NUMCHUNKS}" > "${config}"
+accounting_dir="${HPCROOTDIR}/${STARTDATE}/${MEMBER}/runtime_${TASKTYPE}"
+record_simulation_status() {
+    local simulation_exit=$?
+    trap - EXIT
+    set +e
+    mkdir -p "${accounting_dir}"
+    printf 'job_id=%s\n' "${SLURM_JOB_ID:-}" > "${accounting_dir}/autolb-slurm-accounting"
+    printf 'exit_code=%s\n' "${simulation_exit}" > "${accounting_dir}/autolb-simulation-status"
+    # A single failed scalability point is recorded and intentionally omitted
+    # from fitting; balancing candidates and all other failures remain strict.
+    if (( simulation_exit != 0 )) && [[ "${TASKTYPE}" =~ ^SIM_SCALABILITY_[0-9]+$ ]]; then
+        echo "AutoLB records failed scalability task ${TASKTYPE}; post-processing will skip it." >&2
+        exit 0
+    fi
+    exit "${simulation_exit}"
+}
+# Capture setup and ScriptEngine failures alike, before Autosubmit evaluates
+# the task status.
+trap record_simulation_status EXIT
+
 se ${SE_PARAMETERS} "${base_config}" \
     "${EXPID}_${STARTDATE}_${MEMBER}_config_SIM.yml" \
     "../platforms/${CURRENT_PLATFORM}-${PLATFORM_COMPILERS}.yml" "${config}" scriptlib/main.yml
-
-# Keep the model Slurm job ID beside its runtime. Post-processing reads this
-# optional receipt and reports EDP as N/A if Slurm energy is unavailable.
-accounting_dir="${HPCROOTDIR}/${STARTDATE}/${MEMBER}/runtime_${TASKTYPE}"
-mkdir -p "${accounting_dir}"
-printf 'job_id=%s\n' "${SLURM_JOB_ID:-}" > "${accounting_dir}/autolb-slurm-accounting"

@@ -52,6 +52,7 @@ def test_generator_writes_static_graph_and_scalability_packings(tmp_path):
     assert jobs["SIM_BALANCING_1_1"]["DEPENDENCIES"] == "LOAD_BALANCE_1"
     assert jobs["FINAL_REPORT"]["DEPENDENCIES"] == "POST_LUCIA_BALANCING_2_1 POST_LUCIA_BALANCING_2_2 POST_LUCIA_BALANCING_2_3"
     assert len(manifest["instances"]) == 11
+    assert yaml.safe_load((output.parent / "config.yml").read_text()) == yaml.safe_load(CONFIG_PATH.read_text())
     assert not any(name.startswith("SIM_SCALABILITY_0") or name.startswith("SIM_BALANCING_0_") for name in jobs)
     for instance in manifest["instances"][:5]:
         packing = yaml.safe_load(Path(instance["packing"]).read_text())
@@ -66,6 +67,8 @@ def test_scalability_templates_embed_groups_and_threads(tmp_path):
     assert "%AUTOLB_OIFS_THREADS%" not in template
     assert "base64 --decode" in template
     assert "autolb-slurm-accounting" in template
+    assert "autolb-simulation-status" in template
+    assert "SIM_SCALABILITY_" in template
 
 
 def test_generator_preserves_original_sim_attributes(tmp_path):
