@@ -4,9 +4,16 @@ set -euo pipefail
 EXP_ROOTDIR="${EXP_ROOTDIR:-%CURRENT_ROOTDIR%}"
 CURRENT_PLATFORM="$(echo "${HPCARCH:-%DEFAULT.HPCARCH%}" | tr [:upper:] [:lower:])"
 PLATFORM_COMPILERS="${PLATFORM_COMPILERS:-%EXPERIMENT.PLATFORM_COMPILERS%}"
+SOURCES_BRANCH="${SOURCES_BRANCH:-%GIT.SOURCES_BRANCH%}"
 EXPID="${EXPID:-%DEFAULT.EXPID%}"
 SE_PARAMETERS="${SE_PARAMETERS:-%SCRIPTENGINE.OPTIONS%}"
 SE_ENV_VERSION="${SE_ENV_VERSION:-%SCRIPTENGINE.SE_ENV_VERSION%}"
+
+# Match the upstream remote-setup template: the ScriptEngine conda
+# environment is selected from the EC-Earth branch and MPI implementation.
+if [[ -z "${SE_ENV_VERSION}" || "${SE_ENV_VERSION}" == "%SCRIPTENGINE.SE_ENV_VERSION%" ]]; then
+    SE_ENV_VERSION="${SOURCES_BRANCH}_${PLATFORM_COMPILERS#*+}"
+fi
 TASKTYPE="${TASKTYPE:-%TASKTYPE%}"
 STARTDATE="${STARTDATE:-%SDATE%}"
 CHUNKSIZEUNIT="${CHUNKSIZEUNIT:-%EXPERIMENT.CHUNKSIZEUNIT%}"
@@ -116,6 +123,10 @@ record_simulation_status() {
 # the task status.
 trap record_simulation_status EXIT
 
+# Autosubmit adds a tailer that can mask a backgrounded ScriptEngine failure
+# with a later successful wait. Preserve the actual ScriptEngine status first.
+simulation_status=0
 se ${SE_PARAMETERS} "${base_config}" \
     "${EXPID}_${STARTDATE}_${MEMBER}_config_SIM.yml" \
-    "../platforms/${CURRENT_PLATFORM}-${PLATFORM_COMPILERS}.yml" "${config}" scriptlib/main.yml
+    "../platforms/${CURRENT_PLATFORM}-${PLATFORM_COMPILERS}.yml" "${config}" scriptlib/main.yml || simulation_status=$?
+exit "${simulation_status}"

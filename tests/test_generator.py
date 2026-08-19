@@ -70,6 +70,10 @@ def test_scalability_templates_embed_groups_and_threads(tmp_path):
     assert "autolb-simulation-status" in template
     assert "lpjg: 1" in template
     assert "SIM_SCALABILITY_" in template
+    assert 'SOURCES_BRANCH="${SOURCES_BRANCH:-%GIT.SOURCES_BRANCH%}"' in template
+    assert 'SE_ENV_VERSION="${SOURCES_BRANCH}_${PLATFORM_COMPILERS#*+}"' in template
+    assert "simulation_status=0" in template
+    assert 'exit "${simulation_status}"' in template
 
 
 def test_generator_preserves_original_sim_attributes(tmp_path):
