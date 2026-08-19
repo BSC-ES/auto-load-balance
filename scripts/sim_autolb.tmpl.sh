@@ -34,7 +34,7 @@ fi
 
 create_config() {
     local startdate=$1 member=$2 tasktype=$3 chunksize=$4 chunksizeunit=$5 nchunks=$6
-    local frequency enddate
+    local frequency enddate saveic_start
     case "${chunksizeunit}" in
         month) frequency=MONTHLY ;;
         day) frequency=DAILY ;;
@@ -42,7 +42,11 @@ create_config() {
         *) echo "Unsupported chunk unit: ${chunksizeunit}" >&2; return 2 ;;
     esac
     enddate=$(date -u -d "${startdate} + $(( nchunks * chunksize )) ${chunksizeunit}" +%Y%m%d)
-    printf '%b\n' "- base.context:\n    experiment:\n      base_dir: '\173\173se.cli.cwd\175\175/../..'\n      run_dir: '\173\173scratch\175\175/${startdate}/${member}/runtime_${tasktype}'\n      schedule:\n        all: !rrule >\n          DTSTART:${startdate}\n          RRULE:FREQ=${frequency};UNTIL=${enddate};INTERVAL=${chunksize}\n        nlegs: 1\n    job:\n      cores_per_task:\n        oifs: %AUTOLB_OIFS_THREADS%\n        nemo: 1\n        xios: 1\n        rnfm: 1\n        lpjg: 1\n      oifs:\n        omp_num_threads: %AUTOLB_OIFS_THREADS%\n        omp_stacksize: \"64M\"\n      groups: ${AUTOLB_GROUPS}"
+    saveic_start="${startdate:0:4}-${startdate:4:2}-${startdate:6:2} 00:00:00"
+    # ScriptEngine resets stocklist_ts to null before rendering NEMO, even when
+    # SaveIC is disabled. A start-only schedule yields its valid zero-filled list
+    # without producing an IC during this leg.
+    printf '%b\n' "- base.context:\n    experiment:\n      base_dir: '\173\173se.cli.cwd\175\175/../..'\n      run_dir: '\173\173scratch\175\175/${startdate}/${member}/runtime_${tasktype}'\n      schedule:\n        all: !rrule >\n          DTSTART:${startdate}\n          RRULE:FREQ=${frequency};UNTIL=${enddate};INTERVAL=${chunksize}\n        nlegs: 1\n      saveic:\n        activate: true\n        schedule:\n          - ${saveic_start}\n    job:\n      cores_per_task:\n        oifs: %AUTOLB_OIFS_THREADS%\n        nemo: 1\n        xios: 1\n        rnfm: 1\n        lpjg: 1\n      oifs:\n        omp_num_threads: %AUTOLB_OIFS_THREADS%\n        omp_stacksize: \"64M\"\n      groups: ${AUTOLB_GROUPS}"
 }
 
 cd "${EXP_ROOTDIR}"

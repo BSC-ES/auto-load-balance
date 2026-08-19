@@ -74,6 +74,7 @@ def test_scalability_templates_embed_groups_and_threads(tmp_path):
     assert 'SE_ENV_VERSION="${SOURCES_BRANCH}_${PLATFORM_COMPILERS#*+}"' in template
     assert "simulation_status=0" in template
     assert 'exit "${simulation_status}"' in template
+    assert 'saveic:\\n        activate: true' in template
 
 
 def test_generator_preserves_original_sim_attributes(tmp_path):
