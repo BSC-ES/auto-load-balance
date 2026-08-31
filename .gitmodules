@@ -1,6 +1,3 @@
-[submodule "prediction-script"]
-	path = deps/prediction-script
-	url = https://gitlab.earth.bsc.es/ces/hpc-for-es-team/auto_lb_prediction_script.git
 [submodule "lucia-lite"]
 	path = deps/lucia-lite
 	url = https://gitlab.earth.bsc.es/ces/hpc-for-es-team/lucia-lite.git

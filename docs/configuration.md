@@ -45,6 +45,9 @@ configuration:
   oifs:
     omp_num_threads: 4
 
+component_nthreads:
+  OpenIFS: 4
+
 platform:
   cores_per_node: 112
 
@@ -105,6 +108,21 @@ The profile must reflect the components that the selected integration and Lucia 
 ## EC-Earth 4 threading and node packing
 
 These keys apply to `ece4-as4` and `ece4-scriptengine`. `configuration` and `packing_rules` are absent from the raw-MPI EC-Earth 3 profile.
+
+### `component_nthreads`
+
+**Type:** mapping of Lucia component names to positive integer thread counts.
+
+This metadata is passed to Lucia Lite with `--component-nthreads`. Keys must match
+the component names reported by the input logs (for example, `OpenIFS` or
+`oceanx`), rather than AutoLB's internal component aliases. Components not listed
+here default to one thread.
+
+```yaml
+component_nthreads:
+  OpenIFS: 4
+  oceanx: 1
+```
 
 ### `configuration.oifs.omp_num_threads`
 

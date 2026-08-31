@@ -99,6 +99,10 @@ function post_process_lucia_lite_logs() {
     # Extract values from the selected case configuration
     config_file="${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml"
     toy_model=false
+    LUCIA_COMPONENT_NTHREADS=()
+    while IFS= read -r value; do
+        [[ -n "${value}" ]] && LUCIA_COMPONENT_NTHREADS+=("${value}")
+    done < <(python -c 'import sys, yaml; data = yaml.safe_load(open(sys.argv[1])) or {}; values = data.get("component_nthreads", {}) or {}; print("\n".join(f"{component}={threads}" for component, threads in values.items()))' "${config_file}")
     if [ "$toy_model" == "true" ] || [ "$toy_model" == "True" ]; then
         inidata_target_dir=$lucia_target_dir/../inidata_${ci}_${member_n}
         mkdir --parents "${inidata_target_dir}"
@@ -143,10 +147,13 @@ function post_process_lucia_lite_logs() {
             done
             # fi
         fi
-        args=" --data_path ${out_path} ${method} ${ignore_init_ts} ${ignore_end_ts} ${num_ts_print} --components_to_ignore ${components_to_ignore} --toy_model ${toy_model}"
+        lucia_args=(--data_path "${out_path}" "${method}" "${ignore_init_ts}" "${ignore_end_ts}" "${num_ts_print}" --components_to_ignore "${components_to_ignore}" --toy_model "${toy_model}")
+        if ((${#LUCIA_COMPONENT_NTHREADS[@]})); then
+            lucia_args+=(--component-nthreads "${LUCIA_COMPONENT_NTHREADS[@]}")
+        fi
         echo "Starting lucia_lite analysis"
         echo $(which python)
-        python ${lucia_script_file} ${args} > ${lucia_log}
+        python "${lucia_script_file}" "${lucia_args[@]}" > "${lucia_log}"
         cd ${ROOTDIR}
     else
         echo "No Lucia logs found in ${lucia_target_dir}"

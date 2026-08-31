@@ -58,6 +58,27 @@ class LuciaProcessor:
             raise PostProcessingError(f"Lucia timeline directories are missing: {remote_root}")
         return chunks
 
+    def _lucia_command(self, log_dir: Path) -> list[str]:
+        command = [
+            sys.executable,
+            str(self.lucia),
+            "--data_path",
+            str(log_dir),
+            "average",
+            *(str(value) for value in self.options.lucia_average),
+            "--components_to_ignore",
+            "RNFMAP",
+            "--toy_model",
+            "false",
+        ]
+        if self.config.component_nthreads:
+            command.extend([
+                "--component-nthreads",
+                *(f"{component}={threads}"
+                  for component, threads in self.config.component_nthreads.items()),
+            ])
+        return command
+
     def process(
         self,
         task: ScriptEngineTask,
@@ -78,18 +99,7 @@ class LuciaProcessor:
                 self.remote.download(remote_log + "/.", log_dir)
             if not any(log_dir.glob("timeline_*.nc")):
                 raise PostProcessingError(f"Lucia timeline files are missing: {remote_log}")
-            command = [
-                sys.executable,
-                str(self.lucia),
-                "--data_path",
-                str(log_dir),
-                "average",
-                *(str(value) for value in self.options.lucia_average),
-                "--components_to_ignore",
-                "RNFMAP",
-                "--toy_model",
-                "false",
-            ]
+            command = self._lucia_command(log_dir)
             result = subprocess.run(command, cwd=log_dir, text=True, capture_output=True, check=False)
             (log_dir / "lucia_logs.out").write_text(result.stdout + result.stderr, encoding="utf8")
             if result.returncode:

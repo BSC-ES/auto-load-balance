@@ -38,6 +38,7 @@ def test_case_profiles_are_explicit_and_backend_specific():
 
     assert as4.fixed_processes == {}
     assert as4.configuration.oifs.omp_num_threads == 4
+    assert as4.component_nthreads == {"OpenIFS": 4}
     assert as4.packing_rules.layout == "heterogeneous"
     assert as4.scalability.members == 5
 

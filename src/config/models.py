@@ -149,6 +149,7 @@ class WorkflowConfig(BaseModel):
     packing_rules: PackingRules | None = None
     scalability: ScalabilityConfig
     balancing: BalancingConfig
+    component_nthreads: dict[str, int] = Field(default_factory=dict)
     fixed_processes: dict[str, int] = Field(default_factory=dict)
     env: EnvironmentConfig
     scriptengine: ScriptEngineConfig | None = None
@@ -156,6 +157,10 @@ class WorkflowConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_packing_components(self) -> "WorkflowConfig":
+        if any(not name.strip() for name in self.component_nthreads):
+            raise ValueError("component_nthreads names must be non-empty")
+        if any(value <= 0 for value in self.component_nthreads.values()):
+            raise ValueError("component_nthreads values must be positive")
         if any(value < 0 for value in self.fixed_processes.values()):
             raise ValueError("fixed_processes must be non-negative")
         fixed_names = set(self.fixed_processes)

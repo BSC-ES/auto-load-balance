@@ -53,6 +53,9 @@ def test_generator_writes_static_graph_and_scalability_packings(tmp_path):
     assert jobs["FINAL_REPORT"]["DEPENDENCIES"] == "POST_LUCIA_BALANCING_2_1 POST_LUCIA_BALANCING_2_2 POST_LUCIA_BALANCING_2_3"
     assert len(manifest["instances"]) == 11
     assert yaml.safe_load((output.parent / "config.yml").read_text()) == yaml.safe_load(CONFIG_PATH.read_text())
+    post_template = (output.parent / "templates" / "post_lucia_scalability_1.tmpl.sh").read_text()
+    assert "component_nthreads" in post_template
+    assert "--component-nthreads" in post_template
     assert not any(name.startswith("SIM_SCALABILITY_0") or name.startswith("SIM_BALANCING_0_") for name in jobs)
     for instance in manifest["instances"][:5]:
         packing = yaml.safe_load(Path(instance["packing"]).read_text())

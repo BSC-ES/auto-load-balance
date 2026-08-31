@@ -31,6 +31,14 @@ fi
 SIM_TASKTYPE="${TASKTYPE/POST_LUCIA_/SIM_}"
 MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${CONFIG_PATH}")
 module load ${MODULE_LIST}
+LUCIA_COMPONENT_NTHREADS=()
+while IFS= read -r value; do
+    [[ -n "${value}" ]] && LUCIA_COMPONENT_NTHREADS+=("${value}")
+done < <(python -c 'import sys, yaml; data = yaml.safe_load(open(sys.argv[1])) or {}; values = data.get("component_nthreads", {}) or {}; print("\n".join(f"{component}={threads}" for component, threads in values.items()))' "${CONFIG_PATH}")
+LUCIA_COMPONENT_NTHREADS_ARGS=()
+if ((${#LUCIA_COMPONENT_NTHREADS[@]})); then
+    LUCIA_COMPONENT_NTHREADS_ARGS=(--component-nthreads "${LUCIA_COMPONENT_NTHREADS[@]}")
+fi
 
 status_remote="${HPCROOTDIR}/${SDATE}/${MEMBER}/runtime_${SIM_TASKTYPE}/autolb-simulation-status"
 status_local="${AUTOLBWORKFLOWDIR}/out/logs/${PHASE}/status_${ITERATION}_${INSTANCE}.txt"
@@ -81,6 +89,7 @@ for ((chunk=1; chunk<=NCHUNKS; chunk++)); do
         cd "${target}"
         python "${AUTOLBWORKFLOWDIR}/deps/lucia-lite/lucia_lite_v2.py" \
             --data_path "${target}" average 30 30 128 --components_to_ignore RNFMAP --toy_model false \
+            "${LUCIA_COMPONENT_NTHREADS_ARGS[@]}" \
             > lucia_logs.out
     )
     python -m src.cli.collect_metrics_autosubmit \

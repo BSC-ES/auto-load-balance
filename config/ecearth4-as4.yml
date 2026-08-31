@@ -14,6 +14,10 @@ configuration:
   oifs:
     omp_num_threads: 4
 
+# Lucia component names and external OpenMP thread counts.
+component_nthreads:
+  OpenIFS: 4
+
 # MareNostrum 5 platform configuration
 platform:
   cores_per_node: 112
