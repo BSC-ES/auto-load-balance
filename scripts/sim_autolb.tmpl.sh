@@ -110,7 +110,7 @@ create_config "${STARTDATE}" "${MEMBER}" "${TASKTYPE}" "${CHUNKSIZE}" "${CHUNKSI
 accounting_dir="${HPCROOTDIR}/${STARTDATE}/${MEMBER}/runtime_${TASKTYPE}"
 record_simulation_status() {
     local simulation_exit=$?
-    trap - EXIT
+    local autosubmit_exit=${simulation_exit}
     set +e
     mkdir -p "${accounting_dir}"
     printf 'job_id=%s\n' "${SLURM_JOB_ID:-}" > "${accounting_dir}/autolb-slurm-accounting"
@@ -119,9 +119,18 @@ record_simulation_status() {
     # from fitting; balancing candidates and all other failures remain strict.
     if (( simulation_exit != 0 )) && [[ "${TASKTYPE}" =~ ^SIM_SCALABILITY_[0-9]+$ ]]; then
         echo "AutoLB records failed scalability task ${TASKTYPE}; post-processing will skip it." >&2
-        exit 0
+        autosubmit_exit=0
     fi
-    exit "${simulation_exit}"
+    # Keep Autosubmit's own EXIT handler active so it writes the COMPLETED or
+    # FAILED marker used by its scheduler monitor. The accounting file above
+    # still preserves the real ScriptEngine exit code for AutoLB post-processing.
+    if declare -F as_exit_handler >/dev/null 2>&1; then
+        AS_EXIT_CODE=${autosubmit_exit}
+        as_exit_handler
+    else
+        trap - EXIT
+        exit "${autosubmit_exit}"
+    fi
 }
 # Capture setup and ScriptEngine failures alike, before Autosubmit evaluates
 # the task status.
