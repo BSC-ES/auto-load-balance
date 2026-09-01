@@ -168,7 +168,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         encoded_groups = base64.b64encode(groups.encode()).decode()
         template_path = template_dir / f"{task.lower()}.tmpl.sh"
         template_path.parent.mkdir(parents=True, exist_ok=True)
-        rendered = base_sim_template.replace('AUTOLB_GROUPS="%AUTOLB_GROUPS%"', f'AUTOLB_GROUPS="$(printf %s {encoded_groups} | base64 --decode)"').replace('%AUTOLB_OIFS_THREADS%', str(config.configuration.oifs.omp_num_threads))
+        rendered = base_sim_template.replace('AUTOLB_GROUPS="%AUTOLB_GROUPS%"', f'AUTOLB_GROUPS="$(printf %s {encoded_groups} | base64 --decode)"').replace('%AUTOLB_OIFS_THREADS%', str(config.threads_for("oifs")))
         template_path.write_text(rendered, encoding="utf8")
         job_template = f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh"
         jobs[task] = merge_job(
@@ -217,7 +217,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
             packing_path = packing_dir / f"balancing_{iteration}_{member}.yml"
             template_path = template_dir / f"{task.lower()}.tmpl.sh"
             template_path.write_text(
-                base_sim_template.replace("%AUTOLB_OIFS_THREADS%", str(config.configuration.oifs.omp_num_threads)),
+                base_sim_template.replace("%AUTOLB_OIFS_THREADS%", str(config.threads_for("oifs"))),
                 encoding="utf8",
             )
             jobs[task] = merge_job(

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..cli.collect_metrics_autosubmit import validate_table
-from ..metrics.dataset import append_table, canonical_component
+from ..metrics.dataset import append_table, canonical_component, lucia_component_name
 from ..metrics.edp import edp_metadata, slurm_energy_from_mapping
 from ..config.models import WorkflowConfig
 from .configs import ScriptEngineTask
@@ -74,7 +74,7 @@ class LuciaProcessor:
         if self.config.component_nthreads:
             command.extend([
                 "--component-nthreads",
-                *(f"{component}={threads}"
+                *(f"{lucia_component_name(component)}={threads}"
                   for component, threads in self.config.component_nthreads.items()),
             ])
         return command

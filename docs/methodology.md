@@ -134,7 +134,7 @@ The procedure is:
 4. test transfer sizes `1` and `local_refinement_steps`;
 5. pass the resulting rank maps through the normal packing and spacing filters.
 
-Transfers preserve the resource quantum. For EC-Earth 4, an OIFS rank costs `omp_num_threads` cores and a NEMO rank costs one core. The transfer therefore uses the least common multiple of the two component costs: for four OIFS threads, one transfer unit adds one OIFS rank and removes four NEMO ranks, or the reverse. EC-Earth 3 uses one core per rank.
+Transfers preserve the resource quantum. For EC-Earth 4, a component rank costs `component_nthreads[component]` cores, with unspecified components using one core. The transfer therefore uses the least common multiple of the component costs: for four OIFS threads and one NEMO thread, one transfer unit adds one OIFS rank and removes four NEMO ranks, or the reverse. EC-Earth 3 uses one core per rank.
 
 `local_refinement_steps` is a second transfer size, not the number of intermediate steps to test. A value of `5` therefore tests one transfer unit and a five-unit transfer. The strategy does not perform an exhaustive line search. Candidates record `strategy: local_refinement` and the measured iteration/member used as `refinement_source`.
 

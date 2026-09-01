@@ -48,9 +48,7 @@ SampleKey = tuple[str, str, str, str]
 def component_cost(config, component: str, case: CaseName) -> int:
     if case == "ece3-as3":
         return 1
-    if config.configuration is None:
-        raise ValueError(f"case {case} requires configuration.oifs")
-    return config.configuration.oifs.omp_num_threads if component == "oifs" else 1
+    return config.threads_for(component)
 
 
 def raw_max_rank(config) -> int:

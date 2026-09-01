@@ -26,9 +26,10 @@ AutoLB uses these terms consistently:
 For the shipped EC-Earth 4 profiles:
 
 ```text
-oifs cores = oifs MPI ranks × configuration.oifs.omp_num_threads
-nemo cores = nemo MPI ranks
+component cores = component MPI ranks × component_nthreads[component]
 ```
+
+Unspecified components use one thread per MPI rank.
 
 Every candidate must fit all declared fixed components and reserved cores into its requested nodes. Do not use core counts where a field expects ranks.
 
@@ -41,12 +42,8 @@ components:
   balanced: [oifs, nemo]
   unbalanced: [rnfm, xios]
 
-configuration:
-  oifs:
-    omp_num_threads: 4
-
 component_nthreads:
-  OpenIFS: 4
+  oifs: 4
 
 platform:
   cores_per_node: 112
@@ -107,34 +104,27 @@ The profile must reflect the components that the selected integration and Lucia 
 
 ## EC-Earth 4 threading and node packing
 
-These keys apply to `ece4-as4` and `ece4-scriptengine`. `configuration` and `packing_rules` are absent from the raw-MPI EC-Earth 3 profile.
+These keys apply to `ece4-as4` and `ece4-scriptengine`. `packing_rules` is absent from the raw-MPI EC-Earth 3 profile.
 
 ### `component_nthreads`
 
-**Type:** mapping of Lucia component names to positive integer thread counts.
+**Type:** mapping of declared AutoLB component names to positive integer thread counts.
 
-This metadata is passed to Lucia Lite with `--component-nthreads`. Keys must match
-the component names reported by the input logs (for example, `OpenIFS` or
-`oceanx`), rather than AutoLB's internal component aliases. Components not listed
-here default to one thread.
+Keys must be the same names used in `components.balanced` or
+`components.unbalanced`. Components not listed here default to one thread. The
+value is used for core accounting, generated EC-Earth 4 launch settings, and
+Lucia validation. AutoLB translates canonical names to Lucia's reported names
+when invoking Lucia (for example, `oifs` becomes `OpenIFS` and `nemo` becomes
+`oceanx`).
 
 ```yaml
 component_nthreads:
-  OpenIFS: 4
-  oceanx: 1
+  oifs: 4
+  nemo: 1
 ```
 
-### `configuration.oifs.omp_num_threads`
-
-**Type:** positive integer.
-
-**Unit:** OpenMP threads per OIFS MPI rank.
-
-**Shipped value:** `4`.
-
-This value controls OIFS core accounting and is written into AutoLB's generated EC-Earth 4 launch configuration. It must match the OpenIFS/OpenMP setup you intend to benchmark. Increasing it reduces the number of OIFS ranks that fit in a fixed node allocation.
-
-This key is absent from `ecearth3-as3.yml`: the current EC-Earth 3 adapter uses one core per MPI rank.
+This key is optional for `ecearth3-as3`, whose current adapter uses one core per
+MPI rank.
 
 ### `platform.cores_per_node`
 
@@ -166,7 +156,7 @@ packing_rules:
 | `per_node` | mapping of component → non-negative ranks, except `idle` | Fixed allocation applied on every node. `idle` is reserved **cores**, not MPI ranks. |
 | `once` | mapping of component → non-negative ranks | Fixed allocation placed once across the node allocation. `idle` is not allowed here. |
 
-The maps may refer to declared components and the special names `idle` and `oasis`. Balanced components may not appear in either map because AutoLB changes their ranks. OIFS counts, if applicable, consume `omp_num_threads` cores per rank; the shipped fixed components consume one core per rank.
+The maps may refer to declared components and the special names `idle` and `oasis`. Balanced components may not appear in either map because AutoLB changes their ranks. Component counts consume `component_nthreads[component]` cores per rank; unspecified components consume one core per rank.
 
 In the shipped example, each node reserves one XIOS rank and one unused core, while one RNFM rank is placed once. The remaining capacity is distributed between OIFS and NEMO. A packing is rejected if these rules cannot fit.
 

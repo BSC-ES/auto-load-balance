@@ -78,7 +78,7 @@ Use the mode-specific guide for exact commands and monitoring.
 The profiles in `config/` are validated strictly: unknown keys are rejected and several cross-field constraints are enforced. The important relationships are:
 
 - one MPI rank is one process;
-- OIFS core use is `oifs MPI ranks × omp_num_threads` in EC-Earth 4 profiles;
+- component core use is `MPI ranks × component_nthreads[component]` in EC-Earth 4 profiles;
 - node capacity includes balanced and fixed/unbalanced components plus reserved idle cores;
 - `ets` must be `auto` or exactly `1 - tts`;
 - the final selected configuration is measured, not predicted.

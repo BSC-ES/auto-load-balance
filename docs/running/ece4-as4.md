@@ -22,8 +22,7 @@ $EDITOR config/ecearth4-as4.yml
 
 Check, in particular:
 
-- OIFS threads in `configuration.oifs.omp_num_threads`;
-- Lucia component names and thread counts in `component_nthreads`;
+- component thread counts in `component_nthreads`, using the same names as `components`;
 - node capacity and fixed XIOS/RNFM placement;
 - scalability node range and number of layouts;
 - balancing members, iterations, TTS/ETS preference, and module list.

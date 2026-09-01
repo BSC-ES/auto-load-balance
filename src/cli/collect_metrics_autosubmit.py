@@ -77,7 +77,7 @@ def validate_table(table: Path, packing: Path, config_path: Path, case: CaseName
         nproc = int(row["nproc"])
         nthreads = int(row["nthreads"])
         ncores = int(row["ncores"])
-        expected_threads = 1 if case == "ece3-as3" else config.configuration.oifs.omp_num_threads if component == "oifs" else 1
+        expected_threads = 1 if case == "ece3-as3" else config.threads_for(component)
         if nthreads != expected_threads or ncores != nproc * nthreads:
             raise ValueError(f"Lucia accounting mismatch for {component}: {row}")
         if nproc == expected[component]:

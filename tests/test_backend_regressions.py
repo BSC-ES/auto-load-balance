@@ -37,12 +37,13 @@ def test_case_profiles_are_explicit_and_backend_specific():
     as3 = ConfigManager.load_config(AS3_CONFIG_PATH)
 
     assert as4.fixed_processes == {}
-    assert as4.configuration.oifs.omp_num_threads == 4
-    assert as4.component_nthreads == {"OpenIFS": 4}
+    assert as4.component_nthreads == {"oifs": 4}
+    assert as4.threads_for("oifs") == 4
+    assert as4.threads_for("nemo") == 1
     assert as4.packing_rules.layout == "heterogeneous"
     assert as4.scalability.members == 5
 
-    assert as3.configuration is None
+    assert as3.component_nthreads == {}
     assert as3.packing_rules is None
     assert as3.fixed_processes == {"xios": 10, "rnfm": 1}
     assert as3.scalability.members == 4

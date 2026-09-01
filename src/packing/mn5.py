@@ -15,17 +15,13 @@ class PackingError(ValueError):
 
 
 def _packing_rules(config: WorkflowConfig):
-    if config.configuration is None or config.packing_rules is None:
-        raise PackingError("ScriptEngine packing requires configuration and packing_rules")
+    if config.packing_rules is None:
+        raise PackingError("ScriptEngine packing requires packing_rules")
     return config.packing_rules
 
 
 def _component_cost(config: WorkflowConfig, component: str) -> int:
-    if component != "oifs":
-        return 1
-    if config.configuration is None:
-        raise PackingError("ScriptEngine packing requires configuration.oifs")
-    return config.configuration.oifs.omp_num_threads
+    return config.threads_for(component)
 
 
 @dataclass(frozen=True)

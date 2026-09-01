@@ -34,7 +34,7 @@ module load ${MODULE_LIST}
 LUCIA_COMPONENT_NTHREADS=()
 while IFS= read -r value; do
     [[ -n "${value}" ]] && LUCIA_COMPONENT_NTHREADS+=("${value}")
-done < <(python -c 'import sys, yaml; data = yaml.safe_load(open(sys.argv[1])) or {}; values = data.get("component_nthreads", {}) or {}; print("\n".join(f"{component}={threads}" for component, threads in values.items()))' "${CONFIG_PATH}")
+done < <(PYTHONPATH="${AUTOLBWORKFLOWDIR}:${PYTHONPATH:-}" python -c 'import sys, yaml; from src.metrics.dataset import lucia_component_name; data = yaml.safe_load(open(sys.argv[1])) or {}; values = data.get("component_nthreads", {}) or {}; print("\n".join(f"{lucia_component_name(component)}={threads}" for component, threads in values.items()))' "${CONFIG_PATH}")
 LUCIA_COMPONENT_NTHREADS_ARGS=()
 if ((${#LUCIA_COMPONENT_NTHREADS[@]})); then
     LUCIA_COMPONENT_NTHREADS_ARGS=(--component-nthreads "${LUCIA_COMPONENT_NTHREADS[@]}")

@@ -41,6 +41,23 @@ def test_rejects_non_balanced_candidate_change():
         build_packing(config, 4, {"oifs": 50, "nemo": 100, "xios": 2})
 
 
+def test_component_threads_use_declared_names_and_reject_legacy_block(tmp_path):
+    data = yaml.safe_load((ROOT / "config" / "ecearth4-as4.yml").read_text())
+
+    data["component_nthreads"] = {"OpenIFS": 4}
+    path = tmp_path / "external-name.yml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    with pytest.raises(ConfigError, match="component_nthreads"):
+        ConfigManager.load_config(path)
+
+    data["component_nthreads"] = {"oifs": 4}
+    data["configuration"] = {"oifs": {"omp_num_threads": 4}}
+    path = tmp_path / "legacy-thread-block.yml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    with pytest.raises(ConfigError, match="configuration"):
+        ConfigManager.load_config(path)
+
+
 def test_rejects_inconsistent_ets(tmp_path):
     invalid = (ROOT / "config" / "ecearth4-as4.yml").read_text().replace("ets: auto", "ets: 0.4")
     path = tmp_path / "config.yml"

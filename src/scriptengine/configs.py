@@ -167,7 +167,7 @@ def _overlay_payload(
                 "resubmit": False,
                 "groups": task.packing.groups,
                 "oifs": {
-                    "omp_num_threads": config.configuration.oifs.omp_num_threads,
+                    "omp_num_threads": config.threads_for("oifs"),
                     "omp_stacksize": "64M",
                 },
                 "slurm": {

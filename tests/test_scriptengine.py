@@ -239,7 +239,7 @@ def test_simulations_are_submitted_concurrently():
     assert state["jobs"]["SIM_2"]["status"] == "completed"
 
 
-def test_lucia_command_passes_external_component_threads():
+def test_lucia_command_maps_component_threads_for_lucia():
     config = ConfigManager.load_config(CONFIG_PATH)
     processor = LuciaProcessor(ROOT, config, SimpleNamespace(), CONFIG_PATH)
 

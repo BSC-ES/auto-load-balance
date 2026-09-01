@@ -26,17 +26,6 @@ class ComponentsConfig(BaseModel):
         return self.balanced + self.unbalanced
 
 
-class OifsConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    omp_num_threads: int = Field(gt=0)
-
-
-class Configuration(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    oifs: OifsConfig
-
 
 class PlatformConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -144,7 +133,6 @@ class WorkflowConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     components: ComponentsConfig
-    configuration: Configuration | None = None
     platform: PlatformConfig
     packing_rules: PackingRules | None = None
     scalability: ScalabilityConfig
@@ -161,6 +149,11 @@ class WorkflowConfig(BaseModel):
             raise ValueError("component_nthreads names must be non-empty")
         if any(value <= 0 for value in self.component_nthreads.values()):
             raise ValueError("component_nthreads values must be positive")
+        unknown_threads = set(self.component_nthreads) - set(self.components.all)
+        if unknown_threads:
+            raise ValueError(
+                f"component_nthreads reference undeclared components: {sorted(unknown_threads)}"
+            )
         if any(value < 0 for value in self.fixed_processes.values()):
             raise ValueError("fixed_processes must be non-negative")
         fixed_names = set(self.fixed_processes)
@@ -182,6 +175,10 @@ class WorkflowConfig(BaseModel):
         if fixed:
             raise ValueError(f"balanced components cannot have fixed packing rules: {sorted(fixed)}")
         return self
+
+    def threads_for(self, component: str) -> int:
+        """Return the configured OpenMP threads for an AutoLB component."""
+        return self.component_nthreads.get(component, 1)
 
     @property
     def ets(self) -> float:

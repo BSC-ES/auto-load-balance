@@ -7,10 +7,17 @@ from typing import Mapping
 
 IDENTITY = ("phase", "iteration", "member", "chunk", "component_name")
 COMPONENT_ALIASES = {"openifs": "oifs", "atmifs": "oifs", "oceanx": "nemo", "rnfmap": "rnfm"}
+LUCIA_COMPONENT_NAMES = {"oifs": "OpenIFS", "nemo": "oceanx", "rnfm": "RNFMAP"}
 
 
 def canonical_component(name: str) -> str:
     return COMPONENT_ALIASES.get(name.strip().lower(), name.strip().lower())
+
+
+def lucia_component_name(name: str) -> str:
+    """Translate an AutoLB component name to Lucia's reported name."""
+    canonical = canonical_component(name)
+    return LUCIA_COMPONENT_NAMES.get(canonical, name.strip())
 
 
 def append_table(

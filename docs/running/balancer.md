@@ -24,7 +24,7 @@ nproc, sypd, chsy
 
 A full AutoLB dataset also contains `nthreads`, `ncores`, `cpl_cost`, `packing`, and Lucia timing fields. The function-fit path requires at least three distinct measured rank values for each balanced component. It also requires coupled rows to identify the best measured configuration.
 
-The current standalone balancer uses the EC-Earth 4 packing code. Give it a profile with both `configuration` and `packing_rules`, such as `config/ecearth4-as4.yml` or `config/ecearth4-scriptengine.yml`; the raw-MPI EC-Earth 3 profile is not suitable for this command.
+The current standalone balancer uses the EC-Earth 4 packing code. Give it a profile with `component_nthreads` and `packing_rules`, such as `config/ecearth4-as4.yml` or `config/ecearth4-scriptengine.yml`; the raw-MPI EC-Earth 3 profile is not suitable for this command.
 
 ## Run
 
