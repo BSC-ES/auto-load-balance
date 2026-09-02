@@ -19,6 +19,8 @@ Candidate layouts are generated from fitted performance models and then measured
 
 See [Results](results.md) for the artifacts and their interpretation.
 
+To add a previously unsupported workflow/model pair, follow [Adding an AutoLB integration](integrations.md).
+
 ## Choose an execution mode
 
 | If you have… | Use | What submits model work? |

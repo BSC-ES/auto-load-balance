@@ -8,6 +8,7 @@ nav:
   - Home: index.md
   - Getting started: getting-started.md
   - Configuration: configuration.md
+  - Adding an integration: integrations.md
   - Running AutoLB:
       - EC-Earth 4 + Autosubmit 4: running/ece4-as4.md
       - EC-Earth 3 + Autosubmit 3: running/ece3-as3.md

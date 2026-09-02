@@ -2,21 +2,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
-
 from .config_manager import ConfigManager
 from ..core.exceptions import ConfigError
+from ..integrations import Integration
+from ..integrations.registry import all_integrations
 
-CaseName = Literal["ece3-as3", "ece4-as4", "ece4-scriptengine", "balancer"]
-CASE_NAMES = ("ece3-as3", "ece4-as4", "ece4-scriptengine", "balancer")
+CaseName = str
 
 
 @dataclass(frozen=True)
 class CaseSpec:
+    """Compatibility view of a discovered integration for existing CLIs."""
+
     name: CaseName
     config_name: str | None
-    adapter: Literal["raw-mpi", "scriptengine", "rank-only"]
+    adapter: str
     implemented: bool
+    integration: Integration
 
     @property
     def raw_mpi(self) -> bool:
@@ -27,12 +29,22 @@ class CaseSpec:
         return self.adapter == "scriptengine"
 
 
-CASE_SPECS: dict[str, CaseSpec] = {
-    "ece3-as3": CaseSpec("ece3-as3", "ecearth3-as3.yml", "raw-mpi", True),
-    "ece4-as4": CaseSpec("ece4-as4", "ecearth4-as4.yml", "scriptengine", True),
-    "ece4-scriptengine": CaseSpec("ece4-scriptengine", "ecearth4-scriptengine.yml", "scriptengine", True),
-    "balancer": CaseSpec("balancer", None, "rank-only", True),
-}
+def _case_specs() -> dict[str, CaseSpec]:
+    return {
+        name: CaseSpec(
+            info.id,
+            info.config_name,
+            info.legacy_adapter or "custom",
+            info.implemented,
+            integration,
+        )
+        for name, integration in all_integrations().items()
+        for info in (integration.info,)
+    }
+
+
+CASE_SPECS: dict[str, CaseSpec] = _case_specs()
+CASE_NAMES = tuple(CASE_SPECS)
 
 
 def resolve_case(workflow: Path, case: str, config_path: Path | None = None):

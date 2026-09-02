@@ -4,6 +4,15 @@ Commands and file details for running and inspecting AutoLB are listed here. See
 
 ## Primary commands
 
+### Inspect integrations
+
+```bash
+python -m src.cli.list_integrations
+python -m src.cli.list_integrations --json
+```
+
+The discovered modules and their combined workflow/model assumptions are described in [Adding an integration](integrations.md).
+
 ### Autosubmit 4 graph generator
 
 ```bash

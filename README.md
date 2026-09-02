@@ -119,6 +119,7 @@ The complete user documentation is in [`docs/`](docs/index.md):
 - [Running AutoLB](docs/index.md#choose-an-execution-mode)
 - [Understanding results](docs/results.md)
 - [Methodology](docs/methodology.md)
+- [Adding an integration](docs/integrations.md)
 - [Command and terminology reference](docs/reference.md)
 
 ## License
