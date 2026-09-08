@@ -120,7 +120,7 @@ For each rank map, AutoLB predicts:
 - coupled CHSY as the sum of their predicted component CHSY values;
 - component balance as `min(component SYPD) / max(component SYPD)`.
 
-It ranks the sampled maps with the predicted TTS/ETS score, orders maps meeting `balance_target_sypd_ratio` before other maps, and keeps rank-distinct maps. `optimizer_samples` is the number of internal allocations evaluated; it is not the number of submitted simulations.
+It ranks the sampled maps with the predicted TTS/ETS score, orders maps meeting `balance_target_sypd_ratio` before other maps, and keeps rank-distinct maps. If historical-layout and packing filters leave too few candidates, selection expands its deterministic ranked window until it finds enough candidates or exhausts the complete sample budget. `optimizer_samples` is the number of internal allocations evaluated; it is not the number of submitted simulations.
 
 ### Local refinement
 

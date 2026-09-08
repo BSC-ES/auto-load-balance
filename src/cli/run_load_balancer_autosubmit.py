@@ -356,7 +356,8 @@ def measured_rank_layouts(rows: list[dict[str, str]], components: list[str]) -> 
     return list({tuple(layout[component] for component in components): layout for layout in layouts}.values())
 
 
-def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None, count: int | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
+def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None,
+                    count: int | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Return feasible rank-only global candidates, including physical extremes."""
     if set(models) != set(config.components.balanced):
         raise ValueError("function-fit models must cover every balanced component")
@@ -385,21 +386,20 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
         allocation = {component: rng.randint(*bounds[component]) for component in config.components.balanced}
         if feasible(allocation):
             raw.append(allocation)
-    if len(raw) < count:
+    if len(raw) < config.balancing.members:
         raise ValueError("optimizer did not produce enough feasible rank allocations")
     ranked = prioritize_predicted_balance(config, models, score_rank_allocations(config, models, raw))
-    selected = []
+    selected, seen = [], set()
     for _, allocation in ranked:
-        if all(
-            rank_distance(allocation, candidate, config.components.balanced) > 0
-            and rank_distance(allocation, candidate, config.components.balanced)
-            >= config.balancing.minimum_candidate_rank_distance
-            for candidate in selected
-        ):
+        key = tuple(allocation[component] for component in config.components.balanced)
+        if key not in seen:
+            seen.add(key)
             selected.append({**allocation, "strategy": "global_search"})
         if len(selected) == count:
             return selected
-    raise ValueError("optimizer did not produce enough rank-distinct candidates")
+    if len(selected) < config.balancing.members:
+        raise ValueError("optimizer did not produce enough rank-distinct candidates")
+    return selected
 
 
 def fill_proportionally(
@@ -631,11 +631,23 @@ def balance_transfer_candidates(config, rows: list[dict[str, str]], models, excl
     ]
 
 
-def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey], case: CaseName = "ece4-as4"):
-    """Return all distinct packed proposals in deterministic score order."""
+def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
+                      case: CaseName = "ece4-as4", global_count: int | None = None):
+    """Return a deterministic packed proposal window in score order."""
+    global_count = min(
+        global_count or max(12, config.balancing.members * 4),
+        config.balancing.optimizer_samples,
+    )
     requested = balance_transfer_candidates(config, rows, models, excluded, case)
     requested += local_refinement_candidates(config, rows, models, excluded, case)
-    requested += candidate_ranks(config, models, config.balancing.optimizer_samples, rows, count=max(12, config.balancing.members * 4), case=case)
+    requested += candidate_ranks(
+        config,
+        models,
+        config.balancing.optimizer_samples,
+        rows,
+        count=global_count,
+        case=case,
+    )
     bounds = full_physical_rank_bounds(config, case)
     upper_bounds = {component: upper for component, (_, upper) in bounds.items()}
     return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested, case, upper_bounds, rows))
@@ -645,33 +657,39 @@ def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[
                       infeasible: set[tuple[int, ...]] | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Select target-balanced, rank-distinct candidates without remeasuring layouts."""
     infeasible = infeasible or set()
-    ranked = ranked_candidates(config, models, rows, excluded, case)
-    scored = [
-        (score, candidate, component_sypd_balance(predicted_component_sypd(config, models, candidate)))
-        for score, candidate in ranked
-    ]
-    eligible = [item for item in scored if item[2] >= config.balancing.balance_target_sypd_ratio]
-    fallback = [item for item in scored if item[2] < config.balancing.balance_target_sypd_ratio]
     historical = measured_rank_layouts(rows, config.components.balanced)
     minimum_distance = max(config.balancing.minimum_candidate_rank_distance, 1e-12)
-    selected = []
-    for score, candidate, balance in [*eligible, *fallback]:
-        key = (candidate["nodes"], *(candidate[component] for component in config.components.balanced))
-        layouts = [*historical, *selected]
-        if key in infeasible or any(
-            rank_distance(candidate, layout, config.components.balanced) < minimum_distance
-            for layout in layouts
-        ):
-            continue
-        selected.append({
-            **candidate,
-            "predicted_score": float(score),
-            "predicted_balance_ratio": float(balance),
-            "balance_target_met": balance >= config.balancing.balance_target_sypd_ratio,
-        })
-        if len(selected) == config.balancing.members:
-            return selected
+    global_count = min(max(12, config.balancing.members * 4), config.balancing.optimizer_samples)
+    while True:
+        ranked = ranked_candidates(config, models, rows, excluded, case, global_count)
+        scored = [
+            (score, candidate, component_sypd_balance(predicted_component_sypd(config, models, candidate)))
+            for score, candidate in ranked
+        ]
+        eligible = [item for item in scored if item[2] >= config.balancing.balance_target_sypd_ratio]
+        fallback = [item for item in scored if item[2] < config.balancing.balance_target_sypd_ratio]
+        selected = []
+        for score, candidate, balance in [*eligible, *fallback]:
+            key = (candidate["nodes"], *(candidate[component] for component in config.components.balanced))
+            layouts = [*historical, *selected]
+            if key in infeasible or any(
+                rank_distance(candidate, layout, config.components.balanced) < minimum_distance
+                for layout in layouts
+            ):
+                continue
+            selected.append({
+                **candidate,
+                "predicted_score": float(score),
+                "predicted_balance_ratio": float(balance),
+                "balance_target_met": balance >= config.balancing.balance_target_sypd_ratio,
+            })
+            if len(selected) == config.balancing.members:
+                return selected
+        if global_count == config.balancing.optimizer_samples:
+            break
+        global_count = min(config.balancing.optimizer_samples, global_count * 2)
     raise ValueError("packing adapter did not produce enough rank-distinct feasible candidates")
+
 
 def first_iteration_candidates(config, rows: list[dict[str, str]], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Directly transfer cores from the faster component to the observed bottleneck."""

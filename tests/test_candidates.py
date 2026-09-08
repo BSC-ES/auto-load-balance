@@ -11,6 +11,7 @@ from src.cli.run_load_balancer_autosubmit import (
     minimum_packing,
     pack_rank_candidates,
     physical_boundary_allocations,
+    ranked_candidates,
     select_candidates,
 )
 from src.config.config_manager import ConfigManager
@@ -111,6 +112,69 @@ def test_global_candidate_search_uses_full_physical_domain_for_every_case(monkey
             assert minimum_packing(config, boundary, case).nodes <= config.scalability.max_nodes
             with pytest.raises(PackingError):
                 build_packing(config, config.scalability.max_nodes, above)
+
+
+def test_ranked_candidates_respect_the_requested_global_sample_window(monkeypatch):
+    import src.cli.run_load_balancer_autosubmit as candidate_module
+
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
+    config.balancing.optimizer_samples = 17
+    models = {
+        "oifs": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
+        "nemo": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
+    }
+    captured = {}
+
+    monkeypatch.setattr(candidate_module, "balance_transfer_candidates", lambda *args, **kwargs: [])
+    monkeypatch.setattr(candidate_module, "local_refinement_candidates", lambda *args, **kwargs: [])
+
+    def global_candidates(_config, _models, samples, _rows, count, case):
+        captured.update(samples=samples, count=count, case=case)
+        return [{"oifs": 100 + index, "nemo": 100 + index} for index in range(count)]
+
+    monkeypatch.setattr(candidate_module, "candidate_ranks", global_candidates)
+    monkeypatch.setattr(candidate_module, "pack_rank_candidates", lambda _config, _models, requested, *args: requested)
+    monkeypatch.setattr(
+        candidate_module,
+        "score_rank_allocations",
+        lambda _config, _models, allocations: [(0.0, allocation) for allocation in allocations],
+    )
+
+    ranked_candidates(config, models, [], set(), global_count=17)
+
+    assert captured == {"samples": 17, "count": 17, "case": "ece4-as4"}
+
+
+def test_selection_refills_the_global_sample_window(monkeypatch):
+    import src.cli.run_load_balancer_autosubmit as candidate_module
+
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
+    config.balancing.members = 1
+    config.balancing.optimizer_samples = 48
+    config.balancing.balance_target_sypd_ratio = 0.0
+    models = {
+        "oifs": ((10.0, 0.5, 0.0), (1.0, 0.0)),
+        "nemo": ((10.0, 0.5, 0.0), (1.0, 0.0)),
+    }
+    rows = [
+        {"phase": "balancing", "iteration": "1", "member": "1", "chunk": "1", "component_name": component, "nproc": "100"}
+        for component in ("oifs", "nemo")
+    ]
+    windows = []
+
+    def ranked(_config, _models, _rows, _excluded, _case, global_count):
+        windows.append(global_count)
+        historical = {"nodes": 8, "oifs": 100, "nemo": 100}
+        if global_count == 12:
+            return [(1.0, historical)]
+        return [(1.0, historical), (0.9, {"nodes": 8, "oifs": 160, "nemo": 140})]
+
+    monkeypatch.setattr(candidate_module, "ranked_candidates", ranked)
+
+    selected = select_candidates(config, models, rows, set())
+
+    assert windows == [12, 24]
+    assert (selected[0]["oifs"], selected[0]["nemo"]) == (160, 140)
 
 
 def test_selection_excludes_measured_and_nearby_rank_layouts(monkeypatch):

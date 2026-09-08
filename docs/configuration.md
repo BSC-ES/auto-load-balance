@@ -67,7 +67,7 @@ balancing:
   method: function_fit
   tts: 0.5
   ets: auto
-  optimizer_samples: 3000
+  optimizer_samples: 15000
   optimizer_random_seed: 42
   minimum_candidate_rank_distance: 0.05
   balance_weight: 0.0
@@ -216,7 +216,7 @@ balancing:
   method: function_fit
   tts: 0.5
   ets: auto
-  optimizer_samples: 3000
+  optimizer_samples: 15000
   optimizer_random_seed: 42
   local_refinement_steps: 5       # optional; default shown
   minimum_candidate_rank_distance: 0.05

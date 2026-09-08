@@ -36,7 +36,7 @@ balancing:
   method: function_fit
   tts: 0.75
   ets: auto
-  optimizer_samples: 3000
+  optimizer_samples: 15000
   optimizer_random_seed: 42
   # Search the full packable 4–8-node domain, independently of measured component ranks.
   minimum_candidate_rank_distance: 0.05
