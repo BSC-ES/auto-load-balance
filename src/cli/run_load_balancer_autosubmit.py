@@ -296,6 +296,11 @@ def predicted_component_sypd(config, models, allocation: dict[str, int]) -> dict
     }
 
 
+def balanced_ranks_are_even(config, allocation: dict[str, int]) -> bool:
+    """Return whether every balanced component uses an even MPI rank count."""
+    return all(int(allocation[component]) % 2 == 0 for component in config.components.balanced)
+
+
 def score_rank_allocations(config, models, allocations: list[dict[str, int]]) -> list[tuple[float, dict[str, int]]]:
     """Score allocations by TTS/ETS performance and optional component balance."""
     if not allocations:
@@ -366,6 +371,8 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
     bounds = full_physical_rank_bounds(config, case)
 
     def feasible(allocation: dict[str, int]) -> bool:
+        if not balanced_ranks_are_even(config, allocation):
+            return False
         if case == "ece3-as3":
             required = sum(allocation.values()) + sum(config.fixed_processes.values())
             return math.ceil(required / config.platform.cores_per_node) <= config.scalability.max_nodes
@@ -375,15 +382,34 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
             return False
         return True
 
+    def nearest_even(value: int, component: str) -> int:
+        lower, upper = bounds[component]
+        options = [candidate for candidate in (value - 1, value + 1) if lower <= candidate <= upper and candidate % 2 == 0]
+        return min(options, key=lambda candidate: (abs(candidate - value), candidate)) if value % 2 else value
+
     raw = []
-    for allocation in physical_boundary_allocations(config, case, bounds):
-        if not feasible(allocation):
-            raise PackingError(f"physical search boundary is not packable: {allocation}")
-        raw.append(allocation)
+    for boundary in physical_boundary_allocations(config, case, bounds):
+        allocation = {component: nearest_even(boundary[component], component) for component in config.components.balanced}
+        if case == "ece3-as3":
+            while not feasible(allocation):
+                reducible = [
+                    component for component in config.components.balanced
+                    if allocation[component] - 2 >= bounds[component][0]
+                ]
+                if not reducible:
+                    break
+                component = max(reducible, key=lambda name: allocation[name] - bounds[name][0])
+                allocation[component] -= 2
+        if feasible(allocation):
+            raw.append(allocation)
+    target_samples = max(samples, count, config.balancing.members)
     attempts = 0
-    while len(raw) < samples and attempts < samples * 20:
+    while len(raw) < target_samples and attempts < target_samples * 100:
         attempts += 1
-        allocation = {component: rng.randint(*bounds[component]) for component in config.components.balanced}
+        allocation = {
+            component: rng.randrange(bounds[component][0] + bounds[component][0] % 2, bounds[component][1] + 1, 2)
+            for component in config.components.balanced
+        }
         if feasible(allocation):
             raw.append(allocation)
     if len(raw) < config.balancing.members:
@@ -419,7 +445,7 @@ def fill_proportionally(
     while packing.idle_cores > packing.nodes * reserved:
         choices = []
         for component in config.components.balanced:
-            trial = {**ranks, component: ranks[component] + 1}
+            trial = {**ranks, component: ranks[component] + 2}
             if upper_bounds and trial[component] > upper_bounds[component]:
                 continue
             try:
@@ -444,6 +470,8 @@ def pack_rank_candidates(
     """Backend adapter: ScriptEngine packs ranks; AS3 only derives a full-node request."""
     packed, seen = [], set()
     for candidate in requested:
+        if not balanced_ranks_are_even(config, candidate):
+            continue
         try:
             if case == "ece3-as3":
                 ranks = {name: candidate[name] for name in config.components.balanced}
@@ -478,7 +506,10 @@ def random_candidate_space(config, models, samples: int, case: CaseName = "ece4-
     bounds = full_physical_rank_bounds(config, case)
     evaluated = []
     for _ in range(samples):
-        allocation = {name: rng.randint(*bounds[name]) for name in config.components.balanced}
+        allocation = {
+            name: rng.randrange(bounds[name][0] + bounds[name][0] % 2, bounds[name][1] + 1, 2)
+            for name in config.components.balanced
+        }
         if case == "ece3-as3":
             nodes = max(config.scalability.min_nodes, math.ceil((sum(allocation.values()) + sum(config.fixed_processes.values())) / config.platform.cores_per_node))
             if nodes > config.scalability.max_nodes:

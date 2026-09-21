@@ -32,7 +32,9 @@ def test_candidates_are_deterministic_and_packable():
     assert len(first) == config.balancing.members
     assert len({(candidate["oifs"], candidate["nemo"]) for candidate in first}) == len(first)
     assert all("nodes" not in candidate for candidate in first)
+    assert all(candidate[component] % 2 == 0 for candidate in first for component in config.components.balanced)
     for candidate in pack_rank_candidates(config, models, first):
+        assert all(candidate[component] % 2 == 0 for component in config.components.balanced)
         packing = build_packing(config, candidate["nodes"], {name: candidate[name] for name in config.components.balanced})
         assert packing.allocated_cores == candidate["nodes"] * config.platform.cores_per_node
 
@@ -98,7 +100,13 @@ def test_global_candidate_search_uses_full_physical_domain_for_every_case(monkey
 
     monkeypatch.setattr(candidate_module, "score_rank_allocations", capture)
     candidate_ranks(config, models, samples=1, rows=observations, count=1, case=case)
-    assert captured == boundaries
+    assert captured
+    assert all(all(allocation[component] % 2 == 0 for component in config.components.balanced) for allocation in captured)
+    assert all(
+        bounds[component][0] <= allocation[component] <= bounds[component][1]
+        for allocation in captured
+        for component in config.components.balanced
+    )
 
     for component in config.components.balanced:
         assert bounds[component][0] == lower

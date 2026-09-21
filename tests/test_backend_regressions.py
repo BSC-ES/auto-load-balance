@@ -102,11 +102,11 @@ def test_as3_candidate_uses_raw_ranks_and_whole_nodes():
         "oifs": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
         "nemo": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
     }
-    packed = pack_rank_candidates(config, models, [{"oifs": 448, "nemo": 437}], "ece3-as3")
+    packed = pack_rank_candidates(config, models, [{"oifs": 448, "nemo": 438}], "ece3-as3")
     assert packed == [{
-        "nodes": 8,
+        "nodes": 9,
         "oifs": 448,
-        "nemo": 437,
+        "nemo": 438,
         "strategy": "global_search",
         "refinement_source": None,
     }]
