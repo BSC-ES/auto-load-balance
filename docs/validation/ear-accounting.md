@@ -36,3 +36,12 @@ for Autosubmit collection and in the accounting payload of ScriptEngine state.
 Missing EAR records are `N/A`; numbered steps and Slurm estimates are not used
 as silent substitutes. Node accounting excludes unreported facility overhead
 and does not attribute consumption to individual coupled components.
+
+## Sensor provenance limitation
+
+`/opt/EAR/current/etc/ear/ear.conf` is owned by `ear:ear` with mode `0640`.
+The user account cannot read it, so the site's energy plugin, sensor/estimator
+configuration and calibration were not independently verified. AutoLB reports
+**EAR-accounted node energy** with the query provenance; it does not certify
+physical sensor accuracy. Site administrators must confirm that detail before
+using these values as independently calibrated electrical measurements.
