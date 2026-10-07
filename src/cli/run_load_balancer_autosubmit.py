@@ -484,6 +484,10 @@ def pack_rank_candidates(
                     ranks = {name: candidate[name] for name in config.components.balanced}
                     nodes = int(candidate["fixed_nodes"])
                     packing = build_packing(config, nodes, ranks)
+                elif case == "balancer":
+                    ranks = {name: candidate[name] for name in config.components.balanced}
+                    packing = minimum_packing(config, ranks, case)
+                    nodes = packing.nodes
                 else:
                     ranks, packing = fill_proportionally(config, candidate, case, upper_bounds)
                     nodes = packing.nodes
