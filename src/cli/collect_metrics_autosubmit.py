@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import subprocess
 from pathlib import Path
 
@@ -10,7 +11,8 @@ import yaml
 from ..config.cases import CASE_NAMES, CaseName, resolve_case
 from ..config.config_manager import ConfigManager
 from ..metrics.dataset import append_table, canonical_component
-from ..metrics.edp import edp_metadata, parse_slurm_energy
+from ..metrics.edp import edp_metadata
+from ..metrics.ear import ear_accounting_command, parse_ear_energy, scheduled_simulated_years
 
 
 def parse_args() -> argparse.Namespace:
@@ -24,6 +26,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--iteration", type=int, required=True)
     parser.add_argument("--member", type=int, required=True)
     parser.add_argument("--chunk", type=int, required=True)
+    parser.add_argument("--simulated-years", type=float, default=None)
+    parser.add_argument("--simulation-start", default="")
+    parser.add_argument("--chunk-size", type=int, default=None)
+    parser.add_argument("--chunk-unit", default="")
     parser.add_argument("--slurm-job-id", default="")
     parser.add_argument("--slurm-host", default="")
     parser.add_argument("--slurm-user", default="")
@@ -46,21 +52,31 @@ def slurm_edp(args: argparse.Namespace) -> dict[str, str]:
         return edp_metadata(None, None, "Slurm job ID not provided")
     if not str(args.slurm_job_id).isdigit():
         return edp_metadata(None, None, "invalid Slurm job ID")
-    command = [
-        "sacct", "-X", "-n", "-P", "-j", str(args.slurm_job_id),
-        "--format=JobIDRaw,ElapsedRaw,ConsumedEnergyRaw",
-    ]
+    command_text = ear_accounting_command(str(args.slurm_job_id))
+    command = ["bash", "-lc", command_text]
     if args.slurm_host:
         target = f"{args.slurm_user}@{args.slurm_host}" if args.slurm_user else args.slurm_host
-        command = ["ssh", target, " ".join(command)]
+        command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target, command_text]
     try:
         result = subprocess.run(command, text=True, capture_output=True, check=False, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
-        return edp_metadata(None, None, "Slurm accounting query failed")
+        return edp_metadata(None, None, "EAR accounting query failed")
     if result.returncode:
-        return edp_metadata(None, None, "Slurm accounting query failed")
-    energy = parse_slurm_energy(result.stdout, str(args.slurm_job_id))
-    return edp_metadata(coupled_sypd(args.table), energy, "Slurm energy unavailable")
+        return edp_metadata(None, None, "EAR accounting query failed")
+    packing = yaml.safe_load(args.packing.read_text())
+    energy = parse_ear_energy(result.stdout, str(args.slurm_job_id), packing.get("nodes"))
+    evidence = args.dataset.parent / "energy" / f"{args.slurm_job_id}.json"
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    evidence.write_text(json.dumps({"source": "ear_eacct", "command": command_text,
+                                   "stdout": result.stdout, "stderr": result.stderr}, indent=2) + "\n")
+    years = args.simulated_years
+    if years is None and args.simulation_start and args.chunk_size is not None:
+        try:
+            years = scheduled_simulated_years(args.simulation_start, args.chunk_size, args.chunk_unit)
+        except ValueError:
+            return edp_metadata(None, None, "invalid simulation interval")
+    return edp_metadata(coupled_sypd(args.table), energy, "EAR batch energy unavailable or incomplete",
+                        simulated_years=years)
 
 
 def validate_table(table: Path, packing: Path, config_path: Path, case: CaseName = "ece4-as4") -> None:

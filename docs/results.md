@@ -65,10 +65,14 @@ Reprocessing a matching identity replaces that row rather than appending a dupli
 | `chsy` | Core-hours per simulated year | core-hours/simulated year |
 | `cpl_cost` | Coupling-cost contribution; coupled row is total coupling cost | percent |
 | `slurm_job_id` | Slurm job used for an attributable energy observation | text; coupled row only |
-| `slurm_elapsed_seconds` | Slurm elapsed time used for EDP | seconds; coupled row only |
-| `energy_joules` | Slurm-reported job energy | joules; coupled row only |
-| `energy_source` | Energy-accounting source | normally `slurm_sacct`; coupled row only |
-| `energy_scope` | Accounting boundary | `slurm_job_total`; coupled row only |
+| `slurm_elapsed_seconds` | Legacy Slurm elapsed time; empty for EAR records | seconds; coupled row only |
+| `energy_elapsed_seconds` | Runtime reported by the energy source (EAR: average node runtime) | seconds; coupled row only |
+| `energy_nodes` | Nodes covered by the EAR batch record | count; coupled row only |
+| `simulated_years` | Explicit simulated duration, in 365-day years | coupled row only |
+| `simulated_years_source` | Explicit interval or historical runtime inference | text; coupled row only |
+| `energy_joules` | EAR-reported allocated-node energy | joules; coupled row only |
+| `energy_source` | Energy-accounting source | `ear_eacct` (legacy: `slurm_sacct`); coupled row only |
+| `energy_scope` | Accounting boundary | `ear_sbatch_node_total` (legacy: `slurm_job_total`); coupled row only |
 | `energy_joules_per_simulated_year` | Measured energy normalized by simulated work | J/simulated year; coupled row only |
 | `delay_seconds_per_simulated_year` | Measured elapsed time normalized by simulated work | s/simulated year; coupled row only |
 | `edp_joule_seconds_per_simulated_year_squared` | Specific energy-delay product | J s/simulated year²; coupled row only |

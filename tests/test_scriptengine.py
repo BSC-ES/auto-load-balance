@@ -269,21 +269,26 @@ def test_lucia_discovers_all_completed_chunks():
     assert processor._chunks(task) == [1, 3]
 
 
-def test_slurm_energy_accounting_is_optional():
+def test_ear_energy_accounting_is_optional():
+    output = "JOB-STEP;NODES;TIME(s);ENERGY(J)\n123-sb;4;3600;3600\n"
     class FakeRemote:
-        def run(self, _command, **_kwargs):
-            return SimpleNamespace(ok=True, stdout="123|3600|3600\n", stderr="")
+        def run(self, command, **_kwargs):
+            assert "eacct -j 123 -m -c no_file" in command
+            return SimpleNamespace(ok=True, stdout=output, stderr="")
 
     config = ConfigManager.load_config(CONFIG_PATH)
     runner = ScriptEngineRunner(ROOT, config, config.scriptengine, remote=FakeRemote())
-
     assert runner._slurm_accounting("123") == {
-        "status": "available",
-        "job_id": "123",
-        "elapsed_seconds": 3600.0,
-        "energy_joules": 3600.0,
-        "source": "slurm_sacct",
+        "status": "available", "job_id": "123", "elapsed_seconds": 3600.0,
+        "energy_joules": 3600.0, "source": "ear_eacct", "scope": "ear_sbatch_node_total",
+        "nodes": 4, "raw_output": output,
     }
+
+    class UnavailableRemote:
+        def run(self, command, **_kwargs):
+            return SimpleNamespace(ok=False, stdout="", stderr="database unavailable")
+    runner.remote = UnavailableRemote()
+    assert runner._slurm_accounting("123")["status"] == "N/A: EAR accounting query failed"
 
 
 def test_operational_overrides_have_safe_defaults_and_validation():

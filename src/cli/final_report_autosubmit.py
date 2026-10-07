@@ -131,7 +131,9 @@ def edp_report(coupled: list[dict[str, str]], selected: dict[str, str]) -> dict:
         "measured_samples_total": len(coupled),
         "selected_measured": {
             "value": selected_value,
-            "status": selected.get("edp_status", "N/A: Slurm energy unavailable"),
+            "energy_source": selected.get("energy_source"),
+            "energy_scope": selected.get("energy_scope"),
+            "status": selected.get("edp_status", "N/A: energy unavailable"),
             "energy_joules_per_simulated_year": (
                 float(selected["energy_joules_per_simulated_year"])
                 if selected_value is not None else None
@@ -142,7 +144,7 @@ def edp_report(coupled: list[dict[str, str]], selected: dict[str, str]) -> dict:
             ),
         },
         "unavailable_statuses": sorted({
-            row.get("edp_status", "N/A: Slurm energy unavailable")
+            row.get("edp_status", "N/A: energy unavailable")
             for row in coupled if edp_value(row) is None
         }),
     }

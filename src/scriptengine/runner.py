@@ -9,7 +9,7 @@ from typing import Any, Callable
 import yaml
 
 from ..config.models import ScriptEngineConfig, WorkflowConfig
-from ..metrics.edp import parse_slurm_energy
+from ..metrics.ear import ear_accounting_command, parse_ear_energy
 from .configs import (
     ExperimentLayout,
     ScriptEngineTask,
@@ -269,30 +269,34 @@ class ScriptEngineRunner:
                 "job_id": submission.job_id,
                 "slurm_state": slurm_state,
                 "exit_code": exit_code,
-                "slurm_accounting": self._slurm_accounting(submission.job_id),
+                "slurm_accounting": {**self._slurm_accounting(submission.job_id),
+                                     "simulated_years": self.experiment_layout().simulated_years},
             }
         raise SimulationError(f"Slurm job {submission.job_id} exceeded the configured runtime timeout")
 
     def _slurm_accounting(self, job_id: str) -> dict[str, object]:
         try:
             result = self.remote.run(
-                f"sacct -X -n -P -j {shlex.quote(job_id)} --format=JobIDRaw,ElapsedRaw,ConsumedEnergyRaw",
+                ear_accounting_command(job_id),
                 timeout=self.options.submission_timeout_seconds,
                 check=False,
             )
         except Exception:
-            return {"status": "N/A: Slurm accounting query failed"}
+            return {"status": "N/A: EAR accounting query failed"}
         if not result.ok:
-            return {"status": "N/A: Slurm accounting query failed"}
-        energy = parse_slurm_energy(result.stdout, job_id)
+            return {"status": "N/A: EAR accounting query failed"}
+        energy = parse_ear_energy(result.stdout, job_id)
         if energy is None:
-            return {"status": "N/A: Slurm energy unavailable"}
+            return {"status": "N/A: EAR batch energy unavailable"}
         return {
             "status": "available",
             "job_id": energy.job_id,
             "elapsed_seconds": energy.elapsed_seconds,
             "energy_joules": energy.energy_joules,
             "source": energy.source,
+            "scope": energy.scope,
+            "nodes": energy.nodes,
+            "raw_output": result.stdout,
         }
 
     def _check_artifacts(self, submission: Submission) -> None:

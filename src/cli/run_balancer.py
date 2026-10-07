@@ -115,7 +115,7 @@ def main() -> None:
             "coupled_chsy": float(best["chsy"]),
             "energy_delay_product": {
                 "value": edp_value(best),
-                "status": best.get("edp_status", "N/A: Slurm energy unavailable"),
+                "status": best.get("edp_status", "N/A: energy unavailable"),
                 "unit": EDP_UNIT,
             },
             "component_ranks": {component: int(row["nproc"]) for component, row in best_components.items()},

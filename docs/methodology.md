@@ -41,7 +41,7 @@ SYPD measures throughput. CHSY is a core-hour efficiency metric and is used by A
 
 ### Energy-delay product: reporting only
 
-When Slurm reports measured job energy, AutoLB derives a coupled, work-normalized energy-delay product (EDP):
+When EAR reports attributable batch-allocation energy, AutoLB derives a coupled, work-normalized energy-delay product (EDP):
 
 ```text
 specific energy = joules / simulated year
@@ -49,13 +49,13 @@ specific delay  = elapsed seconds / simulated year
 EDP             = specific energy × specific delay
 ```
 
-The unit is `J s / simulated_year²`; lower is better. EDP is reported only. It does not enter candidate prediction, candidate ranking, the TTS/ETS objective, or final selection. If Slurm energy cannot be attributed to a Lucia chunk, AutoLB records `N/A` and continues normally.
+The unit is `J s / simulated_year²`; lower is better. EDP is reported only. It does not enter candidate prediction, candidate ranking, the TTS/ETS objective, or final selection. If EAR energy cannot be attributed to a Lucia chunk, AutoLB records `N/A` and continues normally.
 
-EDP complements SYPD and CHSY because it uses measured joules and delay together. It is not equivalent to CHSY: `CHSY × (24 / SYPD)` is a core-hour-delay proxy, not electrical energy. Slurm's `ConsumedEnergyRaw` is useful only when its energy scope is known; SchedMD notes that it reflects a job's real energy consumption only for exclusive allocations.
+EDP complements SYPD and CHSY because it uses measured joules and delay together. It is not equivalent to CHSY: `CHSY × (24 / SYPD)` is a core-hour-delay proxy, not electrical energy. On MN5, AutoLB queries `module load ear/ear; eacct -j JOB_ID -m -c no_file` and reads only the aggregate `JOB_ID-sb` record. `ENERGY(J)` is already summed over allocated nodes; numbered steps overlap it and must not be added. `TIME(s)` is EAR's average monitored node runtime. Simulated duration comes from the explicit schedule (Gregorian days divided by 365), never runtime times SYPD. Missing/partial records produce `N/A` without a Slurm-energy fallback. Exclusive allocations avoid attributing another job's node energy. EAR node energy is not facility energy or a per-component measurement. Historical Slurm CSV records remain readable with their original source.
 
 Raw EDP compares the operational cost of advancing a simulated year, but different resolutions or scientific configurations are not equivalent workloads. To compare optimization benefit across independent experiments, use a fixed measured baseline in each experiment and calculate `EDP_baseline / EDP_candidate`. AutoLB does not yet choose or store such a baseline automatically.
 
-Sources: [Laros et al., *Energy Delay Product*](https://doi.org/10.1007/978-1-4471-4492-2_8); [Patrou et al., speedup-energy-delay for HPC](https://arxiv.org/html/2505.21758v1); [Slurm `sacct` energy fields](https://slurm.schedmd.com/sacct.html).
+Sources: [Laros et al., *Energy Delay Product*](https://doi.org/10.1007/978-1-4471-4492-2_8); [Patrou et al., speedup-energy-delay for HPC](https://arxiv.org/html/2505.21758v1); [EAR accounting documentation](https://github.com/eas4dc/EAR/tree/master/doc).
 
 ## 3. Component scalability models
 
