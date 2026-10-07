@@ -14,6 +14,7 @@ import yaml
 
 from ..config.models import ScriptEngineConfig, WorkflowConfig
 from ..packing import Packing
+from ..metrics.ear import scheduled_simulated_years
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class ExperimentLayout:
     run_root: str
     start_date: str
     source_digest: str = ""
+    simulated_years: float | None = None
 
 
 class _ExperimentConfigLoader(yaml.SafeLoader):
@@ -107,7 +109,14 @@ def load_experiment_layout(content: str, source_runtime: str) -> ExperimentLayou
     match = re.search(r"DTSTART:(\d{8})", str(rrule))
     if not match:
         raise ValueError("experiment config schedule.all must contain DTSTART:YYYYMMDD")
+    years = None
+    frequency = re.search(r"FREQ=(YEARLY|MONTHLY|DAILY|HOURLY)", str(rrule))
+    interval = re.search(r"INTERVAL=(\d+)", str(rrule))
+    if frequency:
+        unit = {"YEARLY": "year", "MONTHLY": "month", "DAILY": "day", "HOURLY": "hour"}[frequency.group(1)]
+        years = scheduled_simulated_years(match.group(1), int(interval.group(1)) if interval else 1, unit)
     return ExperimentLayout(
+        simulated_years=years,
         run_root=run_root,
         start_date=match.group(1),
         source_digest=hashlib.sha256(content.encode()).hexdigest(),

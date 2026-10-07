@@ -4,6 +4,8 @@ set -euo pipefail
 SDATE=%SDATE%
 MEMBER=%MEMBER%
 NCHUNKS=%EXPERIMENT.NUMCHUNKS%
+CHUNKSIZE=%EXPERIMENT.CHUNKSIZE%
+CHUNKSIZEUNIT=%EXPERIMENT.CHUNKSIZEUNIT%
 HPCUSER=%HPCUSER%
 HPCHOST=%HPCHOST%
 HPCROOTDIR=%HPCROOTDIR%
@@ -82,6 +84,7 @@ for ((chunk=1; chunk<=NCHUNKS; chunk++)); do
         --table "${target}/lucia_lite_results/table.csv" \
         --dataset "${AUTOLBWORKFLOWDIR}/out/measurements.csv" \
         --phase "${PHASE}" --iteration "${ITERATION}" --member "${INSTANCE}" --chunk "${chunk}" \
+        --simulation-start "${SDATE}" --chunk-size "${CHUNKSIZE}" --chunk-unit "${CHUNKSIZEUNIT}" \
         "${edp_args[@]}"
     if [[ "${PHASE}" == "balancing" ]]; then
         python -m src.cli.validate_predictions_autosubmit \

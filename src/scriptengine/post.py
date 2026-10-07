@@ -115,13 +115,16 @@ class LuciaProcessor:
                 )
             if len(chunks) != 1:
                 coupled_metadata = edp_metadata(None, None, "one Slurm job spans multiple Lucia chunks")
+            elif (slurm_accounting or {}).get("nodes") not in (None, task.nodes):
+                coupled_metadata = edp_metadata(None, None, "EAR node coverage does not match allocation")
             else:
-                status = str((slurm_accounting or {}).get("status", "Slurm energy unavailable"))
+                status = str((slurm_accounting or {}).get("status", "energy unavailable"))
                 reason = status.removeprefix("N/A: ")
                 coupled_metadata = edp_metadata(
                     coupled.get("sypd") if coupled else None,
                     slurm_energy_from_mapping(slurm_accounting),
                     reason,
+                    simulated_years=(slurm_accounting or {}).get("simulated_years"),
                 )
             with self.dataset_lock or nullcontext():
                 rows_count += append_table(table, dataset_path, {

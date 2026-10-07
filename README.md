@@ -110,6 +110,41 @@ The analysis records a source checksum, measured component-SYPD balance, and fea
 
 See [Standalone balancer](docs/running/balancer.md).
 
+## Energy-delay product (EDP)
+
+EDP is **reporting-only**; it never selects candidates or the final winner.
+For energy $E$ (joules), elapsed time $T$ (seconds), and simulated duration
+$Y$ (365-day simulated years), AutoLB reports:
+
+$$ EDP = E T, \qquad EDP_{\mathrm{specific}} = \frac{E}{Y}\frac{T}{Y} = \frac{E T}{Y^2}. $$
+
+The reported unit is **J s / simulated year²**; lower is better. $Y$ comes
+from the configured simulation interval, not from job runtime or SYPD.
+For several separately accounted chunks, AutoLB uses total energy, total
+time and total simulated duration before computing the specific EDP.
+
+On MareNostrum 5, energy comes from **EAR's node-energy accounting database**:
+
+```bash
+module load ear/ear
+eacct -j JOB_ID -m -c no_file
+```
+
+AutoLB reads `ENERGY(J)` and `TIME(s)` from the aggregate `JOB_ID-sb` record.
+Energy is already summed over nodes; numbered application steps overlap the
+batch record and are **not added**. `TIME(s)` is EAR's average monitored node
+runtime. The record includes allocated-node idle/overhead energy, but not
+unreported facility/cooling energy or per-component attribution. Use exclusive
+nodes for meaningful job comparisons. Source, scope, node count, simulated
+work and raw query evidence are retained with the measurements.
+
+Missing/invalid EAR records, incomplete node coverage, unknown simulated
+duration, or one job spanning multiple Lucia chunks produce **N/A**, not a
+Slurm-energy fallback or a core-hour estimate. Existing Slurm-derived records
+remain readable and labelled as historical data. CHSY is a resource-cost proxy,
+not measured electrical energy. Compare EDP only for equivalent scientific
+workloads and accounting boundaries. See [Methodology](docs/methodology.md).
+
 ## Documentation
 
 The complete user documentation is in [`docs/`](docs/index.md):
