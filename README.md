@@ -135,8 +135,10 @@ Energy is already summed over nodes; numbered application steps overlap the
 batch record and are **not added**. `TIME(s)` is EAR's average monitored node
 runtime. The record includes allocated-node idle/overhead energy, but not
 unreported facility/cooling energy or per-component attribution. Use exclusive
-nodes for meaningful job comparisons. Source, scope, node count, simulated
-work and raw query evidence are retained with the measurements.
+nodes for meaningful job comparisons. The site's sensor/estimator configuration
+is not user-readable, so this is EAR-accounted energy, not independently
+calibrated device measurement. Source, scope, node count, simulated work and raw
+query evidence are retained with the measurements.
 
 Missing/invalid EAR records, incomplete node coverage, unknown simulated
 duration, or one job spanning multiple Lucia chunks produce **N/A**, not a
