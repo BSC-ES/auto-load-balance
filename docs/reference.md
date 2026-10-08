@@ -73,13 +73,13 @@ It writes `<OUTPUT_DIR>/analysis.yml` and never submits work.
 | Option | Default | Meaning |
 | --- | ---: | --- |
 | `--initialize` | — | Create local state, scalability packings, and graph; no model submission. |
-| `--status` | — | Print persisted job states after checking state compatibility. |
+| `--status` | — | Print persisted job states without remote access; compatibility is checked when initializing/resuming. |
 | `--graph` | — | Render/update the graph from state and print its paths. |
 | `--retry-failed` | — | Requeue recorded failed workflow jobs; simulation retries use a new isolated runtime. |
 | `--stop-after <JOB_ID>` | — | Return after the named job completes; useful for a first `SIM_SCALABILITY_1` integration run. |
 | `--poll-interval-seconds <N>` | `30.0` | Slurm polling interval in seconds; must be positive. |
 | `--submission-timeout-seconds <N>` | `300.0` | Maximum time for a ScriptEngine submission command; must be positive. |
-| `--run-timeout-seconds <N>` | `86400.0` | Maximum time waiting for one submitted simulation; must be positive. |
+| `--run-timeout-seconds <N>` | `86400.0` | Monitoring timeout for a submitted simulation; leaves it active for resume, never cancels it. Must be positive. |
 | `--lucia-script <PATH>` | `deps/lucia-lite/lucia_lite_v2.py` | Local Lucia Lite script. |
 | `--lucia-average A B C` | `30 30 128` | Lucia Lite averaging controls: ignored initial coupling steps, ignored final coupling steps, and detailed steps printed. All values must be non-negative integers. |
 

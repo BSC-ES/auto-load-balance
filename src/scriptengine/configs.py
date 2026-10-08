@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import posixpath
 import re
-import shlex
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -223,18 +221,8 @@ def render_user_overlay(task: ScriptEngineTask, project_root: str) -> str:
     return yaml.safe_dump(payload, sort_keys=False)
 
 
-def encoded_text(text: str) -> str:
-    return base64.b64encode(text.encode()).decode()
-
-
 def workflow_digest(config_path: Path, config: WorkflowConfig) -> str:
     digest = hashlib.sha256()
     digest.update(config_path.read_bytes())
     digest.update(json.dumps(config.model_dump(mode="json"), sort_keys=True).encode())
     return digest.hexdigest()
-
-
-def shell_write_command(content: str, remote_path: str, append: bool = False) -> str:
-    mode = ">>" if append else ">"
-    encoded = encoded_text(content)
-    return f"printf %s {shlex.quote(encoded)} | base64 -d {mode} {shlex.quote(remote_path)}"

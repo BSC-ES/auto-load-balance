@@ -1,5 +1,5 @@
 from pathlib import Path
-from threading import Barrier, RLock
+from threading import Barrier
 from types import SimpleNamespace
 import time
 
@@ -163,10 +163,10 @@ def test_state_transitions_and_graph_rendering(tmp_path):
     dot, svg = render_graph(state, tmp_path)
     assert dot.is_file()
     assert '"MODEL_BUILT"' in dot.read_text()
-    assert svg is None or svg.is_file()
+    assert svg.is_file()
 
 
-def test_post_lucia_jobs_are_scheduled_concurrently():
+def test_post_lucia_jobs_are_scheduled_concurrently(tmp_path):
     jobs = [
         {"id": "MODEL_BUILT", "kind": "preflight", "dependencies": []},
         {"id": "SIM_1", "kind": "simulation", "dependencies": ["MODEL_BUILT"]},
@@ -177,8 +177,7 @@ def test_post_lucia_jobs_are_scheduled_concurrently():
     state = create_state("test-concurrency", "digest", jobs)
     for name in ("MODEL_BUILT", "SIM_1", "SIM_2"):
         state["jobs"][name]["status"] = "completed"
-    orchestrator = ScriptEngineOrchestrator.__new__(ScriptEngineOrchestrator)
-    orchestrator._state_lock = RLock()
+    orchestrator = ScriptEngineOrchestrator(ROOT, CONFIG_PATH, tmp_path / "state.json")
     orchestrator.config = SimpleNamespace(
         scalability=SimpleNamespace(members=2),
         balancing=SimpleNamespace(members=1),
@@ -205,7 +204,7 @@ def test_post_lucia_jobs_are_scheduled_concurrently():
     assert any(snapshot["POST_1"] == "running" and snapshot["POST_2"] == "running" for snapshot in snapshots)
 
 
-def test_simulations_are_submitted_concurrently():
+def test_simulations_overlap_with_one_batch_monitor(tmp_path):
     jobs = [
         {"id": "MODEL_BUILT", "kind": "preflight", "dependencies": []},
         {"id": "SIM_1", "kind": "simulation", "dependencies": ["MODEL_BUILT"]},
@@ -213,28 +212,31 @@ def test_simulations_are_submitted_concurrently():
     ]
     state = create_state("test-sim-concurrency", "digest", jobs)
     state["jobs"]["MODEL_BUILT"]["status"] = "completed"
-    orchestrator = ScriptEngineOrchestrator.__new__(ScriptEngineOrchestrator)
-    orchestrator._state_lock = RLock()
+    from src.scriptengine.runner import PollResult
+    orchestrator = ScriptEngineOrchestrator(ROOT, CONFIG_PATH, tmp_path / "state.json")
     orchestrator.config = SimpleNamespace(
         scalability=SimpleNamespace(members=2),
         balancing=SimpleNamespace(members=1),
     )
     orchestrator.initialize = lambda: state
     orchestrator._save_graph = lambda current: None
-    started = Barrier(2)
     events = []
 
-    def fake_simulation(current, job):
+    def fake_start(current, job):
         events.append(("start", job["id"]))
-        started.wait(timeout=5)
-        time.sleep(0.02)
-        orchestrator._transition(current, job["id"], "completed")
-        events.append(("finish", job["id"]))
+        orchestrator._transition(current, job["id"], "submitting")
+        orchestrator._transition(current, job["id"], "queued")
+        return SimpleNamespace(job_id=job["id"])
 
-    orchestrator._run_simulation = fake_simulation
+    def fake_poll(submissions):
+        assert len(submissions) == 2
+        events.append(("poll", 2))
+        return {item.job_id: PollResult("COMPLETED", result={"job_id": item.job_id}) for item in submissions}
+
+    orchestrator._start_simulation = fake_start
+    orchestrator.runner = SimpleNamespace(poll=fake_poll)
     orchestrator.run()
-    first_finish = min(index for index, event in enumerate(events) if event[0] == "finish")
-    assert all(index < first_finish for index, event in enumerate(events) if event[0] == "start")
+    assert events == [("start", "SIM_1"), ("start", "SIM_2"), ("poll", 2)]
     assert state["jobs"]["SIM_1"]["status"] == "completed"
     assert state["jobs"]["SIM_2"]["status"] == "completed"
 

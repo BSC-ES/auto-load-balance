@@ -9,16 +9,16 @@ Before starting, have:
 - a working EC-Earth 3 or 4 experiment with Autosubmit, or a compiled EC-Earth 4 project;
 - access to the HPC scheduler used by that experiment;
 - the workflow manager required by your mode (Autosubmit 3, Autosubmit 4, or ScriptEngine);
-- a Python environment available to the host that runs AutoLB, with `numpy`, `scipy`, `PyYAML`, Pydantic v2, and `matplotlib` available;
+- a Python environment on the orchestration host with `numpy`, `scipy`, `PyYAML`, Pydantic v2 and `matplotlib`, plus Lucia's `pandas`, `xarray` and a suitable NetCDF backend;
 - Git and the Lucia Lite submodule.
 
 The repository currently has no packaged application installer or pinned runtime dependency file. Use the Python/module environment normally used for the chosen EC-Earth integration, and check it before launching a workflow:
 
 ```bash
-python -c 'import numpy, scipy, yaml, pydantic, matplotlib; print("AutoLB Python dependencies available")'
+python -c 'import numpy, scipy, yaml, pydantic, matplotlib, pandas, xarray; print("AutoLB/Lucia Python dependencies available")'
 ```
 
-For Autosubmit cases, the `env.modules` value in the selected AutoLB profile is loaded by the generated AutoLB post-processing and optimization jobs. For the direct ScriptEngine case, the local AutoLB process must itself use a suitable Python environment.
+For Autosubmit cases, prepare this environment before launching jobs. Optional `env.modules` augments it only when non-empty; no ESMValTool or NCO stack is assumed. Direct ScriptEngine uses a prepared local environment and its separate remote Conda prefix. Graphviz is not needed for workflow SVGs. See [Development and portability](development.md#runtime-dependencies).
 
 ## Install AutoLB
 

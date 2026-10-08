@@ -48,7 +48,7 @@ balancing:
   balance_target_sypd_ratio: 0.9
 
 env:
-  modules: ESMValTool pydantic NCO
+  modules: ""  # Optional site modules; use a prepared Python environment.
 
 dev:
   toy_model: false

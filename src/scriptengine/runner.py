@@ -22,7 +22,7 @@ from .configs import (
     task_runtime_dir,
 )
 from .options import ScriptEngineOptions
-from .remote import RemoteExecutor, parse_sacct, parse_submission_id, parse_squeue_state, terminal_slurm_state
+from .remote import RemoteExecutor, RemoteError, parse_submission_id, terminal_slurm_state
 
 
 class PreflightError(RuntimeError):
@@ -48,6 +48,13 @@ class Submission:
     remote_runtime: str
     remote_run_dir: str
     task_name: str
+
+
+@dataclass(frozen=True)
+class PollResult:
+    state: str
+    result: dict[str, Any] | None = None
+    error: str | None = None
 
 
 class ScriptEngineRunner:
@@ -157,12 +164,21 @@ class ScriptEngineRunner:
         if not marker_check.ok:
             # Preserve the compatibility aliases in the isolated runtime only.
             aliases = """\n- base.link:\n    target: \"ICMGG{{ experiment.id }}INIT\"\n    link: \"ICMGG{{ experiment.id[:3] }}_INIT\"\n- base.link:\n    target: \"ICMGG{{ experiment.id }}INIUA\"\n    link: \"ICMGG{{ experiment.id[:3] }}_INIUA\"\n- base.link:\n    target: \"ICMSH{{ experiment.id }}INIT\"\n    link: \"ICMSH{{ experiment.id[:3] }}_INIT\"\n- base.link:\n    target: \"ICMCL{{ experiment.id }}INIT\"\n    link: \"ICMCL{{ experiment.id[:3] }}_INIT\"\n"""
-            encoded = aliases.encode().hex()
-            command = "; ".join([
-                f"printf %s {shlex.quote(encoded)} | xxd -r -p >> {shlex.quote(remote_runtime)}/scriptlib/setup-oifs.yml",
-                f"printf '%s\\n' ready-v3 > {shlex.quote(marker)}",
+            # Use ScriptEngine's Python, not a platform-specific binary decoder.
+            patch = (
+                "from pathlib import Path; import sys; "
+                "path=Path(sys.argv[1]); marker=Path(sys.argv[2]); root=Path(sys.argv[3]).resolve(); "
+                "assert path.parent.resolve().is_relative_to(root), 'scriptlib must be an isolated runtime copy'; "
+                "aliases=sys.stdin.read(); source=path.read_text(); "
+                "temporary=path.with_suffix('.autolb.tmp'); "
+                "temporary.write_text(source if aliases in source else source+aliases); "
+                "temporary.replace(path); marker.write_text('ready-v3\\n')"
+            )
+            command = " ".join([
+                shlex.quote(f"{self.contract.conda_prefix}/bin/python"), "-c", shlex.quote(patch),
+                shlex.quote(f"{remote_runtime}/scriptlib/setup-oifs.yml"), shlex.quote(marker), shlex.quote(remote_runtime),
             ])
-            self.remote.run(command)
+            self.remote.run(command, input=aliases)
         return remote_runtime, task.run_dir
 
     def _submission_command(self, task: ScriptEngineTask, remote_runtime: str) -> str:
@@ -240,39 +256,73 @@ class ScriptEngineRunner:
         remote_runtime, _ = self.prepare_task(workflow_id, task, input_dir)
         return self.submit_prepared(task, remote_runtime)
 
+    def poll(self, submissions: list[Submission]) -> dict[str, PollResult]:
+        """One scheduler query per batch; absence is not proof of completion."""
+        if not submissions:
+            return {}
+        by_id = {item.job_id: item for item in submissions}
+        ids = shlex.quote(",".join(by_id))
+        queue = self.remote.run(f"squeue -h -j {ids} -o '%i|%T'", timeout=self.options.submission_timeout_seconds, check=False)
+        if not queue.ok and "invalid job id specified" not in queue.stderr.lower():
+            raise RemoteError(queue)
+        updates = {}
+        for line in queue.stdout.splitlines():
+            job_id, _, status = line.strip().partition("|")
+            if job_id in by_id and status:
+                updates[job_id] = PollResult(status.strip().upper())
+        missing = set(by_id) - set(updates)
+        if not missing:
+            return updates
+        account = self.remote.run(
+            f"sacct -X -n -P -j {shlex.quote(','.join(sorted(missing)))} --format=JobIDRaw,State,ExitCode",
+            timeout=self.options.submission_timeout_seconds, check=False,
+        )
+        if not account.ok:
+            raise RemoteError(account)
+        rows: dict[str, list[tuple[str, str]]] = {}
+        for line in account.stdout.splitlines():
+            fields = [field.strip() for field in line.split("|")]
+            if len(fields) >= 3 and fields[0] in missing:
+                rows.setdefault(fields[0], []).append((fields[1].upper(), fields[2]))
+        for job_id, observations in rows.items():
+            terminal = terminal_slurm_state(observations)
+            if terminal is None:
+                continue
+            status, exit_code = terminal
+            if not status.startswith("COMPLETED") or not exit_code.startswith("0:"):
+                # Accounting can temporarily report a nonterminal queue state.
+                if status.startswith(("PENDING", "RUNNING", "COMPLETING", "CONFIGURING", "REQUEUED", "SUSPENDED")):
+                    updates[job_id] = PollResult(status)
+                    continue
+                updates[job_id] = PollResult(status, error=f"Slurm job {job_id} ended as {status} ({exit_code})")
+                continue
+            try:
+                self._check_artifacts(by_id[job_id])
+            except SimulationError as exc:
+                updates[job_id] = PollResult(status, error=str(exc))
+                continue
+            result = {"job_id": job_id, "slurm_state": status, "exit_code": exit_code,
+                      "slurm_accounting": {**self._slurm_accounting(job_id),
+                                           "simulated_years": self.experiment_layout().simulated_years}}
+            updates[job_id] = PollResult(status, result=result)
+        return updates
+
     def wait(self, submission: Submission, on_state: Callable[[str], None] | None = None) -> dict[str, Any]:
+        """Compatibility wrapper; the orchestrator uses nonblocking batch polling."""
         deadline = time.monotonic() + self.options.run_timeout_seconds
         last_state = None
         while time.monotonic() < deadline:
-            queue = self.remote.run(f"squeue -h -j {shlex.quote(submission.job_id)} -o %T", check=False)
-            state = parse_squeue_state(queue.stdout)
-            if state and state != last_state:
-                last_state = state
-                if on_state:
-                    on_state(state)
-            if state:
-                time.sleep(self.options.poll_interval_seconds)
-                continue
-            account = self.remote.run(
-                f"sacct -X -n -P -j {shlex.quote(submission.job_id)} --format=State,ExitCode",
-                check=False,
-            )
-            terminal = terminal_slurm_state(parse_sacct(account.stdout))
-            if terminal is None:
-                time.sleep(self.options.poll_interval_seconds)
-                continue
-            slurm_state, exit_code = terminal
-            if not slurm_state.startswith("COMPLETED") or not exit_code.startswith("0:"):
-                raise SimulationError(f"Slurm job {submission.job_id} ended as {slurm_state} ({exit_code})")
-            self._check_artifacts(submission)
-            return {
-                "job_id": submission.job_id,
-                "slurm_state": slurm_state,
-                "exit_code": exit_code,
-                "slurm_accounting": {**self._slurm_accounting(submission.job_id),
-                                     "simulated_years": self.experiment_layout().simulated_years},
-            }
-        raise SimulationError(f"Slurm job {submission.job_id} exceeded the configured runtime timeout")
+            update = self.poll([submission]).get(submission.job_id)
+            if update:
+                if on_state and update.state != last_state:
+                    on_state(update.state)
+                last_state = update.state
+                if update.error:
+                    raise SimulationError(update.error)
+                if update.result is not None:
+                    return update.result
+            time.sleep(self.options.poll_interval_seconds)
+        raise SimulationError(f"Slurm job {submission.job_id} exceeded the configured runtime timeout; allocation was not cancelled")
 
     def _slurm_accounting(self, job_id: str) -> dict[str, object]:
         try:
@@ -307,7 +357,9 @@ class ScriptEngineRunner:
             f"test -f {shlex.quote(log_root + '/load_balancing_info.txt')}",
             f"compgen -G {shlex.quote(log_root + '/timeline_*.nc')} >/dev/null",
         ])
-        result = self.remote.run(command, check=False)
+        result = self.remote.run(command, timeout=self.options.submission_timeout_seconds, check=False)
+        if result.returncode == 255:
+            raise RemoteError(result)
         if not result.ok:
             raise SimulationError(f"completed Slurm job {submission.job_id} has incomplete Lucia artifacts")
 

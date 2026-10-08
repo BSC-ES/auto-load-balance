@@ -45,7 +45,7 @@ balancing:
   balance_target_sypd_ratio: 0.9
 
 env:
-  modules: ESMValTool pydantic NCO
+  modules: ""  # Optional site modules; unused by direct ScriptEngine.
 
 scriptengine:
   remote_host: glogin1

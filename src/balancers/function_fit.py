@@ -1,377 +1,663 @@
+"""Shared fitting, scoring and packing policies for all AutoLB integrations."""
+from __future__ import annotations
+
+import math
 import random
-import pandas as pd
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+
 import numpy as np
-from scipy.optimize import curve_fit
-import matplotlib.pyplot as plt
-from sklearn.preprocessing import StandardScaler
-from .base import BaseLoadBalancer
+import yaml
 
-import sys
+from ..config.cases import CaseName
+from ..packing import PackingError, build_packing as _build_packing
 
-class FittingFunctions:
-    @staticmethod
-    def amdahls_law(n, ymax, p, c):
-        """
-        Amdahl's Law + contention. Best for SYPD.
-        """
-        return ymax / ((1 - p) + (p / n) + c * (n - 1))
-        # TODO: move p0 here
-
-    # def amdahls_law(n, ymax, p):
-    #     """
-    #     Amdahl's Law. Best for SYPD.
-    #     """
-    #     return ymax / ((1 - p) + (p / n))
-
-    @staticmethod
-    def exponential(n, a, b):
-        """
-        Exponential. Best for CHSY.
-        """
-        return a * np.exp(b * n)
-
-    @staticmethod
-    def log_fit(x, a, b, c):
-        """
-        Logarithmic.
-        """
-        return a * np.log(b * x + 1)
-
-    @staticmethod
-    def quadratic_fit(x, a, b, c):
-        """
-        Quadratic.
-        """
-        return a * x**2 + b * x + c
-
-    @staticmethod
-    def linear_fit(x, a, b):
-        """
-        Linear.
-        """
-        return a * x + b
-
-    @staticmethod
-    def power_law(n, a, b):
-        """
-        Power law.
-        """
-        return a * (n ** b)
+SampleKey = tuple[str, str, str, str]
+_SEARCH_CACHE: ContextVar[dict | None] = ContextVar("autolb_search_cache", default=None)
 
 
-class FunctionFitLoadBalancer(FittingFunctions, BaseLoadBalancer):
-    def __init__(self, load_balancer):
-        super().__init__(load_balancer)
-        self.comp_dfs_cleaned = []
-        self.top_configs = []
-        self.num_components = 0
-        self.fit_params = {}
+@contextmanager
+def search_cache():
+    """Bound memoization to one analysis; concurrent studies never share it."""
+    token = _SEARCH_CACHE.set({})
+    try:
+        yield
+    finally:
+        _SEARCH_CACHE.reset(token)
 
-    def detect_outliers(self, comp_df, comp_name):
-        """
-        Outlier detection using IQR with tolerance scaling on raw data.
-        """
-        nproc = comp_df['nproc'].values
-        sypd = comp_df['sypd'].values
-        chsy = comp_df['chsy'].values
-        
-        # Predict expected values using fits
-        sypd_expected = self.amdahls_law(nproc, *self.fit_params[comp_name]['sypd'])
-        chsy_expected = self.exponential(nproc, *self.fit_params[comp_name]['chsy'])
 
-        # Compute residuals
-        sypd_residuals = sypd - sypd_expected
-        chsy_residuals = chsy - chsy_expected
-        
-        # Calculate IQR for residuals
-        sypd_q1, sypd_q3 = np.percentile(sypd_residuals, [25, 75]) # [25, 75] interquartile range
-        chsy_q1, chsy_q3 = np.percentile(chsy_residuals, [25, 75])
-        sypd_iqr = sypd_q3 - sypd_q1
-        chsy_iqr = chsy_q3 - chsy_q1
-        
-        # Dynamic IQR multiplier (more tolerant for larger nproc)
-        tolerance = 1.0 + 0.001 * nproc
-        
-        # Outlier thresholds (SYPD: low values, CHSY: high values)
-        sypd_lower = sypd_expected + (sypd_q1 - tolerance * sypd_iqr)
-        chsy_upper = chsy_expected + (chsy_q3 + tolerance * chsy_iqr)
-        
-        # Identify outliers
-        sypd_outliers = sypd < sypd_lower
-        chsy_outliers = chsy > chsy_upper
-        outliers = sypd_outliers | chsy_outliers
-        
-        return outliers, sypd_lower, chsy_upper
-    
-    def aggregate_component_data(self, comp_df):
-        return comp_df.groupby('nproc').mean().reset_index()
-    
-    def interpolate_metrics(self, comp_name, target_nproc):
-        sypd = self.amdahls_law(target_nproc, *self.fit_params[comp_name]['sypd'])
-        chsy = self.exponential(target_nproc, *self.fit_params[comp_name]['chsy'])
+def _packing_key(config):
+    rules = config.packing_rules
+    return (tuple(config.components.balanced), config.platform.cores_per_node,
+            tuple(sorted(config.component_nthreads.items())),
+            rules.layout if rules else None,
+            tuple(sorted(rules.per_node.items())) if rules else (),
+            tuple(sorted(rules.once.items())) if rules else (),
+            tuple(sorted(config.fixed_processes.items())))
 
-        return {'sypd': float(sypd), 'chsy': float(chsy)}
 
-    def objective_function(self, nprocs, scalers, tts, ets, min_nproc, max_nproc):
-            """
-            Compute the objective function value for a given configuration of nprocs.
-            Set weights for SYPD and CHSY, and apply scaling.
-            SYPD to be maximized (+), CHSY to be minimized (-).
-            """
-            w = [+tts, -ets] # Weights for [sypd, chsy]
-            if min(nprocs) < min_nproc:
-                return -np.inf
+def build_packing(config, nodes, ranks=None):
+    cache = _SEARCH_CACHE.get()
+    if cache is None:
+        return _build_packing(config, nodes, ranks)
+    key = (_packing_key(config), nodes, tuple(sorted(ranks.items())) if ranks is not None else None)
+    if key not in cache:
+        try:
+            cache[key] = _build_packing(config, nodes, ranks)
+        except PackingError as exc:
+            cache[key] = str(exc)
+    result = cache[key]
+    if isinstance(result, str):
+        raise PackingError(result)
+    return result
 
-            if max(nprocs) > max_nproc:
-                return -np.inf
+def amdahl(n: float, ymax: float, parallel: float, contention: float) -> float:
+    return ymax / ((1 - parallel) + parallel / n + contention * (n - 1))
 
-            metrics = [self.interpolate_metrics(self.component_names[i], nproc) for i, nproc in enumerate(nprocs)]
-            
-            sypd_obj = min(m['sypd'] for m in metrics)
-            chsy_obj = sum(m['chsy'] for m in metrics)
-            
-            sypd_scaled = scalers['sypd'].transform([[sypd_obj]])[0, 0]
-            chsy_scaled = scalers['chsy'].transform([[chsy_obj]])[0, 0]
+def exponential(n: float, coefficient: float, exponent: float) -> float:
+    return coefficient * np.exp(exponent * n)
 
-            return w[0]*sypd_scaled + w[1]*chsy_scaled
+def component_cost(config, component: str, case: CaseName) -> int:
+    if case == "ece3-as3":
+        return 1
+    return config.threads_for(component)
 
-    # def random_search(self, scalers, tts, ets, min_nproc=112, max_nproc=3360, n_samples=1000):
-    #     total_nproc = max_nproc
-    #     configs = []
+def raw_max_rank(config) -> int:
+    return max(1, config.scalability.max_nodes * config.platform.cores_per_node - sum(config.fixed_processes.values()) - 1)
 
-    #     np.random.seed(42)
-    #     for _ in range(n_samples):
-    #         nprocs = []
-    #         remaining_nproc = total_nproc
-    #         for i in range(self.num_components - 1):
-    #             nproc = np.random.randint(min_nproc, remaining_nproc - (self.num_components - i - 1) * min_nproc + 1)
-    #             nprocs.append(nproc)
-    #             remaining_nproc -= nproc
-    #         nprocs.append(remaining_nproc)
-    #         if min(nprocs) >= min_nproc:
-    #             score = self.objective_function(nprocs, scalers, tts, ets)
-    #             sypd = min(self.interpolate_metrics(self.component_names[i], nproc)['sypd']
-    #                     for i, nproc in enumerate(nprocs))
-    #             chsy = sum(self.interpolate_metrics(self.component_names[i], nproc)['chsy']
-    #                     for i, nproc in enumerate(nprocs))
-    #             configs.append((score, nprocs, sypd, chsy))
+def sample_key(row: dict[str, str]) -> SampleKey:
+    """Identity of one measured run; member numbers repeat across phases."""
+    return tuple(str(row[name]) for name in ("phase", "iteration", "member", "chunk"))
 
-    #     configs.sort(reverse=True)
-    #     return configs
-    
-    def random_search(self, scalers, tts, ets, min_nproc=112, max_nproc=3360, n_samples=1000):
-        configs = []
+def outlier_members(rows: list[dict[str, str]], components: list[str]) -> set[SampleKey]:
+    """Exclude only whole scalability samples where all components regress."""
+    grouped: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+    for row in rows:
+        if row["phase"] == "scalability" and row["component_name"] in components:
+            grouped.setdefault((row["phase"], row["iteration"], row["chunk"]), []).append(row)
+    excluded: set[SampleKey] = set()
+    for group in grouped.values():
+        members = sorted({row["member"] for row in group}, key=int)
+        if len(members) < 4:
+            continue
+        for member in members[3:]:
+            previous = {item for item in members if int(item) < int(member)}
+            regressed = []
+            for component in components:
+                current = next(row for row in group if row["member"] == member and row["component_name"] == component)
+                history = [row for row in group if row["member"] in previous and row["component_name"] == component]
+                regressed.append(float(current["sypd"]) < .85 * max(float(row["sypd"]) for row in history) and float(current["chsy"]) > 1.25 * min(float(row["chsy"]) for row in history))
+            if all(regressed):
+                excluded.add(sample_key(current))
+    return excluded
 
-        # np.random.seed(42)
-        for _ in range(n_samples):
-            nprocs = []
-            remaining_nproc = max_nproc
-            for i in range(self.num_components - 1):
-                # Allow allocation from min_nproc up to remaining_nproc
-                max_alloc = min(remaining_nproc - (self.num_components - i - 1) * min_nproc, remaining_nproc)
-                nproc = np.random.randint(min_nproc, max_alloc + 1) if max_alloc >= min_nproc else min_nproc
-                nprocs.append(nproc)
-                remaining_nproc -= nproc
-            # Last component gets up to remaining_nproc, but at least min_nproc
-            nprocs.append(max(min_nproc, np.random.randint(min_nproc, remaining_nproc + 1)))
-            
-            # Verify constraints
-            if min(nprocs) >= min_nproc and sum(nprocs) <= max_nproc:
-                score = self.objective_function(nprocs, scalers, tts, ets, min_nproc, max_nproc)
-                sypd = min(self.interpolate_metrics(self.component_names[i], nproc)['sypd']
-                        for i, nproc in enumerate(nprocs))
-                chsy = sum(self.interpolate_metrics(self.component_names[i], nproc)['chsy']
-                        for i, nproc in enumerate(nprocs))
-                configs.append((score, nprocs, sypd, chsy))
+def fit_models(rows: list[dict[str, str]], components: list[str], excluded: set[SampleKey] | None = None):
+    """Fit bounded Amdahl+contention and exponential component models."""
+    excluded = excluded or set()
+    try:
+        from scipy.optimize import curve_fit
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("function_fit requires scipy in the AutoLB execution environment") from exc
+    models = {}
+    for component in components:
+        data = [row for row in rows if row["component_name"].lower() == component and sample_key(row) not in excluded]
+        if len({row["nproc"] for row in data}) < 3:
+            raise ValueError(f"function_fit needs at least three distinct measurements for {component}")
+        nproc = [float(row["nproc"]) for row in data]
+        sypd = [float(row["sypd"]) for row in data]
+        chsy = [float(row["chsy"]) for row in data]
+        # p and contention are physical fractions. In particular, negative
+        # contention creates an unphysical pole and was causing the OIFS fit.
+        sypd_parameters, _ = curve_fit(
+            amdahl, nproc, sypd, p0=[max(sypd), .9, 1e-7],
+            bounds=([1e-12, 0.0, 0.0], [np.inf, 1.0, 1e-5]), maxfev=20000,
+        )
+        chsy_parameters, _ = curve_fit(exponential, nproc, chsy, p0=[max(min(chsy), 1e-6), 1e-6], maxfev=20000)
+        models[component] = (sypd_parameters, chsy_parameters)
+    return models
 
-        configs.sort(reverse=True)
-        return configs
-    
-    def generate_variations(self, nprocs, min_step = 28, num_variations = 5):
-        """
-        Generates five variations of a processor load distribution, maintaining the total sum.
+def residual_outliers(rows: list[dict[str, str]], components: list[str], preliminary_models) -> set[SampleKey]:
+    """Classic AutoLB IQR residual filter, promoted to whole-run identities."""
+    excluded: set[SampleKey] = set()
+    for component in components:
+        data = [row for row in rows if row["component_name"] == component]
+        nproc = np.array([float(row["nproc"]) for row in data])
+        sypd = np.array([float(row["sypd"]) for row in data])
+        chsy = np.array([float(row["chsy"]) for row in data])
+        expected_sypd = amdahl(nproc, *preliminary_models[component][0])
+        expected_chsy = exponential(nproc, *preliminary_models[component][1])
+        sypd_q1, sypd_q3 = np.percentile(sypd - expected_sypd, [25, 75])
+        chsy_q1, chsy_q3 = np.percentile(chsy - expected_chsy, [25, 75])
+        tolerance = 1.0 + .001 * nproc
+        low_sypd = expected_sypd + sypd_q1 - tolerance * (sypd_q3 - sypd_q1)
+        high_chsy = expected_chsy + chsy_q3 + tolerance * (chsy_q3 - chsy_q1)
+        for row, bad in zip(data, (sypd < low_sypd) | (chsy > high_chsy)):
+            if bad:
+                excluded.add(sample_key(row))
+    return excluded
 
-        The first variation is the original load distribution. The next four variations modify
-        at least half of the components by at least min_step processes, using randomized adjustments
-        to stay close to min_step. Variations ensure fairness by avoiding significant
-        decompensation, work in the integer domain, and prevent duplicates. The function
-        is adaptable to any input vector size >= 2.
-        
-        Args:
-            nprocs (list): List of integers representing processor loads.
-            min_step (int): Minimum change in load for variations.
-            num_variations (int): Number of variations to generate (members in Autosubmit).
-
-        Returns:
-            list: List of five load distribution variations, each preserving the total sum.
-        """
-        variations = [nprocs[:]]
-        seen = {tuple(nprocs)}
-        n = len(nprocs)
-        original_sum = sum(nprocs)
-        
-        if n < 2:
-            return variations
-        
-        while len(variations) < num_variations:
-            var = nprocs[:]
-            num_to_modify = max(2, (n + 1) // 2)  # At least half of components
-            indices = list(range(n))
-            random.shuffle(indices)
-            selected = indices[:num_to_modify]
-            
-            # Split into two groups: one to decrease, one to increase
-            num_decrease = num_to_modify // 2
-            num_increase = num_to_modify - num_decrease
-            if num_decrease != num_increase:
-                continue  # Ensure equal number of increases and decreases to preserve sum
-            
-            decrease_indices = selected[:num_decrease]
-            increase_indices = selected[num_decrease:]
-            
-            # Choose delta
-            # delta = random.randint(min_step, min_step + max(1, min_step // 5))
-            # delta = random.randint(min_step, 2*min_step) # More freedom
-            delta = random.randint(min_step, min_step + min_step // n)
-            
-            # Check if we can decrease without going negative
-            can_decrease = all(var[j] >= delta for j in decrease_indices)
-            if not can_decrease:
-                continue
-            
-            # Apply changes: decrease some, increase others
-            for j in decrease_indices:
-                var[j] -= delta
-            for j in increase_indices:
-                var[j] += delta
-                
-            # Verify sum and uniqueness
-            if sum(var) == original_sum and tuple(var) not in seen:
-                seen.add(tuple(var))
-                variations.append(var[:])
-                
-        return variations
-
-    def run(self, tts, ets, min_nprocs, max_nproc, min_step, dataset = "auto_lb_workflow/out/simulation_data.csv"):
-        """
-        Use non-linear least squares to fit a function, f, to per-component data and interpolate.
-        """
-        dataset_absolute = f"{self.root_dir}/{dataset}"
-        print(f"dataset_absolute {dataset_absolute}")
-
-        # Create individual tables for each component
-        df = pd.read_csv(dataset_absolute)
-
-        # Identify component columns dynamically
-        comp_columns = [col for col in df.columns if col.startswith('nproc_comp')]
-        self.num_components = len(comp_columns)
-        self.comp_dfs_cleaned = []
-        # comp_names = [f'comp{i+1}' for i in range(self.num_components)]
-
-        for i in range(self.num_components):
-            comp_df = df[[f'nproc_comp{i+1}', f'sypd_comp{i+1}', f'chsy_comp{i+1}', f'cpl_cost_comp{i+1}']].rename(
-                columns={
-                    f'nproc_comp{i+1}': 'nproc',
-                    f'sypd_comp{i+1}': 'sypd',
-                    f'chsy_comp{i+1}': 'chsy',
-                    f'cpl_cost_comp{i+1}': 'cpl_cost'
-                })
-            self.comp_dfs_cleaned.append(comp_df)
-
-        # Initial fit on raw data to detect outliers
-        for comp_df, comp_name in zip(self.comp_dfs_cleaned, self.component_names):
-            nproc = comp_df['nproc'].values
-            sypd = comp_df['sypd'].values
-            chsy = comp_df['chsy'].values
-
-            popt_sypd, _ = curve_fit(self.amdahls_law, nproc, sypd, p0=[1e-2, 1, 1e-6])
-            popt_chsy, _ = curve_fit(self.exponential, nproc, chsy, p0=[1e-2, 1e-4])
-            print("POPT sypd", popt_sypd)
-            print("POPT chsy", popt_chsy)
-            self.fit_params[comp_name] = {
-                'sypd': popt_sypd,
-                'chsy': popt_chsy,
-            }
-
-        # Remove outliers from raw data and aggregate
-        for comp_df, comp_name in zip(self.comp_dfs_cleaned, self.component_names):
-            # Detect outliers on raw data
-            outliers, _, _ = self.detect_outliers(comp_df, comp_name)
-            # Remove outliers
-            comp_df_cleaned = comp_df[~outliers].copy()
-            # Aggregate after outlier removal
-            comp_df_agg = self.aggregate_component_data(comp_df_cleaned)
-            self.comp_dfs_cleaned.append(comp_df_agg)
-
-        # Refit on cleaned, aggregated data
-        for comp_df, comp_name in zip(self.comp_dfs_cleaned, self.component_names):
-            nproc = comp_df['nproc'].values
-            sypd = comp_df['sypd'].values
-            chsy = comp_df['chsy'].values
-
-            popt_sypd, _ = curve_fit(self.amdahls_law, nproc, sypd, p0=[1e-2, 1, 1e-6])
-            popt_chsy, _ = curve_fit(self.exponential, nproc, chsy, p0=[1e-2, 1e-4])
-
-            self.fit_params[comp_name] = {
-                'sypd': popt_sypd,
-                'chsy': popt_chsy,
-            }
-
-        # Standardize
-        sypd_columns = [col for col in df.columns if col.startswith('sypd_comp')]
-        sypd_df = df[sypd_columns].min(axis=1)
-        chsy_columns = [col for col in df.columns if col.startswith('chsy_comp')]
-        chsy_df = df[chsy_columns].sum(axis=1)
-        scalers = {
-            'sypd': StandardScaler().fit(
-                sypd_df.values.reshape(-1, 1)
-                ),
-            'chsy': StandardScaler().fit(
-                chsy_df.values.reshape(-1, 1)
-                )
+def physical_rank_upper_bounds(config, lower_bounds: dict[str, int], case: CaseName) -> dict[str, int]:
+    """Return the largest individually packable rank for each component."""
+    components = config.components.balanced
+    if case == "ece3-as3":
+        capacity = config.scalability.max_nodes * config.platform.cores_per_node - sum(config.fixed_processes.values())
+        return {
+            component: capacity - sum(lower_bounds[other] for other in components if other != component)
+            for component in components
         }
+    packing_lower = {name: max(lower_bounds[name], config.scalability.max_nodes) for name in components}
+    upper_bounds = {}
+    for component in components:
+        minimum = packing_lower[component]
+        maximum = config.scalability.max_nodes * config.platform.cores_per_node // component_cost(config, component, case)
+        feasible = minimum - 1
+        while minimum <= maximum:
+            trial_rank = (minimum + maximum) // 2
+            trial = {**packing_lower, component: trial_rank}
+            try:
+                build_packing(config, config.scalability.max_nodes, trial)
+            except PackingError:
+                maximum = trial_rank - 1
+            else:
+                feasible = trial_rank
+                minimum = trial_rank + 1
+        if feasible < packing_lower[component]:
+            raise PackingError(f"no physical rank bound for {component}")
+        upper_bounds[component] = feasible
+    return upper_bounds
 
-        # Optimize: Multi-objective optimization with random search
-        self.top_configs = self.random_search(scalers, tts, ets, min_nprocs, max_nproc, n_samples=5000)
-        
-        # Report results
-        sypd_mean, sypd_std = df['sypd'].mean(), df['sypd'].std()
-        chsy_mean, chsy_std = df['chsy'].mean(), df['chsy'].std()
+def full_physical_rank_bounds(config, case: CaseName = "ece4-as4") -> dict[str, tuple[int, int]]:
+    """Return the shared, observation-independent rank domain for every case."""
+    components = config.components.balanced
+    minimum = 1 if case == "ece3-as3" else config.scalability.min_nodes
+    lower_bounds = {name: minimum for name in components}
+    cache = _SEARCH_CACHE.get()
+    key = ("bounds", _packing_key(config), config.scalability.min_nodes, config.scalability.max_nodes, case)
+    if cache is not None and key in cache:
+        return dict(cache[key])
+    physical = physical_rank_upper_bounds(config, lower_bounds, case)
+    bounds = {name: (lower_bounds[name], physical[name]) for name in components}
+    if cache is not None:
+        cache[key] = bounds
+    return dict(bounds)
 
-        print(f"\nTop 5 Optimal Configurations:")
-        for i, (score, nprocs, sypd, chsy) in enumerate(self.top_configs[:self.nsamples], 1):
-            metrics = [self.interpolate_metrics(self.component_names[j], nproc) for j, nproc in enumerate(nprocs)]
-            global_sypd = min(m['sypd'] for m in metrics)
-            global_chsy = sum(m['chsy'] for m in metrics)
-            
-            unnormalized_objective = (global_sypd - sypd_mean) - (global_chsy - chsy_mean)
-            
-            print(f"\nConfiguration {i} (nproc={nprocs}):")
-            for j, comp_name in enumerate(self.component_names):
-                print(f"  Component {j+1}: sypd={metrics[j]['sypd']:.3f}, chsy={metrics[j]['chsy']:.3f}")
-            print(f"  Global: nprocs={sum(nprocs)}, sypd={global_sypd:.3f}, chsy={global_chsy:.3f}, Score=f*_std={score:.5f}, f*={unnormalized_objective:.3f}")
+def component_rank_bounds(config, _rows=None, _models=None, case: CaseName = "ece4-as4") -> dict[str, tuple[int, int]]:
+    """Compatibility wrapper for the shared full physical rank domain."""
+    return full_physical_rank_bounds(config, case)
 
-        # Store optimal in metrics
-        for mem in range(self.nsamples):
-            score, nprocs, sypd, chsy = self.top_configs[mem]
-            for i, (nproc, component) in enumerate(zip(nprocs, self.component_names)):
-                self.metrics[self.ni][mem]["components"][component]["nproc"] = int(nproc)
-        # print(f"self.metrics[self.ni]: {self.metrics[self.ni]}")
+def physical_boundary_allocations(
+    config,
+    case: CaseName = "ece4-as4",
+    bounds: dict[str, tuple[int, int]] | None = None,
+) -> list[dict[str, int]]:
+    """Return packable lower and upper domain anchors every global search evaluates."""
+    bounds = bounds or full_physical_rank_bounds(config, case)
+    components = config.components.balanced
+    lower = {component: bounds[component][0] for component in components}
+    packing_floor = {
+        component: max(bounds[component][0], config.scalability.max_nodes)
+        if case != "ece3-as3" else bounds[component][0]
+        for component in components
+    }
+    boundaries = [lower]
+    for component in components:
+        allocation = {**packing_floor, component: bounds[component][1]}
+        if allocation not in boundaries:
+            boundaries.append(allocation)
+    return boundaries
 
-        #  - OR -
+def minimum_packing(config, ranks: dict[str, int], case: CaseName = "ece4-as4"):
 
-        # Create nprocs variations from pivot optimal to better explore the space    
-        # _, top_config_nprocs, _, _ = self.top_configs[0] # Best candidate
-        # nprocs_variations = self.generate_variations(top_config_nprocs, min_step)
-        # print(f"\nGenerated variations from top configuration:")
-        # print(nprocs_variations)
+    """Return the smallest whole-node packing feasible for predicted ranks."""
+    if case == "ece3-as3" or config.packing_rules is None:
+        raise PackingError("minimum_packing is only available for ScriptEngine cases")
+    component_cores = lambda component, count: count * component_cost(config, component, case)
+    fixed_per_node = sum(
+        component_cores(component, count)
+        for component, count in config.packing_rules.per_node.items()
+        if component != "idle"
+    ) + config.packing_rules.per_node.get("idle", 0)
+    fixed_once = sum(
+        component_cores(component, count)
+        for component, count in config.packing_rules.once.items()
+    )
+    required = fixed_once + sum(component_cores(component, count) for component, count in ranks.items())
+    lower_nodes = max(config.scalability.min_nodes, math.ceil(required / (config.platform.cores_per_node - fixed_per_node)))
+    for nodes in range(lower_nodes, config.scalability.max_nodes + 1):
+        try:
+            return build_packing(config, nodes, ranks)
+        except PackingError:
+            continue
+    raise PackingError(f"no feasible packing for {ranks}")
 
-        # Store next test set (variations) in metrics
-        # for mem in range(self.nsamples):
-        #     nprocs = nprocs_variations[mem]
-        #     for i, (nproc, component) in enumerate(zip(nprocs, self.component_names)):
-        #         self.metrics[self.ni][mem]["components"][component]["nproc"] = int(nproc)
-                # print(f"self.metrics[self.ni]: {self.metrics[self.ni]}")
-        
-        found_new_config = True
-        return found_new_config # TODO: fit no ho necessita, minmax sí. Unificar lògica
+def component_sypd_balance(sypd: dict[str, float]) -> float:
+    """Return the slowest-to-fastest component throughput ratio in [0, 1]."""
+    values = list(sypd.values())
+    if not values or min(values) <= 0:
+        return 0.0
+    return min(values) / max(values)
+
+def predicted_component_sypd(config, models, allocation: dict[str, int]) -> dict[str, float]:
+    return {
+        component: float(amdahl(allocation[component], *models[component][0]))
+        for component in config.components.balanced
+    }
+
+def balanced_ranks_are_even(config, allocation: dict[str, int]) -> bool:
+    """Return whether every balanced component uses an even MPI rank count."""
+    return all(int(allocation[component]) % 2 == 0 for component in config.components.balanced)
+
+def score_rank_allocations(config, models, allocations: list[dict[str, int]]) -> list[tuple[float, dict[str, int]]]:
+    """Score allocations by TTS/ETS performance and optional component balance."""
+    if not allocations:
+        return []
+    metrics = []
+    for allocation in allocations:
+        ranks = {name: allocation[name] for name in config.components.balanced}
+        component_sypd = predicted_component_sypd(config, models, ranks)
+        sypd = min(component_sypd.values())
+        chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
+        balance = component_sypd_balance(component_sypd)
+        metrics.append((allocation, sypd, chsy, balance))
+    sypd_bounds = min(item[1] for item in metrics), max(item[1] for item in metrics)
+    chsy_bounds = min(item[2] for item in metrics), max(item[2] for item in metrics)
+
+    def high(value, bounds):
+        low, upper = bounds
+        return 1 if upper == low else (value - low) / (upper - low)
+
+    return sorted((
+        (
+            (1 - config.balancing.balance_weight)
+            * (config.balancing.tts * high(sypd, sypd_bounds) + config.ets * (1 - high(chsy, chsy_bounds)))
+            + config.balancing.balance_weight * balance,
+            allocation,
+        )
+        for allocation, sypd, chsy, balance in metrics
+    ), reverse=True, key=lambda item: item[0])
+
+def prioritize_predicted_balance(config, models, ranked: list[tuple[float, dict[str, int]]]) -> list[tuple[float, dict[str, int]]]:
+    """Keep TTS/ETS ordering while proposing target-balanced layouts first."""
+    eligible, fallback = [], []
+    for item in ranked:
+        balance = component_sypd_balance(predicted_component_sypd(config, models, item[1]))
+        (eligible if balance >= config.balancing.balance_target_sypd_ratio else fallback).append(item)
+    return [*eligible, *fallback]
+
+def rank_distance(first: dict[str, int], second: dict[str, int], components: list[str]) -> float:
+    """Return the largest relative component-rank change between two layouts."""
+    return max(
+        abs(int(first[component]) - int(second[component]))
+        / max(1, int(first[component]), int(second[component]))
+        for component in components
+    )
+
+def measured_rank_layouts(rows: list[dict[str, str]], components: list[str]) -> list[dict[str, int]]:
+    """Return complete, unique component-rank layouts already measured."""
+    grouped: dict[SampleKey, dict[str, int]] = {}
+    for row in rows:
+        component = row.get("component_name", "").lower()
+        if component not in components or not row.get("nproc"):
+            continue
+        grouped.setdefault(sample_key(row), {})[component] = int(row["nproc"])
+    layouts = [layout for layout in grouped.values() if set(layout) == set(components)]
+    return list({tuple(layout[component] for component in components): layout for layout in layouts}.values())
+
+def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None,
+                    count: int | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
+    """Return feasible rank-only global candidates, including physical extremes."""
+    if set(models) != set(config.components.balanced):
+        raise ValueError("function-fit models must cover every balanced component")
+    count = count or config.balancing.members
+    rng = random.Random(config.balancing.optimizer_random_seed)
+    bounds = full_physical_rank_bounds(config, case)
+
+    def feasible(allocation: dict[str, int]) -> bool:
+        if not balanced_ranks_are_even(config, allocation):
+            return False
+        if case == "ece3-as3":
+            required = sum(allocation.values()) + sum(config.fixed_processes.values())
+            return math.ceil(required / config.platform.cores_per_node) <= config.scalability.max_nodes
+        try:
+            minimum_packing(config, allocation, case)
+        except PackingError:
+            return False
+        return True
+
+    def nearest_even(value: int, component: str) -> int:
+        lower, upper = bounds[component]
+        options = [candidate for candidate in (value - 1, value + 1) if lower <= candidate <= upper and candidate % 2 == 0]
+        return min(options, key=lambda candidate: (abs(candidate - value), candidate)) if value % 2 else value
+
+    raw = []
+    for boundary in physical_boundary_allocations(config, case, bounds):
+        allocation = {component: nearest_even(boundary[component], component) for component in config.components.balanced}
+        if case == "ece3-as3":
+            while not feasible(allocation):
+                reducible = [
+                    component for component in config.components.balanced
+                    if allocation[component] - 2 >= bounds[component][0]
+                ]
+                if not reducible:
+                    break
+                component = max(reducible, key=lambda name: allocation[name] - bounds[name][0])
+                allocation[component] -= 2
+        if feasible(allocation):
+            raw.append(allocation)
+    target_samples = max(samples, count, config.balancing.members)
+    attempts = 0
+    while len(raw) < target_samples and attempts < target_samples * 100:
+        attempts += 1
+        allocation = {
+            component: rng.randrange(bounds[component][0] + bounds[component][0] % 2, bounds[component][1] + 1, 2)
+            for component in config.components.balanced
+        }
+        if feasible(allocation):
+            raw.append(allocation)
+    if len(raw) < config.balancing.members:
+        raise ValueError("optimizer did not produce enough feasible rank allocations")
+    ranked = prioritize_predicted_balance(config, models, score_rank_allocations(config, models, raw))
+    selected, seen = [], set()
+    for _, allocation in ranked:
+        key = tuple(allocation[component] for component in config.components.balanced)
+        if key not in seen:
+            seen.add(key)
+            selected.append({**allocation, "strategy": "global_search"})
+        if len(selected) == count:
+            return selected
+    if len(selected) < config.balancing.members:
+        raise ValueError("optimizer did not produce enough rank-distinct candidates")
+    return selected
+
+def fill_proportionally(
+    config,
+    requested: dict[str, int],
+    case: CaseName = "ece4-as4",
+    upper_bounds: dict[str, int] | None = None,
+):
+
+    """Map rank allocations to a minimum-node packing and fill shared residual cores."""
+    ranks = {name: requested[name] for name in config.components.balanced}
+    packing = minimum_packing(config, ranks, case)
+    if len(ranks) == 1:
+        return ranks, packing
+    original = ranks.copy()
+    reserved = config.packing_rules.per_node.get("idle", 0) if config.packing_rules else 0
+    while packing.idle_cores > packing.nodes * reserved:
+        choices = []
+        for component in config.components.balanced:
+            trial = {**ranks, component: ranks[component] + 2}
+            if upper_bounds and trial[component] > upper_bounds[component]:
+                continue
+            try:
+                trial_packing = build_packing(config, packing.nodes, trial)
+            except PackingError:
+                continue
+            choices.append((trial[component] / original[component], component, trial, trial_packing))
+        if not choices:
+            break
+        _, _, ranks, packing = min(choices, key=lambda item: (item[0], item[1]))
+    return ranks, packing
+
+def pack_rank_candidates(
+    config,
+    models,
+    requested: list[dict[str, int]],
+    case: CaseName = "ece4-as4",
+    upper_bounds: dict[str, int] | None = None,
+    rows: list[dict[str, str]] | None = None,
+) -> list[dict[str, int]]:
+    """Backend adapter: ScriptEngine packs ranks; AS3 only derives a full-node request."""
+    packed, seen = [], set()
+    for candidate in requested:
+        if not balanced_ranks_are_even(config, candidate):
+            continue
+        try:
+            if case == "ece3-as3":
+                ranks = {name: candidate[name] for name in config.components.balanced}
+                required = sum(ranks.values()) + sum(config.fixed_processes.values())
+                nodes = max(config.scalability.min_nodes, math.ceil(required / config.platform.cores_per_node))
+                if nodes > config.scalability.max_nodes:
+                    continue
+            else:
+                if candidate.get("fixed_nodes") is not None:
+                    ranks = {name: candidate[name] for name in config.components.balanced}
+                    nodes = int(candidate["fixed_nodes"])
+                    packing = build_packing(config, nodes, ranks)
+                elif case == "balancer":
+                    ranks = {name: candidate[name] for name in config.components.balanced}
+                    packing = minimum_packing(config, ranks, case)
+                    nodes = packing.nodes
+                else:
+                    ranks, packing = fill_proportionally(config, candidate, case, upper_bounds)
+                    nodes = packing.nodes
+        except PackingError:
+            continue
+        key = (nodes, *(ranks[component] for component in config.components.balanced))
+        if key not in seen:
+            seen.add(key)
+            metadata = {
+                name: candidate[name]
+                for name in ("balance_step", "balance_target", "fixed_nodes")
+                if name in candidate
+            }
+            packed.append({"nodes": nodes, **ranks, "strategy": candidate.get("strategy", "global_search"), "refinement_source": candidate.get("refinement_source"), **metadata})
+    return packed
+
+def random_candidate_space(config, models, samples: int, case: CaseName = "ece4-as4", rows: list[dict[str, str]] | None = None):
+    """Sample packable rank-first layouts across the configured search bounds."""
+    rng = random.Random(config.balancing.optimizer_random_seed)
+    bounds = full_physical_rank_bounds(config, case)
+    evaluated = []
+    for _ in range(samples):
+        allocation = {
+            name: rng.randrange(bounds[name][0] + bounds[name][0] % 2, bounds[name][1] + 1, 2)
+            for name in config.components.balanced
+        }
+        if case == "ece3-as3":
+            nodes = max(config.scalability.min_nodes, math.ceil((sum(allocation.values()) + sum(config.fixed_processes.values())) / config.platform.cores_per_node))
+            if nodes > config.scalability.max_nodes:
+                continue
+            evaluated.append(({"nodes": nodes, **allocation}, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
+            continue
+        try:
+            packing = minimum_packing(config, allocation, case)
+        except PackingError:
+            continue
+        evaluated.append(({"nodes": packing.nodes, **allocation}, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
+    return evaluated
+
+def measured_component_balance(rows: list[dict[str, str]], components: list[str]) -> dict[SampleKey, float]:
+    """Return measured slowest-to-fastest SYPD ratios for complete component samples."""
+    grouped: dict[SampleKey, dict[str, float]] = {}
+    for row in rows:
+        component = row["component_name"].lower()
+        if component in components:
+            grouped.setdefault(sample_key(row), {})[component] = float(row["sypd"])
+    return {
+        key: component_sypd_balance(values)
+        for key, values in grouped.items()
+        if set(values) == set(components)
+    }
+
+def measured_objective(
+    config,
+    coupled_rows: list[dict[str, str]],
+    component_rows: list[dict[str, str]] | None = None,
+) -> dict[SampleKey, float]:
+    """Score measured runs by TTS/ETS performance and optional component balance."""
+    if not coupled_rows:
+        return {}
+    sypd = [float(row["sypd"]) for row in coupled_rows]
+    chsy = [float(row["chsy"]) for row in coupled_rows]
+    low_sypd, high_sypd = min(sypd), max(sypd)
+    low_chsy, high_chsy = min(chsy), max(chsy)
+    balance = measured_component_balance(component_rows or [], config.components.balanced)
+    scores = {}
+    for row in coupled_rows:
+        sypd_score = 1 if high_sypd == low_sypd else (float(row["sypd"]) - low_sypd) / (high_sypd - low_sypd)
+        chsy_score = 1 if high_chsy == low_chsy else 1 - (float(row["chsy"]) - low_chsy) / (high_chsy - low_chsy)
+        performance = config.balancing.tts * sypd_score + config.ets * chsy_score
+        key = sample_key(row)
+        scores[key] = (
+            (1 - config.balancing.balance_weight) * performance
+            + config.balancing.balance_weight * balance[key]
+            if key in balance else performance
+        )
+    return scores
+
+def local_refinement_candidates(config, rows: list[dict[str, str]], models, excluded: set[SampleKey], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
+    """Return spaced rank-only transfers from measured faster to bottleneck component."""
+    components = config.components.balanced
+    if len(components) < 2:
+        return []
+    by_key = {(sample_key(row), row["component_name"]): row for row in rows}
+    coupled = [row for row in rows if row["component_name"] == "coupled" and row["phase"] == "balancing" and sample_key(row) not in excluded]
+    if not coupled:
+        return []
+    scores = measured_objective(config, coupled, rows)
+    incumbent_key = max(scores, key=scores.get)
+    component_rows = {component: by_key[(incumbent_key, component)] for component in components}
+    measured_sypd = {component: float(component_rows[component]["sypd"]) for component in components}
+    if component_sypd_balance(measured_sypd) >= config.balancing.balance_target_sypd_ratio:
+        return []
+    bottleneck = min(components, key=measured_sypd.get)
+    donor = max((component for component in components if component != bottleneck), key=lambda component: float(component_rows[component]["sypd"]))
+    ranks = {component: int(component_rows[component]["nproc"]) for component in components}
+    bounds = full_physical_rank_bounds(config, case)
+    cost = {component: component_cost(config, component, case) for component in components}
+    quantum = math.lcm(cost[bottleneck], cost[donor])
+    increase, decrease = quantum // cost[bottleneck], quantum // cost[donor]
+    steps = sorted({1, config.balancing.local_refinement_steps})
+    candidates = []
+    for step in steps:
+        trial = {**ranks, bottleneck: ranks[bottleneck] + step * increase, donor: ranks[donor] - step * decrease}
+        if trial[donor] < bounds[donor][0]:
+            continue
+        candidates.append({**trial, "strategy": "local_refinement", "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]}})
+    return candidates
+
+def balance_transfer_candidates(config, rows: list[dict[str, str]], models, excluded: set[SampleKey], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
+    """Explore same-resource transfers until component SYPD reaches the target ratio."""
+    if case == "ece3-as3" or len(config.components.balanced) != 2:
+        return []
+    components = config.components.balanced
+    by_key = {(sample_key(row), row["component_name"].lower()): row for row in rows}
+    coupled = [
+        row for row in rows
+        if row["component_name"].lower() == "coupled"
+        and row["phase"] == "balancing"
+        and sample_key(row) not in excluded
+    ]
+    if not coupled:
+        return []
+    scores = measured_objective(config, coupled, rows)
+    incumbent_key = max(scores, key=scores.get)
+    try:
+        component_rows = {component: by_key[(incumbent_key, component)] for component in components}
+    except KeyError:
+        return []
+    measured_sypd = {component: float(row["sypd"]) for component, row in component_rows.items()}
+    if component_sypd_balance(measured_sypd) >= config.balancing.balance_target_sypd_ratio:
+        return []
+    bottleneck = min(components, key=measured_sypd.get)
+    donor = max(components, key=measured_sypd.get)
+    ranks = {component: int(component_rows[component]["nproc"]) for component in components}
+    try:
+        packing_data = yaml.safe_load(Path(component_rows[bottleneck]["packing"]).read_text(encoding="utf8"))
+        nodes = int(packing_data["nodes"])
+    except (KeyError, OSError, TypeError, ValueError):
+        nodes = minimum_packing(config, ranks, case).nodes
+    baseline = build_packing(config, nodes, ranks)
+    cost = {component: component_cost(config, component, case) for component in components}
+    quantum = math.lcm(cost[bottleneck], cost[donor])
+    increase, decrease = quantum // cost[bottleneck], quantum // cost[donor]
+    trials = []
+    for step in range(1, ranks[donor] // decrease + 1):
+        trial = {**ranks, bottleneck: ranks[bottleneck] + step * increase, donor: ranks[donor] - step * decrease}
+        if trial[donor] < nodes:
+            break
+        try:
+            trial_packing = build_packing(config, nodes, trial)
+        except PackingError:
+            continue
+        if trial_packing.idle_cores != baseline.idle_cores:
+            continue
+        balance = component_sypd_balance(predicted_component_sypd(config, models, trial))
+        trials.append((step, balance, trial))
+    if not trials:
+        return []
+    target = next((trial for trial in trials if trial[1] >= config.balancing.balance_target_sypd_ratio), None)
+    pivot = target or max(trials, key=lambda trial: trial[1])
+    steps = {1, max(1, pivot[0] // 2), pivot[0]}
+    selected = [trial for trial in trials if trial[0] in steps]
+    return [
+        {
+            **trial,
+            "strategy": "balance_transfer",
+            "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]},
+            "balance_step": step,
+            "balance_target": config.balancing.balance_target_sypd_ratio,
+            "fixed_nodes": nodes,
+        }
+        for step, _, trial in selected
+    ]
+
+def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
+                      case: CaseName = "ece4-as4", global_count: int | None = None):
+    """Return a deterministic packed proposal window in score order."""
+    global_count = min(
+        global_count or max(12, config.balancing.members * 4),
+        config.balancing.optimizer_samples,
+    )
+    requested = balance_transfer_candidates(config, rows, models, excluded, case)
+    requested += local_refinement_candidates(config, rows, models, excluded, case)
+    requested += candidate_ranks(
+        config,
+        models,
+        config.balancing.optimizer_samples,
+        rows,
+        count=global_count,
+        case=case,
+    )
+    bounds = full_physical_rank_bounds(config, case)
+    upper_bounds = {component: upper for component, (_, upper) in bounds.items()}
+    return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested, case, upper_bounds, rows))
+
+def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
+                      infeasible: set[tuple[int, ...]] | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
+    """Select target-balanced, rank-distinct candidates without remeasuring layouts."""
+    infeasible = infeasible or set()
+    historical = measured_rank_layouts(rows, config.components.balanced)
+    minimum_distance = max(config.balancing.minimum_candidate_rank_distance, 1e-12)
+    global_count = min(max(12, config.balancing.members * 4), config.balancing.optimizer_samples)
+    while True:
+        ranked = ranked_candidates(config, models, rows, excluded, case, global_count)
+        scored = [
+            (score, candidate, component_sypd_balance(predicted_component_sypd(config, models, candidate)))
+            for score, candidate in ranked
+        ]
+        eligible = [item for item in scored if item[2] >= config.balancing.balance_target_sypd_ratio]
+        fallback = [item for item in scored if item[2] < config.balancing.balance_target_sypd_ratio]
+        selected = []
+        for score, candidate, balance in [*eligible, *fallback]:
+            key = (candidate["nodes"], *(candidate[component] for component in config.components.balanced))
+            layouts = [*historical, *selected]
+            if key in infeasible or any(
+                rank_distance(candidate, layout, config.components.balanced) < minimum_distance
+                for layout in layouts
+            ):
+                continue
+            selected.append({
+                **candidate,
+                "predicted_score": float(score),
+                "predicted_balance_ratio": float(balance),
+                "balance_target_met": balance >= config.balancing.balance_target_sypd_ratio,
+            })
+            if len(selected) == config.balancing.members:
+                return selected
+        if global_count == config.balancing.optimizer_samples:
+            break
+        global_count = min(config.balancing.optimizer_samples, global_count * 2)
+    raise ValueError("packing adapter did not produce enough rank-distinct feasible candidates")

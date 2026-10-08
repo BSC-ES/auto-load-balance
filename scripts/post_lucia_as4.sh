@@ -31,8 +31,7 @@ else
 fi
 
 SIM_TASKTYPE="${TASKTYPE/POST_LUCIA_/SIM_}"
-MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${CONFIG_PATH}")
-module load ${MODULE_LIST}
+source "${AUTOLBWORKFLOWDIR}/scripts/load_environment.sh" "${CONFIG_PATH}"
 LUCIA_COMPONENT_NTHREADS=()
 while IFS= read -r value; do
     [[ -n "${value}" ]] && LUCIA_COMPONENT_NTHREADS+=("${value}")

@@ -8,6 +8,8 @@ from pathlib import Path
 
 import yaml
 
+from ..metrics.validation import validate_metric_rows, validate_resources
+
 from ..config.cases import CASE_NAMES, CaseName, resolve_case
 from ..config.config_manager import ConfigManager
 from ..metrics.dataset import append_table, canonical_component
@@ -80,6 +82,7 @@ def slurm_edp(args: argparse.Namespace) -> dict[str, str]:
 
 
 def validate_table(table: Path, packing: Path, config_path: Path, case: CaseName = "ece4-as4") -> None:
+    """Validate allocation accounting, including legacy resource-only tables."""
     config = ConfigManager.load_config(config_path)
     packing_data = yaml.safe_load(packing.read_text(encoding="utf8"))
     expected = packing_data["ranks"]
@@ -90,9 +93,8 @@ def validate_table(table: Path, packing: Path, config_path: Path, case: CaseName
         component = canonical_component(row["component_name"])
         if component not in expected:
             continue
-        nproc = int(row["nproc"])
-        nthreads = int(row["nthreads"])
-        ncores = int(row["ncores"])
+        checked = validate_resources(row)
+        nproc, nthreads, ncores = (checked[name] for name in ("nproc", "nthreads", "ncores"))
         expected_threads = 1 if case == "ece3-as3" else config.threads_for(component)
         if nthreads != expected_threads or ncores != nproc * nthreads:
             raise ValueError(f"Lucia accounting mismatch for {component}: {row}")
@@ -117,8 +119,10 @@ def validate_table(table: Path, packing: Path, config_path: Path, case: CaseName
 
 def main() -> None:
     args = parse_args()
-    _, _, config_path = resolve_case(Path.cwd(), args.case, args.config)
+    _, config, config_path = resolve_case(Path.cwd(), args.case, args.config)
     validate_table(args.table, args.packing, config_path, args.case)
+    with args.table.open(newline="", encoding="utf8") as stream:
+        validate_metric_rows(list(csv.DictReader(stream)), config.components.balanced, unique_components=True)
     rows = append_table(args.table, args.dataset, {
         "phase": args.phase,
         "iteration": args.iteration,

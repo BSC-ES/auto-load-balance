@@ -193,8 +193,7 @@ function post_process_talp_logs() {
 
 main() {
     # Load modules
-    MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml")
-    module load $MODULE_LIST
+    source "${AUTOLBWORKFLOWDIR}/scripts/load_environment.sh" "${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml"
 
     # Create output directory to contain all auto-lb generated files
     mkdir -p ${AUTOLBWORKFLOWDIR}/out/

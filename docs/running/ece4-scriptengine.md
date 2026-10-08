@@ -72,7 +72,7 @@ python -m src.cli.run_ece4_scriptengine \
   --graph
 ```
 
-The graph is written beside the state, under `<LOCAL_OUTPUT>/first-study/` as `workflow.dot` and, when Graphviz is available, `workflow.svg`.
+The graph is written beside the state, under `<LOCAL_OUTPUT>/first-study/` as `workflow.dot` and `workflow.svg`. SVG rendering uses only stock Python; Graphviz is not required. Node positions are stable across status updates, and both labels and colours identify states. Status and graph inspection do not contact the remote host.
 
 Without `--state`, the shipped profile uses `.out/scriptengine/state.json` and its artifacts live in `.out/scriptengine/state/`.
 
@@ -143,6 +143,8 @@ python -m src.cli.run_ece4_scriptengine \
   --state <LOCAL_OUTPUT>/first-study.json \
   --retry-failed
 ```
+
+One process owns each state path. Remote simulations are monitored in batches; only local Lucia processing uses a thread pool. Interrupted local tasks are replayed idempotently. A monitoring timeout leaves allocations active and recoverable: rerun the same command to resume, not to resubmit. SSH polling failures are recorded without declaring simulations failed. No allocation is cancelled implicitly.
 
 A simulation retry receives a new isolated runtime. Do not change the AutoLB profile or authoritative experiment YAML and then reuse an existing state: input-digest validation will reject the resume to prevent mixed measurements. Use a new state path instead.
 

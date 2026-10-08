@@ -35,8 +35,7 @@ else
     PACKING="${AUTOLBWORKFLOWDIR}/out/as3/packings/balancing_${ITERATION}_${INSTANCE}.yml"
 fi
 CONFIG_PATH="${AUTOLBWORKFLOWDIR}/config/ecearth3-as3.yml"
-MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${CONFIG_PATH}")
-module load ${MODULE_LIST}
+source "${AUTOLBWORKFLOWDIR}/scripts/load_environment.sh" "${CONFIG_PATH}"
 LUCIA_COMPONENT_NTHREADS=()
 while IFS= read -r value; do
     [[ -n "${value}" ]] && LUCIA_COMPONENT_NTHREADS+=("${value}")

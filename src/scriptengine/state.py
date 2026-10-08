@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -22,6 +24,21 @@ TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 
 class StateError(RuntimeError):
     pass
+
+
+@contextmanager
+def workflow_lock(state_path: Path):
+    """Allow one orchestration process per study; snapshots remain readable."""
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    with state_path.with_suffix(state_path.suffix + ".lock").open("a") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise StateError(f"another process owns this workflow: {state_path}") from None
+        try:
+            yield
+        finally:
+            fcntl.flock(stream, fcntl.LOCK_UN)
 
 
 def utc_now() -> str:

@@ -18,8 +18,7 @@ AUTOLBWORKFLOWDIR="${ROOTDIR}/auto_lb_workflow"
 CONFIG_PATH="${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml"
 
 # Load modules
-MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml")
-module load $MODULE_LIST
+source "${AUTOLBWORKFLOWDIR}/scripts/load_environment.sh" "${CONFIG_PATH}"
 
 # Load number of samples (ex-members)
 NSAMPLES=$(grep -Po '(?<=num_samples: ).*' "${AUTOLBWORKFLOWDIR}/config/ecearth4-as4.yml")

@@ -14,8 +14,7 @@ if [[ ! "${TASKTYPE}" =~ ^LOAD_BALANCE_([0-9]+)$ ]]; then
     exit 2
 fi
 ITERATION=${BASH_REMATCH[1]}
-MODULE_LIST=$(grep -Po '(?<=modules: ).*' "${AUTOLBWORKFLOWDIR}/config/ecearth3-as3.yml")
-module load ${MODULE_LIST}
+source "${AUTOLBWORKFLOWDIR}/scripts/load_environment.sh" "${CONFIG_PATH}"
 cd "${AUTOLBWORKFLOWDIR}"
 python -m src.cli.run_load_balancer_autosubmit \
     --rootdir "${ROOTDIR}" --iteration "${ITERATION}" --case ece3-as3 \

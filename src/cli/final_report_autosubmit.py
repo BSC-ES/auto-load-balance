@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 from collections import defaultdict
 from pathlib import Path
 from statistics import fmean
@@ -11,15 +10,14 @@ import yaml
 from ..config.cases import CASE_NAMES, resolve_case
 from ..metrics.prediction_validation import validate_predictions
 from ..metrics.edp import EDP_POLICY, EDP_UNIT, aggregate_edp, edp_value
-from .run_load_balancer_autosubmit import (
-    fit_models,
+from ..metrics.validation import read_measurements
+from ..balancers.pipeline import analyze_measurements
+from ..plotters.function_fit import write_diagnostics
+from ..balancers.function_fit import (
     measured_component_balance,
     measured_objective,
-    outlier_members,
     random_candidate_space,
-    residual_outliers,
     sample_key,
-    write_diagnostics,
 )
 
 
@@ -156,8 +154,7 @@ def main() -> None:
     config_path = args.config.resolve() if args.config else None
     spec, config, _ = resolve_case(workflow, args.case, config_path)
     artifact_dir = workflow if args.dataset.parent.name != "out" else workflow / "out"
-    with args.dataset.open(newline="", encoding="utf8") as stream:
-        rows = list(csv.DictReader(stream))
+    rows = read_measurements(args.dataset, config.components.balanced)
     aggregated = aggregate_simulation_rows(rows)
     coupled = [row for row in aggregated if row["component_name"].lower() == "coupled"]
     if not coupled:
@@ -173,9 +170,8 @@ def main() -> None:
     eligible = [row for row in coupled if row["balance_target_met"]] if balance_enforced else []
     best = max((eligible or coupled) if balance_enforced else coupled, key=lambda row: row["objective"])
 
-    preliminary = fit_models(rows, config.components.balanced)
-    excluded = residual_outliers(rows, config.components.balanced, preliminary)
-    models = fit_models(rows, config.components.balanced, excluded)
+    analysis = analyze_measurements(config, rows, spec.name, propose=False)
+    models, excluded = analysis.models, analysis.excluded
     final_iteration = max(int(row["iteration"]) for row in coupled if row["phase"] == "balancing")
     candidates = []
     for member in sorted({int(row["member"]) for row in coupled if row["phase"] == "balancing" and int(row["iteration"]) == final_iteration}):

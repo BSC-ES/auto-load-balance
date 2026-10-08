@@ -10,6 +10,7 @@ from typing import Any
 
 from ..cli.collect_metrics_autosubmit import validate_table
 from ..metrics.dataset import append_table, canonical_component, lucia_component_name
+from ..metrics.validation import validate_metric_rows
 from ..metrics.edp import edp_metadata, slurm_energy_from_mapping
 from ..config.models import WorkflowConfig
 from .configs import ScriptEngineTask
@@ -142,20 +143,7 @@ class LuciaProcessor:
             raise PostProcessingError(f"Lucia table does not exist: {table}")
         with table.open(newline="", encoding="utf8") as stream:
             rows = list(csv.DictReader(stream))
-        if not rows:
-            raise PostProcessingError(f"Lucia table is empty: {table}")
-        names = {canonical_component(row.get("component_name", "")) for row in rows}
-        expected = set(self.config.components.balanced) | {"coupled"}
-        missing = expected - names
-        if missing:
-            raise PostProcessingError(f"Lucia table misses required rows {sorted(missing)}: {table}")
-        for row in rows:
-            for metric in ("sypd", "chsy", "cpl_cost"):
-                if row.get(metric) in (None, ""):
-                    raise PostProcessingError(f"Lucia table has incomplete {metric} row: {row}")
-                try:
-                    value = float(row[metric])
-                except ValueError as exc:
-                    raise PostProcessingError(f"Lucia table has non-numeric {metric}: {row}") from exc
-                if value != value:
-                    raise PostProcessingError(f"Lucia table has non-finite {metric}: {row}")
+        try:
+            validate_metric_rows(rows, self.config.components.balanced, unique_components=True)
+        except ValueError as exc:
+            raise PostProcessingError(f"invalid Lucia table {table}: {exc}") from exc

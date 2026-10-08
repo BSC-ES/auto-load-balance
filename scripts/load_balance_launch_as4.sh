@@ -15,8 +15,7 @@ if [[ ! "${TASKTYPE}" =~ ^LOAD_BALANCE_([0-9]+)$ ]]; then
     exit 2
 fi
 ITERATION=${BASH_REMATCH[1]}
-MODULE_LIST=$(python -c '''import sys, yaml; modules = yaml.safe_load(open(sys.argv[1]))["env"]["modules"]; print(modules if isinstance(modules, str) else " ".join(modules))''' "${CONFIG_PATH}")
-module load ${MODULE_LIST}
+source "${AUTOLBWORKFLOWDIR}/scripts/load_environment.sh" "${CONFIG_PATH}"
 cd "${AUTOLBWORKFLOWDIR}"
 python -m src.cli.run_load_balancer_autosubmit \
     --rootdir "${ROOTDIR}" --iteration "${ITERATION}" --case ece4-as4 --config "${CONFIG_PATH}" \

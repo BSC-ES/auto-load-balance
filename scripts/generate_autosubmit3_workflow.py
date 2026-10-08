@@ -123,7 +123,7 @@ def generate(root: Path, config_path: Path) -> str:
     replacement = """function config_validator() {
   set +xuve
   echo "Skipping config validator for AutoLB Autosubmit 3 integration"
-  module load ESMValTool pydantic NCO
+  source "${ROOTDIR}/auto_lb_workflow/scripts/load_environment.sh" "${ROOTDIR}/auto_lb_workflow/config/ecearth3-as3.yml"
   python "${ROOTDIR}/auto_lb_workflow/scripts/generate_autosubmit3_workflow.py" --experiment-root "${ROOTDIR}" --write
   set -xuve
 }"""

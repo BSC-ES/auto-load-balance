@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Mapping
 
 IDENTITY = ("phase", "iteration", "member", "chunk", "component_name")
+METRIC_FIELDS = ("component_name", "nproc", "nthreads", "ncores", "sypd", "chsy", "cpl_cost")
 COMPONENT_ALIASES = {"openifs": "oifs", "atmifs": "oifs", "oceanx": "nemo", "rnfmap": "rnfm"}
 LUCIA_COMPONENT_NAMES = {"oifs": "OpenIFS", "nemo": "oceanx", "rnfm": "RNFMAP"}
 
@@ -36,7 +37,7 @@ def append_table(
             rows.append(row)
     if not rows:
         raise ValueError(f"Lucia table is empty: {table_path}")
-    required = {"component_name", "nproc", "nthreads", "ncores", "sypd", "chsy", "cpl_cost"}
+    required = set(METRIC_FIELDS)
     missing = required - set(rows[0])
     if missing:
         raise ValueError(f"Lucia table misses required columns: {sorted(missing)}")

@@ -96,7 +96,7 @@ class BalancingConfig(BaseModel):
 class EnvironmentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    modules: str = Field(min_length=1)
+    modules: str = ""
 
 
 class DevelopmentConfig(BaseModel):
@@ -139,7 +139,7 @@ class WorkflowConfig(BaseModel):
     balancing: BalancingConfig
     component_nthreads: dict[str, int] = Field(default_factory=dict)
     fixed_processes: dict[str, int] = Field(default_factory=dict)
-    env: EnvironmentConfig
+    env: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
     scriptengine: ScriptEngineConfig | None = None
     dev: DevelopmentConfig = Field(default_factory=DevelopmentConfig)
 

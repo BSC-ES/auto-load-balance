@@ -2,119 +2,35 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
-import itertools
-import math
 from pathlib import Path
 
 import yaml
 
 from ..config.cases import CASE_NAMES, resolve_case
-from ..metrics.dataset import canonical_component
+from ..metrics.dataset import canonical_component as canonical_component
 from ..metrics.edp import EDP_POLICY, EDP_UNIT, edp_value
-from .run_load_balancer_autosubmit import (
+from ..metrics.validation import read_measurements
+from ..balancers.pipeline import analyze_measurements, fit_diagnostics
+from ..balancers.pipeline import propose_candidates as propose_candidates, EXHAUSTIVE_GRID_LIMIT as EXHAUSTIVE_GRID_LIMIT
+from ..balancers.function_fit import (
     component_cost,
-    full_physical_rank_bounds,
     component_sypd_balance,
     exponential,
-    fit_models,
     measured_component_balance,
     measured_objective,
     predicted_component_sypd,
     residual_outliers,
-    measured_rank_layouts,
-    minimum_packing,
-    rank_distance,
-    score_rank_allocations,
     sample_key,
-    select_candidates,
 )
-from ..packing import PackingError, build_packing
+from ..packing import PackingError as PackingError, build_packing
+from ..balancers import function_fit as _core
 
 
-EXHAUSTIVE_GRID_LIMIT = 20_000
-
-
-def read_measurements(dataset: Path, components: list[str]) -> list[dict[str, str]]:
-    """Reject malformed/incomplete measurements before fitting or writing output."""
-    required = {"phase", "iteration", "member", "chunk", "component_name", "nproc", "sypd", "chsy"}
-    with dataset.open(newline="", encoding="utf8") as stream:
-        reader = csv.DictReader(stream)
-        missing = required - set(reader.fieldnames or [])
-        if missing:
-            raise ValueError(f"missing required dataset columns: {', '.join(sorted(missing))}")
-        rows = list(reader)
-    if not rows:
-        raise ValueError("measurement dataset is empty")
-    grouped = {}
-    for row in rows:
-        if not isinstance(row["component_name"], str) or not row["component_name"].strip():
-            raise ValueError("invalid measured component_name")
-        row["component_name"] = canonical_component(row["component_name"])
-        for name in ("nproc", "sypd", "chsy"):
-            try:
-                value = float(row[name])
-            except (TypeError, ValueError):
-                raise ValueError(f"invalid measured {name}: {row[name]!r}") from None
-            if not math.isfinite(value) or value <= 0 or (name == "nproc" and not value.is_integer()):
-                raise ValueError(f"invalid measured {name}: {row[name]!r}")
-        row["nproc"] = str(int(float(row["nproc"])))
-        for name in ("iteration", "member", "chunk"):
-            if not str(row[name]).isdigit() or int(row[name]) < 1:
-                raise ValueError(f"invalid measured {name}: {row[name]!r}")
-        if row["phase"] not in {"scalability", "balancing"}:
-            raise ValueError(f"invalid measured phase: {row['phase']!r}")
-        sample = grouped.setdefault(sample_key(row), set())
-        if row["component_name"] in sample:
-            raise ValueError(f"duplicate component measurement for {sample_key(row)}")
-        sample.add(row["component_name"])
-    for key, names in grouped.items():
-        if not {*components, "coupled"}.issubset(names):
-            raise ValueError(f"incomplete measured sample {key}: requires balanced components and coupled")
-    return rows
-
-
-def propose_candidates(config, models, rows, excluded, case):
-    """Exhaust small rank grids; keep larger analyses explicitly heuristic."""
-    bounds = full_physical_rank_bounds(config, case)
-    components = config.components.balanced
-    domains = [range(bounds[name][0] + bounds[name][0] % 2, bounds[name][1] + 1, 2) for name in components]
-    grid_size = math.prod(len(domain) for domain in domains)
-    if grid_size > EXHAUSTIVE_GRID_LIMIT:
-        candidates = select_candidates(config, models, rows, excluded, case=case)
-        return candidates, {"method": "seeded_random_search", "rank_grid_size": grid_size,
-                            "optimality": "heuristic; no global optimum guarantee"}
-    packed = []
-    for values in itertools.product(*domains):
-        ranks = dict(zip(components, values))
-        try:
-            packing = minimum_packing(config, ranks, case)
-        except PackingError:
-            continue
-        packed.append({"nodes": packing.nodes, **ranks, "strategy": "exhaustive_search"})
-    ranked = score_rank_allocations(config, models, packed)
-    historical = measured_rank_layouts(rows, components)
-    available = [(score, allocation, component_sypd_balance(predicted_component_sypd(config, models, allocation)))
-                 for score, allocation in ranked
-                 if all(rank_distance(allocation, old, components) >= max(config.balancing.minimum_candidate_rank_distance, 1e-12)
-                        for old in historical)]
-    target = config.balancing.balance_target_sypd_ratio
-    balanced = [item for item in available if item[2] >= target]
-    fallback = [item for item in available if item[2] < target]
-    selected = []
-    for score, allocation, balance in [*balanced, *fallback]:
-        if any(rank_distance(allocation, old, components) < max(config.balancing.minimum_candidate_rank_distance, 1e-12)
-               for old in selected):
-            continue
-        selected.append({**allocation, "predicted_score": float(score),
-                         "predicted_balance_ratio": float(balance), "balance_target_met": balance >= target})
-        if len(selected) == config.balancing.members:
-            break
-    return selected, {"method": "exhaustive_search", "rank_grid_size": grid_size,
-                      "evaluated_feasible_layouts": len(packed), "novel_feasible_layouts": len(available),
-                      "optimality": "first proposal is model-optimal under the target/novelty policy; not a measured optimum",
-                      "status": "complete" if len(selected) == config.balancing.members else "feasible novel domain exhausted"}
+def __getattr__(name):
+    if name.startswith("_"):
+        raise AttributeError(name)
+    return getattr(_core, name)
 
 
 def parse_args() -> argparse.Namespace:
@@ -136,24 +52,12 @@ def main() -> None:
         raise ValueError("analysis output must not replace an input file")
     spec, config, _ = resolve_case(Path.cwd(), args.case, config_path)
     rows = read_measurements(dataset, config.components.balanced)
-    preliminary = fit_models(rows, config.components.balanced)
-    excluded = residual_outliers(rows, config.components.balanced, preliminary)
-    outlier_filter_status = "applied"
-    if any(len({row["nproc"] for row in rows if row["component_name"] == component and sample_key(row) not in excluded}) < 3
-           for component in config.components.balanced):
-        excluded = set()
-        outlier_filter_status = "retained all samples: filtering would leave fewer than three distinct ranks"
-    models = fit_models(rows, config.components.balanced, excluded)
-    # Exact flat curves must not acquire fictitious slope from fit tolerances.
-    for component in config.components.balanced:
-        support = [row for row in rows if row["component_name"] == component and sample_key(row) not in excluded]
-        sypd = {float(row["sypd"]) for row in support}
-        chsy = {float(row["chsy"]) for row in support}
-        models[component] = ((next(iter(sypd)), 0., 0.) if len(sypd) == 1 else models[component][0],
-                             (next(iter(chsy)), 0.) if len(chsy) == 1 else models[component][1])
-    candidates, search = propose_candidates(config, models, rows, excluded, spec.name)
+    analysis = analyze_measurements(config, rows, spec.name, residual_filter=residual_outliers)
+    models, excluded = analysis.models, analysis.excluded
+    candidates, search = analysis.candidates, analysis.search
+    outlier_filter_status = analysis.outlier_filter_status
 
-    physical_bounds = full_physical_rank_bounds(config, spec.name)
+    physical_bounds = analysis.bounds
 
     component_balance = measured_component_balance(rows, config.components.balanced)
     coupled = [row for row in rows if row["component_name"] == "coupled"]
@@ -191,17 +95,7 @@ def main() -> None:
             "balance_target_met": candidate["balance_target_met"],
         })
 
-    fit_validation = {}
-    for component in config.components.balanced:
-        support = [row for row in rows if row["component_name"] == component and sample_key(row) not in excluded]
-        measured = [float(row["sypd"]) for row in support]
-        predicted = [predicted_component_sypd(config, models, {name: int(row["nproc"]) for name in config.components.balanced})[component]
-                     for row in support]
-        relative_rms = math.sqrt(sum((actual - fitted)**2 for actual, fitted in zip(measured, predicted)) / len(support)) / (sum(measured) / len(support))
-        fit_validation[component] = {"distinct_ranks": len({row["nproc"] for row in support}),
-                                     "observed_rank_range": [min(int(row["nproc"]) for row in support), max(int(row["nproc"]) for row in support)],
-                                     "sypd_relative_rms": relative_rms,
-                                     "status": "poor fit: predictions require validation" if relative_rms > .1 else "fit residual check passed; not an extrapolation guarantee"}
+    fit_validation = fit_diagnostics(config, rows, models, excluded)
     source_digest = hashlib.sha256(dataset.read_bytes()).hexdigest()
     output = {
         "case": spec.name,

@@ -74,7 +74,7 @@ balancing:
   balance_target_sypd_ratio: 0.9
 
 env:
-  modules: ESMValTool pydantic NCO
+  modules: ""  # Optional site-specific modules
 
 dev:
   toy_model: false
@@ -285,11 +285,11 @@ Candidate proposals are ordered to try predicted layouts meeting the target firs
 
 ### `env.modules`
 
-**Type:** non-empty string.
+**Type:** optional string; default and shipped value: `""`.
 
-**Shipped value:** `ESMValTool pydantic NCO`.
+Activate a Python environment containing AutoLB and Lucia Lite dependencies before running their jobs. Autosubmit loads this list only when it is non-empty; retain site-specific module names when needed. The environment loader itself needs Python and PyYAML. ESMValTool and NCO are not required.
 
-Autosubmit jobs load this module list for AutoLB and Lucia Lite. Adapt it to the modules available on the Autosubmit host. Direct ScriptEngine uses `scriptengine.conda_prefix` on the remote host; the local AutoLB process still needs its Python dependencies.
+Direct ScriptEngine ignores `env.modules` and uses `scriptengine.conda_prefix` on the remote host; the local AutoLB process needs its own prepared Python environment. See [Development and portability](development.md#runtime-dependencies).
 
 ### `dev.toy_model`
 

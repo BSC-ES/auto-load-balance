@@ -2,18 +2,16 @@
 from __future__ import annotations
 
 import argparse
-import csv
 from pathlib import Path
 
 import yaml
 
 from ..config.cases import CASE_NAMES, resolve_case
-from ..metrics.dataset import canonical_component
+from ..metrics.validation import read_measurements
+from ..balancers.pipeline import analyze_measurements
 from ..allocation import raw_allocation, write_raw_allocation
-from .run_load_balancer_autosubmit import (
-    amdahl, exponential, fit_models, outlier_members, ranked_candidates,
-    residual_outliers, update_balancing_processors,
-)
+from ..balancers.function_fit import amdahl, exponential, ranked_candidates
+from .run_load_balancer_autosubmit import update_balancing_processors
 
 
 def parse_args() -> argparse.Namespace:
@@ -63,12 +61,9 @@ def main() -> None:
                                                   "nodes": key(failed)[0], "oifs": key(failed)[1], "nemo": key(failed)[2],
                                                   "reason": "model_initialization_failure"})
     infeasible = {(int(item["nodes"]), int(item["oifs"]), int(item["nemo"])) for item in registry["layouts"]}
-    with (workflow / "out" / "measurements.csv").open(newline="", encoding="utf8") as stream:
-        rows = [{**row, "component_name": canonical_component(row["component_name"])} for row in csv.DictReader(stream)]
-    regressions = outlier_members(rows, config.components.balanced)
-    preliminary = fit_models(rows, config.components.balanced)
-    excluded = residual_outliers(rows, config.components.balanced, preliminary)
-    models = fit_models(rows, config.components.balanced, excluded)
+    rows = read_measurements(workflow / "out" / "measurements.csv", config.components.balanced)
+    analysis = analyze_measurements(config, rows, spec.name, propose=False)
+    models, excluded = analysis.models, analysis.excluded
     used = {key(candidate) for index, candidate in enumerate(candidates) if index != args.member - 1}
     replacement = None
     for score, candidate in ranked_candidates(config, models, rows, excluded, args.case):

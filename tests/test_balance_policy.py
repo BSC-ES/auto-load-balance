@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-import src.cli.run_load_balancer_autosubmit as candidate_module
+import src.balancers.function_fit as candidate_module
 from src.cli.run_load_balancer_autosubmit import (
     balance_transfer_candidates,
     component_sypd_balance,

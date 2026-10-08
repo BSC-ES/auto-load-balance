@@ -76,7 +76,7 @@ def test_candidates_explore_physical_scriptengine_ranks_beyond_observations():
     ],
 )
 def test_global_candidate_search_uses_full_physical_domain_for_every_case(monkeypatch, case, profile):
-    import src.cli.run_load_balancer_autosubmit as candidate_module
+    import src.balancers.function_fit as candidate_module
 
     config = ConfigManager.load_config(ROOT / "config" / profile)
     models = {
@@ -123,7 +123,7 @@ def test_global_candidate_search_uses_full_physical_domain_for_every_case(monkey
 
 
 def test_ranked_candidates_respect_the_requested_global_sample_window(monkeypatch):
-    import src.cli.run_load_balancer_autosubmit as candidate_module
+    import src.balancers.function_fit as candidate_module
 
     config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
     config.balancing.optimizer_samples = 17
@@ -154,7 +154,7 @@ def test_ranked_candidates_respect_the_requested_global_sample_window(monkeypatc
 
 
 def test_selection_refills_the_global_sample_window(monkeypatch):
-    import src.cli.run_load_balancer_autosubmit as candidate_module
+    import src.balancers.function_fit as candidate_module
 
     config = ConfigManager.load_config(ROOT / "config" / "ecearth4-as4.yml")
     config.balancing.members = 1
@@ -186,7 +186,7 @@ def test_selection_refills_the_global_sample_window(monkeypatch):
 
 
 def test_selection_excludes_measured_and_nearby_rank_layouts(monkeypatch):
-    import src.cli.run_load_balancer_autosubmit as candidate_module
+    import src.balancers.function_fit as candidate_module
 
     config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
     config.balancing.members = 2

@@ -86,7 +86,7 @@ See [EC-Earth 3 + Autosubmit 3](docs/running/ece3-as3.md).
 
 ### EC-Earth 4 + ScriptEngine-only
 
-Clone `auto_lb_workflow` on your local computer. Use a previously compiled EC-Earth project on the HPC host. Configure `config/ecearth4-scriptengine.yml`. Create the local workflow graph before submitting jobs:
+Clone `auto_lb_workflow` on an orchestration host, such as a VPS, with direct SSH access to the HPC host. Use a previously compiled EC-Earth project there. Configure `config/ecearth4-scriptengine.yml`. Create the local workflow graph before submitting jobs:
 
 ```bash
 python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine --initialize
@@ -100,7 +100,7 @@ See [EC-Earth 4 + ScriptEngine](docs/running/ece4-scriptengine.md).
 
 ### Balancer standalone
 
-Clone `auto_lb_workflow` on your local computer. Analyze an existing measurement table without modifying it or submitting work:
+Clone `auto_lb_workflow` on your analysis host. Analyze an existing measurement table without modifying it or submitting work:
 
 ```bash
 python -m src.cli.run_balancer --case balancer --config config/ecearth4-scriptengine.yml --dataset out/measurements.csv --output-dir out/
@@ -158,6 +158,7 @@ The complete user documentation is in [`docs/`](docs/index.md):
 - [Methodology](docs/methodology.md)
 - [Adding a new integration](docs/integrations.md)
 - [Command and terminology reference](docs/reference.md)
+- [Development and portability](docs/development.md)
 
 ## License
 

@@ -42,9 +42,10 @@ class RemoteExecutor:
     def target(self) -> str:
         return f"{self.user}@{self.host}" if self.user else self.host
 
-    def run(self, command: str, timeout: float | None = None, check: bool = True) -> RemoteResult:
+    def run(self, command: str, timeout: float | None = None, check: bool = True, input: str | None = None) -> RemoteResult:
         completed = self.runner(
-            ["ssh", self.target, "bash", "-lc", shlex.quote(command)],
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", self.target, "bash", "-lc", shlex.quote(command)],
+            input=input,
             text=True,
             capture_output=True,
             timeout=timeout,
@@ -60,7 +61,7 @@ class RemoteExecutor:
         self.run(f"mkdir -p {parent}", timeout=timeout)
         destination = f"{self.target}:{remote}"
         completed = self.runner(
-            ["scp", str(local), destination],
+            ["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", str(local), destination],
             text=True,
             capture_output=True,
             timeout=timeout,
@@ -75,7 +76,7 @@ class RemoteExecutor:
         local.parent.mkdir(parents=True, exist_ok=True)
         source = f"{self.target}:{remote}"
         completed = self.runner(
-            ["scp", "-r", source, str(local)],
+            ["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-r", source, str(local)],
             text=True,
             capture_output=True,
             timeout=timeout,
@@ -117,9 +118,9 @@ def parse_sacct(output: str) -> list[tuple[str, str]]:
 def terminal_slurm_state(rows: Sequence[tuple[str, str]]) -> tuple[str, str] | None:
     if not rows:
         return None
-    priority = ("CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "FAILED", "COMPLETED")
+    priority = ("CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "BOOT_FAIL", "DEADLINE", "PREEMPTED", "REVOKED", "SPECIAL_EXIT", "FAILED", "COMPLETED")
     for wanted in priority:
         for state, exit_code in rows:
             if state.startswith(wanted):
                 return state, exit_code
-    return rows[-1]
+    return None

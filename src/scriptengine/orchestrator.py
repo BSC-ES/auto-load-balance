@@ -1,44 +1,38 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
 import json
 import subprocess
 import sys
+import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
-from threading import RLock
 from typing import Any
 
 import yaml
 
 from ..config.cases import resolve_case
-from ..config.models import ScriptEngineConfig, WorkflowConfig
+from ..config.models import WorkflowConfig
 from ..packing import Packing, build_packing, scalability_node_counts, write_packing
-from ..cli.run_load_balancer_autosubmit import (
-    amdahl,
-    exponential,
-    fit_models,
-    outlier_members,
-    random_candidate_space,
-    residual_outliers,
-    select_candidates,
-    write_diagnostics,
-)
+from ..metrics.validation import read_measurements
+from ..balancers.pipeline import analyze_measurements, candidate_record
+from ..plotters.function_fit import write_diagnostics
+from ..balancers.function_fit import random_candidate_space
 from .configs import ExperimentLayout, ScriptEngineTask, safe_task_name, task_run_dir, task_runtime_dir, workflow_digest
 from .graph import render_graph
 from .options import ScriptEngineOptions
 from .post import LuciaProcessor
 from .runner import ScriptEngineRunner, SimulationError
+from .remote import RemoteError
 from .state import (
-    StateError,
     assert_compatible,
     create_state,
     ready_jobs,
     read_state,
     save_state,
     transition,
+    workflow_lock,
 )
 
 
@@ -46,7 +40,7 @@ class OrchestrationError(RuntimeError):
     pass
 
 
-def _task_job(name: str, phase: str, iteration: int, member: int, dependencies: list[str], packing: Path | None, layout: ExperimentLayout, workflow_id: str) -> dict[str, Any]:
+def _task_job(name: str, phase: str, iteration: int, member: int, dependencies: list[str], packing: Path | None, layout: ExperimentLayout, workflow_id: str, nodes: int | None = None) -> dict[str, Any]:
     task = {
         "id": name,
         "kind": "simulation",
@@ -57,6 +51,7 @@ def _task_job(name: str, phase: str, iteration: int, member: int, dependencies: 
         "packing": str(packing) if packing else None,
     }
     if packing:
+        task["nodes"] = nodes
         task["run_dir"] = task_run_dir(layout, name, workflow_id)
         task["remote_runtime"] = None
     return task
@@ -72,7 +67,7 @@ def build_initial_jobs(config: WorkflowConfig, layout: ExperimentLayout, state_d
         packing = build_packing(config, node_count)
         packing_path = packing_dir / f"{name}.yml"
         write_packing(packing_path, packing)
-        jobs.append(_task_job(name, "scalability", 1, member, ["MODEL_BUILT"], packing_path, layout, workflow_id))
+        jobs.append(_task_job(name, "scalability", 1, member, ["MODEL_BUILT"], packing_path, layout, workflow_id, nodes=node_count))
         post = f"POST_LUCIA_SCALABILITY_{member}"
         jobs.append({
             "id": post,
@@ -150,13 +145,6 @@ def _task_from_job(job: dict[str, Any]) -> ScriptEngineTask:
     )
 
 
-def _load_rows(path: Path) -> list[dict[str, str]]:
-    if not path.exists():
-        return []
-    with path.open(newline="", encoding="utf8") as stream:
-        return list(csv.DictReader(stream))
-
-
 def _write_candidates(root: Path, iteration: int, config: WorkflowConfig, models, rows, excluded, candidates: list[dict[str, Any]], state_dir: Path) -> None:
     result: list[dict[str, Any]] = []
     for member, candidate in enumerate(candidates, start=1):
@@ -164,36 +152,7 @@ def _write_candidates(root: Path, iteration: int, config: WorkflowConfig, models
         packing = build_packing(config, int(candidate["nodes"]), ranks)
         packing_path = state_dir / "packings" / f"SIM_BALANCING_{iteration}_{member}.yml"
         write_packing(packing_path, packing)
-        predictions = {
-            name: {
-                "sypd": float(amdahl(ranks[name], *models[name][0])),
-                "chsy": float(exponential(ranks[name], *models[name][1])),
-                "cpl_cost": None,
-            }
-            for name in ranks
-        }
-        predictions["coupled"] = {
-            "sypd": min(value["sypd"] for value in predictions.values()),
-            "chsy": sum(value["chsy"] for value in predictions.values()),
-            "cpl_cost": None,
-        }
-        result.append({
-            "member": member,
-            "strategy": candidate.get("strategy", "global_search"),
-            "refinement_source": candidate.get("refinement_source"),
-            "balance_step": candidate.get("balance_step"),
-            "predicted_score": candidate["predicted_score"],
-            "predicted_balance_ratio": candidate["predicted_balance_ratio"],
-            "balance_target_met": candidate["balance_target_met"],
-            "iteration": iteration,
-            "nodes": int(candidate["nodes"]),
-            "ranks": ranks,
-            "packing": str(packing_path),
-            "predictions": predictions,
-            "predicted_coupled_sypd": predictions["coupled"]["sypd"],
-            "predicted_coupled_chsy": predictions["coupled"]["chsy"],
-            "predicted_cpl_cost": None,
-        })
+        result.append({**candidate_record(config, models, candidate, member, packing_path), "iteration": iteration})
     output = state_dir / f"candidates_{iteration}.yml"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(yaml.safe_dump({"case": "ece4-scriptengine", "iteration": iteration, "candidates": result}, sort_keys=False), encoding="utf8")
@@ -214,13 +173,9 @@ def _generate_candidates(
     state_dir: Path,
     dataset: Path,
 ) -> list[dict[str, Any]]:
-    rows = _load_rows(dataset)
-    if not rows:
-        raise OrchestrationError("cannot balance without measurements.csv")
-    preliminary = fit_models(rows, config.components.balanced)
-    excluded = residual_outliers(rows, config.components.balanced, preliminary)
-    models = fit_models(rows, config.components.balanced, excluded)
-    candidates = select_candidates(config, models, rows, excluded, case="ece4-scriptengine")
+    rows = read_measurements(dataset, config.components.balanced)
+    analysis = analyze_measurements(config, rows, "ece4-scriptengine")
+    models, excluded, candidates = analysis.models, analysis.excluded, analysis.candidates
     _write_candidates(root, iteration, config, models, rows, excluded, candidates, state_dir)
     write_diagnostics(
         root,
@@ -283,8 +238,6 @@ class ScriptEngineOrchestrator:
         self.contract = self.config.scriptengine
         self.options = options or ScriptEngineOptions()
         self._experiment_layout: ExperimentLayout | None = None
-        self._state_lock = RLock()
-        self._dataset_lock = RLock()
         self.runner = ScriptEngineRunner(self.root, self.config, self.contract, options=self.options)
         self.dataset = self.state_dir / "measurements.csv"
         self.processor = LuciaProcessor(
@@ -293,7 +246,6 @@ class ScriptEngineOrchestrator:
             self.runner.remote,
             self.config_path,
             options=self.options,
-            dataset_lock=self._dataset_lock,
             artifact_root=self.state_dir / "artifacts",
         )
 
@@ -341,22 +293,17 @@ class ScriptEngineOrchestrator:
         }
 
     def status(self) -> dict[str, Any]:
-        state = read_state(self.state_path)
-        assert_compatible(state, self._input_digest(self._layout()))
-        return state
+        return read_state(self.state_path)
 
     def _save_graph(self, state: dict[str, Any]) -> None:
-        with self._state_lock:
-            save_state(self.state_path, state)
-            render_graph(state, self.state_dir)
+        save_state(self.state_path, state)
+        render_graph(state, self.state_dir)
 
     def _transition(self, state: dict[str, Any], job_id: str, status: str, **fields: Any) -> dict[str, Any]:
-        with self._state_lock:
-            return transition(state, job_id, status, **fields)
+        return transition(state, job_id, status, **fields)
 
     def _ready_jobs(self, state: dict[str, Any]) -> list[dict[str, Any]]:
-        with self._state_lock:
-            return list(ready_jobs(state))
+        return ready_jobs(state)
 
     def _run_post_lucia(self, state: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
         simulation = state["jobs"][job["simulation"]]
@@ -368,104 +315,45 @@ class ScriptEngineOrchestrator:
             simulation.get("slurm_accounting"),
         )
 
-    def _schedule_post_lucia(
-        self,
-        state: dict[str, Any],
-        job: dict[str, Any],
-        executor: ThreadPoolExecutor,
-    ) -> Future[Any]:
+    def _schedule_post_lucia(self, state, job, executor) -> Future[Any]:
+        self._transition(state, job["id"], "ready")
         self._transition(state, job["id"], "running")
         self._save_graph(state)
-        future = executor.submit(self._run_post_lucia, state, job)
+        return executor.submit(self._run_post_lucia, state, job)
 
-        def finalize(done: Future[Any]) -> None:
-            try:
-                result = done.result()
-            except Exception as exc:
-                self._transition(state, job["id"], "failed", error=str(exc))
-            else:
-                self._transition(state, job["id"], "completed", **result)
-            self._save_graph(state)
 
-        future.add_done_callback(finalize)
-        return future
-
-    def _schedule_simulation(
-        self,
-        state: dict[str, Any],
-        job: dict[str, Any],
-        executor: ThreadPoolExecutor,
-    ) -> Future[Any]:
-        if job["status"] in {"waiting", "ready"}:
-            self._transition(state, job["id"], "ready")
-            self._save_graph(state)
-        future = executor.submit(self._run_simulation, state, job)
-
-        def finalize(done: Future[Any]) -> None:
-            try:
-                done.result()
-            except Exception as exc:
-                if state["jobs"][job["id"]]["status"] not in {"completed", "failed", "cancelled"}:
-                    self._transition(state, job["id"], "failed", error=str(exc))
-                self._save_graph(state)
-
-        future.add_done_callback(finalize)
-        return future
-
-    def _run_simulation(self, state: dict[str, Any], job: dict[str, Any]) -> None:
+    def _start_simulation(self, state: dict[str, Any], job: dict[str, Any]):
         task = _task_from_job(job)
         runtime_key = job.get("runtime_id") or state["workflow_id"]
         remote_runtime = job.get("remote_runtime") or task_runtime_dir(self.contract, self.contract.project_root, runtime_key, task.name)
-        input_dir = self.state_dir / "inputs" / task.name
         if job["status"] in {"submitting", "queued", "running"}:
             submission = self.runner.recover(task, remote_runtime, job.get("job_id"))
             if submission is None:
                 raise SimulationError(f"submission for {task.name} is ambiguous; inspect remote Slurm state before retrying")
         else:
-            self.runner.prepare_task(state["workflow_id"], task, input_dir)
+            self.runner.prepare_task(state["workflow_id"], task, self.state_dir / "inputs" / task.name)
             self._transition(state, task.name, "submitting", remote_runtime=remote_runtime, run_dir=task.run_dir)
             self._save_graph(state)
             submission = self.runner.submit_prepared(task, remote_runtime)
-        if state["jobs"][task.name]["status"] == "submitting":
+        if job["status"] == "submitting":
             self._transition(state, task.name, "queued", remote_runtime=submission.remote_runtime, run_dir=submission.remote_run_dir)
-            with self._state_lock:
-                state["jobs"][task.name]["job_id"] = submission.job_id
-                state["jobs"][task.name].pop("error", None)
-            self._save_graph(state)
-        elif not state["jobs"][task.name].get("job_id"):
-            with self._state_lock:
-                state["jobs"][task.name]["job_id"] = submission.job_id
-            self._save_graph(state)
-        def on_slurm_state(slurm_state: str) -> None:
-            if slurm_state == "RUNNING" and state["jobs"][task.name]["status"] == "queued":
-                self._transition(state, task.name, "running")
-                self._save_graph(state)
-
-        result = self.runner.wait(submission, on_state=on_slurm_state)
-        self._transition(state, task.name, "completed", **{key: value for key, value in result.items() if key != "job_id"})
+        job["job_id"] = submission.job_id
+        job.pop("error", None)
         self._save_graph(state)
+        return submission
 
     def _prepare_simulation_retry(self, state: dict[str, Any], job: dict[str, Any]) -> None:
         attempt = int(job.get("attempts", 0)) + 1
         runtime_id = f"{state['workflow_id']}-{safe_task_name(job['id'])}-retry{attempt}"
-        with self._state_lock:
-            job["runtime_id"] = runtime_id
-            job["remote_runtime"] = None
-            job.pop("job_id", None)
-            job["run_dir"] = task_run_dir(self._layout(), job["id"], runtime_id)
+        job["runtime_id"] = runtime_id
+        job["remote_runtime"] = None
+        job.pop("job_id", None)
+        job["run_dir"] = task_run_dir(self._layout(), job["id"], runtime_id)
 
     def _run_job(self, state: dict[str, Any], job: dict[str, Any]) -> None:
         if job["kind"] == "preflight":
             result = self.preflight()
             self._transition(state, job["id"], "completed", preflight=result)
-        elif job["kind"] == "simulation":
-            self._run_simulation(state, job)
-            return
-        elif job["kind"] == "post_lucia":
-            simulation = state["jobs"][job["simulation"]]
-            task = _task_from_job(simulation)
-            result = self.processor.process(task, Path(simulation["packing"]), self.dataset)
-            self._transition(state, job["id"], "completed", **result)
         elif job["kind"] == "load_balance":
             _generate_candidates(self.root, self.config, int(job["iteration"]), self.state_dir, self.dataset)
             _update_balancing_jobs(state, int(job["iteration"]), self.state_dir, self._layout())
@@ -479,98 +367,121 @@ class ScriptEngineOrchestrator:
         self._save_graph(state)
 
     def run(self, retry_failed: bool = False, stop_after: str | None = None) -> dict[str, Any]:
-        state = self.initialize()
-        simulation_workers = max(self.config.scalability.members, self.config.balancing.members)
-        simulation_executor = ThreadPoolExecutor(
-            max_workers=simulation_workers,
-            thread_name_prefix="autolb-simulation",
-        )
-        post_executor = ThreadPoolExecutor(
-            max_workers=max(2, self.config.scalability.members, self.config.balancing.members),
-            thread_name_prefix="autolb-post-lucia",
-        )
-        simulation_futures: dict[str, Future[Any]] = {}
-        post_futures: dict[str, Future[Any]] = {}
+        with workflow_lock(self.state_path):
+            return self._run(retry_failed, stop_after)
 
-        def consume_done(futures: dict[str, Future[Any]]) -> None:
-            for job_id, future in list(futures.items()):
+    def _run(self, retry_failed: bool, stop_after: str | None) -> dict[str, Any]:
+        state = self.initialize()
+        limit = max(self.config.scalability.members, self.config.balancing.members)
+        post_executor = ThreadPoolExecutor(max_workers=max(2, limit), thread_name_prefix="autolb-post-lucia")
+        active = {}
+        post_futures = {}
+        next_poll = 0.0
+
+        def consume_posts():
+            for name, future in list(post_futures.items()):
                 if not future.done():
                     continue
                 try:
-                    future.result()
-                except Exception:
-                    pass
-                del futures[job_id]
+                    result = future.result()
+                except Exception as exc:
+                    self._transition(state, name, "failed", error=str(exc))
+                else:
+                    self._transition(state, name, "completed", **result)
+                del post_futures[name]
+                self._save_graph(state)
 
         try:
-            active = [job for job in state["jobs"].values() if job["status"] in {"submitting", "queued", "running"}]
-            for job in active:
-                if job["kind"] != "simulation":
-                    raise OrchestrationError(f"non-simulation job is active after restart: {job['id']}")
-                simulation_futures[job["id"]] = self._schedule_simulation(state, job, simulation_executor)
-            if retry_failed:
-                for job in state["jobs"].values():
-                    if job["status"] == "failed":
-                        if job["kind"] == "simulation":
-                            self._prepare_simulation_retry(state, job)
+            for job in state["jobs"].values():
+                if job["status"] in {"submitting", "queued", "running"}:
+                    if job["kind"] == "simulation":
+                        active[job["id"]] = (self._start_simulation(state, job), time.monotonic())
+                    else:
+                        # Local output/dataset writes are idempotent; replay after interruption.
+                        self._transition(state, job["id"], "failed", error="interrupted local task; replaying")
                         self._transition(state, job["id"], "ready")
-                        self._save_graph(state)
+                elif retry_failed and job["status"] == "failed":
+                    if job["kind"] == "simulation":
+                        self._prepare_simulation_retry(state, job)
+                    self._transition(state, job["id"], "ready")
+            self._save_graph(state)
             while True:
-                consume_done(simulation_futures)
-                consume_done(post_futures)
+                consume_posts()
                 failed = [job["id"] for job in state["jobs"].values() if job["status"] == "failed"]
                 if failed:
                     raise OrchestrationError(f"workflow has failed jobs: {', '.join(failed)}")
-
-                ready = self._ready_jobs(state)
-                for job in [item for item in ready if item["kind"] == "post_lucia" and item["id"] not in post_futures]:
-                    self._transition(state, job["id"], "ready")
-                    self._save_graph(state)
-                    post_futures[job["id"]] = self._schedule_post_lucia(state, job, post_executor)
-                    if stop_after == job["id"]:
-                        post_futures[job["id"]].result()
-                        return state
-
-                ready = self._ready_jobs(state)
-                for job in [item for item in ready if item["kind"] == "simulation" and item["id"] not in simulation_futures]:
-                    simulation_futures[job["id"]] = self._schedule_simulation(state, job, simulation_executor)
-                    if stop_after == job["id"]:
-                        simulation_futures[job["id"]].result()
-                        return state
-
-                local_ready = [
-                    job for job in self._ready_jobs(state)
-                    if job["kind"] not in {"simulation", "post_lucia"}
-                ]
-                if local_ready:
-                    job = local_ready[0]
+                if stop_after and state["jobs"].get(stop_after, {}).get("status") == "completed":
+                    return state
+                for job in self._ready_jobs(state):
+                    if job["kind"] == "post_lucia" and job["id"] not in post_futures:
+                        post_futures[job["id"]] = self._schedule_post_lucia(state, job, post_executor)
+                if stop_after not in active:
+                    for job in self._ready_jobs(state):
+                        if job["kind"] != "simulation" or job["id"] in active or len(active) >= limit:
+                            continue
+                        self._transition(state, job["id"], "ready")
+                        try:
+                            active[job["id"]] = (self._start_simulation(state, job), time.monotonic())
+                        except Exception as exc:
+                            # A lost reply after submission must stay recoverable, not retryable.
+                            if job["status"] == "ready":
+                                self._transition(state, job["id"], "failed", error=str(exc))
+                            self._save_graph(state)
+                            raise
+                        if stop_after == job["id"]:
+                            break
+                local = [job for job in self._ready_jobs(state) if job["kind"] not in {"simulation", "post_lucia"}]
+                if local:
+                    job = local[0]
                     self._transition(state, job["id"], "ready")
                     self._save_graph(state)
                     try:
                         self._run_job(state, job)
                     except Exception as exc:
-                        if state["jobs"][job["id"]]["status"] in {"ready", "submitting", "queued", "running"}:
-                            self._transition(state, job["id"], "failed", error=str(exc))
-                            self._save_graph(state)
+                        self._transition(state, job["id"], "failed", error=str(exc))
+                        self._save_graph(state)
                         raise
-                    if stop_after == job["id"]:
-                        return state
                     continue
-
-                pending = [
-                    future for future in [*simulation_futures.values(), *post_futures.values()]
-                    if not future.done()
-                ]
-                if pending:
-                    wait(pending, return_when=FIRST_COMPLETED)
+                now = time.monotonic()
+                expired = [name for name, (_, started) in active.items() if now-started >= self.options.run_timeout_seconds]
+                if expired:
+                    self._save_graph(state)
+                    raise OrchestrationError(f"monitoring timeout for {', '.join(expired)}; allocations were not cancelled; rerun to resume")
+                if active and now >= next_poll:
+                    try:
+                        updates = self.runner.poll([submission for submission, _ in active.values()])
+                    except (RemoteError, OSError, subprocess.TimeoutExpired) as exc:
+                        state["monitoring_error"] = str(exc)
+                        self._save_graph(state)
+                    else:
+                        state.pop("monitoring_error", None)
+                        for name, (submission, _) in list(active.items()):
+                            update = updates.get(submission.job_id)
+                            if update is None:
+                                continue
+                            if update.error:
+                                self._transition(state, name, "failed", error=update.error)
+                                del active[name]
+                            elif update.result is not None:
+                                self._transition(state, name, "completed", **{key: value for key, value in update.result.items() if key != "job_id"})
+                                del active[name]
+                            elif update.state == "RUNNING" and state["jobs"][name]["status"] == "queued":
+                                self._transition(state, name, "running")
+                            self._save_graph(state)
+                    next_poll = time.monotonic() + self.options.poll_interval_seconds
                     continue
-                active = [job["id"] for job in state["jobs"].values() if job["status"] not in {"completed", "cancelled"}]
-                if active:
-                    raise OrchestrationError(f"workflow is waiting on unresolved jobs: {', '.join(active)}")
-                return state
+                if post_futures:
+                    wait(list(post_futures.values()), timeout=max(0, next_poll-time.monotonic()) if active else None, return_when=FIRST_COMPLETED)
+                elif active:
+                    time.sleep(max(0, next_poll-time.monotonic()))
+                else:
+                    unresolved = [job["id"] for job in state["jobs"].values() if job["status"] not in {"completed", "cancelled"}]
+                    if unresolved:
+                        raise OrchestrationError(f"workflow is waiting on unresolved jobs: {', '.join(unresolved)}")
+                    return state
         finally:
-            simulation_executor.shutdown(wait=True)
             post_executor.shutdown(wait=True)
+            consume_posts()
 
 
 def _positive_float(value: str) -> float:
@@ -634,7 +545,8 @@ def main() -> None:
         print(json.dumps(orchestrator.preflight(), indent=2))
         return
     if args.initialize:
-        state = orchestrator.initialize()
+        with workflow_lock(state_path):
+            state = orchestrator.initialize()
         print(json.dumps({"state": str(state_path), "workflow_id": state["workflow_id"], "jobs": len(state["jobs"])}, indent=2))
         return
     if args.status:
@@ -647,7 +559,8 @@ def main() -> None:
         print(json.dumps({"dot": str(dot), "svg": str(svg) if svg else None}, indent=2))
         return
     orchestrator.run(retry_failed=args.retry_failed, stop_after=args.stop_after)
-    print(f"AutoLB ScriptEngine workflow completed: {state_path}")
+    outcome = f"stopped after {args.stop_after}" if args.stop_after else "completed"
+    print(f"AutoLB ScriptEngine workflow {outcome}: {state_path}")
 
 
 if __name__ == "__main__":

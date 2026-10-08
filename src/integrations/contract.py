@@ -7,24 +7,17 @@ model-specific behavior stays behind this boundary.
 from __future__ import annotations
 
 import csv
-import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Mapping, Protocol, Sequence, runtime_checkable
 
+from ..metrics.dataset import canonical_component, METRIC_FIELDS
+from ..metrics.validation import validate_metric_rows
 
 CONTRACT_VERSION = 1
 PHASES = ("scalability", "balancing")
-REQUIRED_METRIC_FIELDS = (
-    "component_name",
-    "nproc",
-    "nthreads",
-    "ncores",
-    "sypd",
-    "chsy",
-    "cpl_cost",
-)
+REQUIRED_METRIC_FIELDS = METRIC_FIELDS
 RUN_STATES = ("planned", "submitted", "running", "completed", "delegated", "failed", "cancelled")
 
 
@@ -198,87 +191,9 @@ class Integration(Protocol):
 IntegrationContract = Integration
 
 
-_COMPONENT_ALIASES = {
-    "openifs": "oifs",
-    "atmifs": "oifs",
-    "oceanx": "nemo",
-    "rnfmap": "rnfm",
-}
-
-
 def canonical_metric_component(name: object) -> str:
-    value = str(name).strip().lower()
-    return _COMPONENT_ALIASES.get(value, value)
-
-
-def _integer(value: object, field_name: str) -> int:
-    try:
-        number = float(str(value).strip())
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"metric {field_name} must be an integer") from exc
-    if not math.isfinite(number) or number <= 0 or number != int(number):
-        raise ValueError(f"metric {field_name} must be a positive integer")
-    return int(number)
-
-
-def _number(value: object, field_name: str, *, positive: bool = False) -> float:
-    try:
-        number = float(str(value).strip())
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"metric {field_name} must be numeric") from exc
-    if not math.isfinite(number) or (number <= 0 if positive else number < 0):
-        requirement = "positive" if positive else "non-negative"
-        raise ValueError(f"metric {field_name} must be finite and {requirement}")
-    return number
-
-
-def validate_metric_rows(
-    rows: Sequence[MetricRow],
-    expected_components: Sequence[str] = (),
-) -> list[dict[str, object]]:
-    """Validate and canonicalize the rows returned by an integration.
-
-    A result may contain several chunks, so repeated component names are
-    allowed.  Every result must contain at least one coupled row and every
-    expected balanced component at least once.
-    """
-
-    if not rows:
-        raise ValueError("integration returned no metric rows")
-    normalized: list[dict[str, object]] = []
-    present: set[str] = set()
-    for row in rows:
-        missing = set(REQUIRED_METRIC_FIELDS) - set(row)
-        if missing:
-            raise ValueError(f"metric row misses required fields: {sorted(missing)}")
-        item = dict(row)
-        component = canonical_metric_component(item["component_name"])
-        if not component:
-            raise ValueError("metric component_name must not be empty")
-        nproc = _integer(item["nproc"], "nproc")
-        nthreads = _integer(item["nthreads"], "nthreads")
-        ncores = _integer(item["ncores"], "ncores")
-        # Lucia's coupled row aggregates component cores, so its nthreads
-        # value is descriptive rather than a multiplier. Component rows must
-        # satisfy the rank/thread/core identity.
-        if component != "coupled" and ncores != nproc * nthreads:
-            raise ValueError(f"metric ncores must equal nproc*nthreads for {component}")
-        _number(item["sypd"], "sypd", positive=True)
-        _number(item["chsy"], "chsy")
-        _number(item["cpl_cost"], "cpl_cost")
-        item["component_name"] = component
-        item["nproc"] = nproc
-        item["nthreads"] = nthreads
-        item["ncores"] = ncores
-        normalized.append(item)
-        present.add(component)
-    if "coupled" not in present:
-        raise ValueError("integration metrics must contain a coupled row")
-    expected = {canonical_metric_component(name) for name in expected_components}
-    missing = expected - present
-    if missing:
-        raise ValueError(f"integration metrics miss expected components: {sorted(missing)}")
-    return normalized
+    """Compatibility alias for the shared component-name contract."""
+    return canonical_component(str(name))
 
 
 def read_metric_table(path: Path, expected_components: Sequence[str] = ()) -> list[dict[str, object]]:
