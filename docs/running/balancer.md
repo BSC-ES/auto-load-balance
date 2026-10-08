@@ -63,8 +63,20 @@ It reads but does not modify the dataset. The output includes its SHA-256 digest
 - `best_measured`: the highest-scoring **measured** coupled sample under the profile's selection policy;
 - `candidates`: packable **predicted** layouts that could be validated in a future model run;
 - `physical_rank_ranges`: the search limits implied by the selected profile and packing rules;
-- `excluded_fit_outliers`: measurements excluded from component fitting;
+- `excluded_fit_outliers` and `outlier_filter_status`: fit exclusions and sparse-data safeguards;
+- `fit_models` and `fit_validation`: fitted parameters, support and relative RMS residuals;
+- `candidate_search`: exhaustive/heuristic method, finite-domain status and optimality limits;
 - `balance_policy` and `selection_policy`: the objective and balance settings used;
 - `dataset_sha256`: identity of the input data.
+
+Rank grids up to 20,000 combinations are searched exhaustively. The first proposal
+is optimal for the **fitted model** under the configured balance-target and
+novelty policy. Larger seeded searches are explicitly heuristic. Unused cores
+are not filled automatically: doing so can worsen cost or balance. An exhausted
+small domain returns fewer/no proposals and retains the measured report.
+
+Poor fits are flagged; arbitrary multiple peaks or abrupt regressions need a
+richer model and measured validation. See the reproducible
+[edge-case study](../validation/standalone-balancer.md).
 
 A candidate becomes eligible for final selection only after it has been run and added to the measurement dataset. See [Results](../results.md#measured-versus-predicted-information).
