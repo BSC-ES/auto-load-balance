@@ -103,7 +103,7 @@ def test_graph_is_deterministic_complete_and_safe_without_site_packages(tmp_path
     state["jobs"][name]["status"] = "running"
     render_graph(state, tmp_path)
     changed = ET.parse(path).getroot().findall("svg:g[@data-job]", ns)
-    assert [card.find("svg:rect", ns).attrib["x"] for card in changed] == [card.find("svg:rect", ns).attrib["x"] for card in cards]
+    assert [(card.find("svg:circle[@data-node]", ns).attrib["cx"], card.find("svg:circle[@data-node]", ns).attrib["cy"]) for card in changed] == [(card.find("svg:circle[@data-node]", ns).attrib["cx"], card.find("svg:circle[@data-node]", ns).attrib["cy"]) for card in cards]
     subprocess.run([sys.executable, "-S", "-c", "from pathlib import Path; from src.scriptengine.graph import render_graph; render_graph({'jobs':{}}, Path(__import__('sys').argv[1]))", str(tmp_path / "stock")], cwd=ROOT, check=True)
 
 

@@ -70,7 +70,7 @@ python -m src.cli.run_ece4_scriptengine \
   --graph
 ```
 
-The graph is written beside the state, under `<LOCAL_OUTPUT>/first-study/` as `workflow.dot` and `workflow.svg`. SVG rendering uses only stock Python; Graphviz is not required. Node positions are stable across status updates, and both labels and colours identify states. Status and graph inspection do not contact the remote host.
+The graph is written beside the state, under `<LOCAL_OUTPUT>/first-study/` as `workflow.dot` and `workflow.svg`. SVG rendering uses only stock Python; Graphviz is not required. Circular jobs show explicit types (MODEL CHECK, SIM, POST LUCIA, LOAD BALANCE and FINAL REPORT), grouped under phase headings on a clean background. A prominent eight-state legend includes counts and symbols; job colours and status text identify states without relying on colour alone. Labels are centred, and node positions remain stable across status updates. Hover or focus a job for its full ID, Slurm ID and error details when available. Status and graph inspection do not contact the remote host.
 
 Without `--state`, the shipped profile uses `.out/scriptengine/state.json` and its artifacts live in `.out/scriptengine/state/`.
 
