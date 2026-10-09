@@ -53,7 +53,7 @@ With the shipped profiles this is:
 | Profile | Scalability layouts | Balancing layouts | Total layouts |
 | --- | ---: | ---: | ---: |
 | `ecearth4-as4.yml` | 5 | 3 × 2 | 11 |
-| `ecearth3-as3.yml` | 4 | 3 × 2 | 10 |
+| `ecearth3-as3.yml` | 5 | 3 × 2 | 11 |
 | `ecearth4-scriptengine.yml` | 5 | 3 × 2 | 11 |
 
 A layout can contain multiple model chunks according to the copied Autosubmit experiment or the authoritative ScriptEngine experiment configuration. Therefore the layout count is not always the scheduler job or model-leg count.

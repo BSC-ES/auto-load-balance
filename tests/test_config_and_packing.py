@@ -59,9 +59,10 @@ def test_component_threads_use_declared_names_and_reject_legacy_block(tmp_path):
 
 
 def test_rejects_inconsistent_ets(tmp_path):
-    invalid = (ROOT / "config" / "ecearth4-as4.yml").read_text().replace("ets: auto", "ets: 0.4")
+    invalid = yaml.safe_load((ROOT / "config" / "ecearth4-as4.yml").read_text())
+    invalid["balancing"] = {"ets": 0.4}
     path = tmp_path / "config.yml"
-    path.write_text(invalid)
+    path.write_text(yaml.safe_dump(invalid))
     with pytest.raises(ConfigError, match="ets"):
         ConfigManager.load_config(path)
 

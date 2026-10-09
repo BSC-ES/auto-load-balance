@@ -135,7 +135,7 @@ def write_yaml(path: Path, value: object) -> None:
 
 
 def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[str, object]]:
-    config = ConfigManager.load_config(config_path)
+    config = ConfigManager.load_config(config_path, case="ece4-as4")
     expid, hpcarch = experiment_definition(root)
     baseline_path = root / "conf" / f"jobs_{expid}.yml"
     existing_jobs = load_baseline(baseline_path)
@@ -148,7 +148,8 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
     jobs["SYNCHRONIZE"]["FILE"] = synchronize_file.replace("platforms/%DEFAULT.HPCARCH%", f"platforms/{hpcarch.lower()}").replace("%DEFAULT.EXPID%_experiment.yml", "")
     output = output.resolve()
     jobs["SYNCHRONIZE"]["FILE"] = " ".join((synchronize_file.replace("platforms/%DEFAULT.HPCARCH%", f"platforms/{hpcarch.lower()}") + f" {expid}_experiment.yml").split())
-    write_yaml(output / "config.yml", yaml.safe_load(config_path.read_text(encoding="utf8")))
+    if config_path.resolve() != (output / "config.yml").resolve():
+        ConfigManager.write_snapshot(config, output, name="config.yml")
     packing_dir = output / "packings"
     template_dir = output / "templates"
     base_sim_template = (REPOSITORY / "scripts" / "sim_autolb.tmpl.sh").read_text(encoding="utf8")

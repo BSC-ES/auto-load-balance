@@ -89,7 +89,7 @@ LOCAL_SETUP → SYNCHRONIZE → REMOTE_SETUP → INI
   → ... → FINAL_REPORT
 ```
 
-The shipped profile creates 4 scalability layouts (`4, 6, 8, 10` nodes) and 3 balancing layouts in each of 2 iterations: 10 layouts. The copied experiment's `NUMCHUNKS` controls the model chunks processed for each layout.
+The shipped profile creates 5 scalability layouts (`4, 6, 7, 8, 10` nodes) and 3 balancing layouts in each of 2 iterations: 11 layouts. The copied experiment's `NUMCHUNKS` controls the model chunks processed for each layout.
 
 ## Results
 

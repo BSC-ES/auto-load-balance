@@ -35,7 +35,7 @@ source "${AUTOLBWORKFLOWDIR}/scripts/load_environment.sh" "${CONFIG_PATH}"
 LUCIA_COMPONENT_NTHREADS=()
 while IFS= read -r value; do
     [[ -n "${value}" ]] && LUCIA_COMPONENT_NTHREADS+=("${value}")
-done < <(PYTHONPATH="${AUTOLBWORKFLOWDIR}:${PYTHONPATH:-}" python -c 'import sys, yaml; from src.metrics.dataset import lucia_component_name; data = yaml.safe_load(open(sys.argv[1])) or {}; values = data.get("component_nthreads", {}) or {}; print("\n".join(f"{lucia_component_name(component)}={threads}" for component, threads in values.items()))' "${CONFIG_PATH}")
+done < <(PYTHONPATH="${AUTOLBWORKFLOWDIR}:${PYTHONPATH:-}" python -c 'import sys; from src.config.config_manager import ConfigManager; from src.metrics.dataset import lucia_component_name; values = ConfigManager.load_config(sys.argv[1], case="ece4-as4").component_nthreads; print("\n".join(f"{lucia_component_name(component)}={threads}" for component, threads in values.items()))' "${CONFIG_PATH}")
 LUCIA_COMPONENT_NTHREADS_ARGS=()
 if ((${#LUCIA_COMPONENT_NTHREADS[@]})); then
     LUCIA_COMPONENT_NTHREADS_ARGS=(--component-nthreads "${LUCIA_COMPONENT_NTHREADS[@]}")
@@ -94,7 +94,7 @@ for ((chunk=1; chunk<=NCHUNKS; chunk++)); do
             > lucia_logs.out
     )
     python -m src.cli.collect_metrics_autosubmit \
-        --case ece4-as4 \
+        --case ece4-as4 --config "${CONFIG_PATH}" \
         --packing "${PACKING}" \
         --table "${target}/lucia_lite_results/table.csv" \
         --dataset "${AUTOLBWORKFLOWDIR}/out/measurements.csv" \

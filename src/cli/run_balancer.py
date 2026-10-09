@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from ..config.cases import CASE_NAMES, resolve_case
+from ..config.config_manager import ConfigManager
 from ..metrics.dataset import canonical_component as canonical_component
 from ..metrics.edp import EDP_POLICY, EDP_UNIT, edp_value
 from ..metrics.validation import read_measurements
@@ -48,7 +49,8 @@ def main() -> None:
         raise ValueError("run_balancer only supports --case balancer")
     dataset = args.dataset.resolve()
     config_path = args.config.resolve()
-    if (args.output_dir / "analysis.yml").resolve() in {dataset, config_path}:
+    if any((args.output_dir / name).resolve() in {dataset, config_path}
+           for name in ("analysis.yml", "config.resolved.yml", "config.provenance.yml")):
         raise ValueError("analysis output must not replace an input file")
     spec, config, _ = resolve_case(Path.cwd(), args.case, config_path)
     rows = read_measurements(dataset, config.components.balanced)
@@ -150,6 +152,7 @@ def main() -> None:
         },
         "candidates": proposed,
     }
+    ConfigManager.write_snapshot(config, args.output_dir)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     path = args.output_dir / "analysis.yml"
     path.write_text(yaml.safe_dump(output, sort_keys=False), encoding="utf8")

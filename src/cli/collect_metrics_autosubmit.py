@@ -83,7 +83,7 @@ def slurm_edp(args: argparse.Namespace) -> dict[str, str]:
 
 def validate_table(table: Path, packing: Path, config_path: Path, case: CaseName = "ece4-as4") -> None:
     """Validate allocation accounting, including legacy resource-only tables."""
-    config = ConfigManager.load_config(config_path)
+    config = ConfigManager.load_config(config_path, case=case)
     packing_data = yaml.safe_load(packing.read_text(encoding="utf8"))
     expected = packing_data["ranks"]
     with table.open(newline="", encoding="utf8") as stream:

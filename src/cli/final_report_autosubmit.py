@@ -7,6 +7,7 @@ from statistics import fmean
 
 import yaml
 
+from ..config.config_manager import ConfigManager
 from ..config.cases import CASE_NAMES, resolve_case
 from ..metrics.prediction_validation import validate_predictions
 from ..metrics.edp import EDP_POLICY, EDP_UNIT, aggregate_edp, edp_value
@@ -238,6 +239,8 @@ def main() -> None:
         "prediction_quality": prediction_quality,
         "energy_delay_product": edp_report(coupled, best),
     }
+    if config._source_path != str((args.output.parent / "config.resolved.yml").resolve()):
+        ConfigManager.write_snapshot(config, args.output.parent)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(yaml.safe_dump(report, sort_keys=False), encoding="utf8")
     print(f"Best measured configuration: {best['phase']} iteration={best['iteration']} member={best['member']}")

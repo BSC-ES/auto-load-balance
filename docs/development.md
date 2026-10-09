@@ -28,6 +28,8 @@ not `xxd`; it refuses to write through an external scriptlib directory.
 
 | Module | Responsibility |
 | --- | --- |
+| `src/config/config_manager.py` | Case-aware typed resolution, work summaries and resolved/provenance snapshots. |
+| `src/config/defaults.py` | Shared study controls and mode-policy defaults; no hardware/scientific/site inference. |
 | `src/balancers/function_fit.py` | Existing fits, scores, rank search and packing policy. |
 | `src/balancers/pipeline.py` | Fit/filter/refit, explicit backend dispatch, candidate records and fit diagnostics. |
 | `src/metrics/validation.py` | Finite metrics, canonical names, integer resource accounting, duplicates and sample completeness. |
@@ -51,6 +53,15 @@ One analysis owns its packing/bounds memoization scope. Keys include the
 resource configuration; successes and infeasibility are reused without leaking
 between analyses. The resulting bounds and candidate predictions are reused in
 output metadata. Measurements are read and validated once for each analysis.
+
+Configuration consumers must use `ConfigManager.load_config(path, case=...)`.
+Shipped profiles expose `tts: 0.5` and `ets: auto`; omitted objective values
+resolve to the same 50/50 weights in every mode. Partial balancing overrides
+retain other defaults; explicit resource maps/lists
+are not expanded with physical presets. Shell thread extraction uses the same
+loader. The environment bootstrap shares its empty default through a
+standard-library-only module, so optional site modules do not require Pydantic
+before loading. See [Configuration](configuration.md#optional-overrides).
 
 ## Direct workflow monitoring
 

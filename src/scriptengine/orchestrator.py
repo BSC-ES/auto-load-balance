@@ -13,6 +13,7 @@ from typing import Any
 import yaml
 
 from ..config.cases import resolve_case
+from ..config.config_manager import ConfigManager
 from ..config.models import WorkflowConfig
 from ..packing import Packing, build_packing, scalability_node_counts, write_packing
 from ..metrics.validation import read_measurements
@@ -240,11 +241,12 @@ class ScriptEngineOrchestrator:
         self._experiment_layout: ExperimentLayout | None = None
         self.runner = ScriptEngineRunner(self.root, self.config, self.contract, options=self.options)
         self.dataset = self.state_dir / "measurements.csv"
+        self.resolved_path = self.state_dir / "config.resolved.yml"
         self.processor = LuciaProcessor(
             self.root,
             self.config,
             self.runner.remote,
-            self.config_path,
+            self.resolved_path,
             options=self.options,
             artifact_root=self.state_dir / "artifacts",
         )
@@ -262,12 +264,21 @@ class ScriptEngineOrchestrator:
 
     def initialize(self) -> dict[str, Any]:
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        if self.config._source_text != self.config_path.read_text(encoding="utf8"):
+            raise OrchestrationError("configuration changed after loading; rerun to resolve it")
         layout = self._layout()
         input_digest = self._input_digest(layout)
         if self.state_path.exists():
             state = read_state(self.state_path)
             assert_compatible(state, input_digest)
+            if self.resolved_path.exists():
+                frozen = ConfigManager.load_config(self.resolved_path, case="ece4-scriptengine")
+                if frozen.model_dump(mode="json") != self.config.model_dump(mode="json"):
+                    raise OrchestrationError("resolved configuration differs from study inputs")
+            else:
+                ConfigManager.write_snapshot(self.config, self.state_dir)
             return state
+        ConfigManager.write_snapshot(self.config, self.state_dir)
         state_key = hashlib.sha256(str(self.state_path).encode("utf8")).hexdigest()[:8]
         workflow_id = f"scriptengine-{state_key}-{input_digest[:8]}"
         jobs = build_initial_jobs(self.config, layout, self.state_dir, workflow_id)
@@ -360,7 +371,7 @@ class ScriptEngineOrchestrator:
             self._transition(state, job["id"], "completed")
         elif job["kind"] == "final_report":
             report = self.state_dir / "final_report.yml"
-            _run_final_report(self.root, self.config_path, self.dataset, report)
+            _run_final_report(self.root, self.resolved_path, self.dataset, report)
             self._transition(state, job["id"], "completed", report=str(report))
         else:
             raise OrchestrationError(f"unknown workflow job kind: {job['kind']}")
@@ -547,7 +558,9 @@ def main() -> None:
     if args.initialize:
         with workflow_lock(state_path):
             state = orchestrator.initialize()
-        print(json.dumps({"state": str(state_path), "workflow_id": state["workflow_id"], "jobs": len(state["jobs"])}, indent=2))
+        print(json.dumps({"state": str(state_path), "workflow_id": state["workflow_id"], "jobs": len(state["jobs"]),
+                          "configuration": str(orchestrator.resolved_path),
+                          "study": ConfigManager.summary(orchestrator.config)}, indent=2))
         return
     if args.status:
         state = orchestrator.status()
@@ -558,6 +571,7 @@ def main() -> None:
         dot, svg = render_graph(state, orchestrator.state_dir)
         print(json.dumps({"dot": str(dot), "svg": str(svg) if svg else None}, indent=2))
         return
+    print(json.dumps(ConfigManager.summary(orchestrator.config)), file=sys.stderr)
     orchestrator.run(retry_failed=args.retry_failed, stop_after=args.stop_after)
     outcome = f"stopped after {args.stop_after}" if args.stop_after else "completed"
     print(f"AutoLB ScriptEngine workflow {outcome}: {state_path}")

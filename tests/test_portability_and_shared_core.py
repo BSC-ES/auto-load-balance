@@ -21,9 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.mark.parametrize("profile", ["ecearth3-as3", "ecearth4-as4", "ecearth4-scriptengine"])
 def test_environment_is_optional_and_keeps_site_modules(tmp_path, profile):
     data = yaml.safe_load((ROOT / "config" / f"{profile}.yml").read_text())
-    assert not data["env"]["modules"]
+    assert "env" not in data
     path = tmp_path / "profile.yml"
-    data.pop("env")
     path.write_text(yaml.safe_dump(data))
     assert ConfigManager.load_config(path).env.modules == ""
     data["env"] = {"modules": "site-python/3.11 scientific-libraries"}

@@ -28,7 +28,7 @@ Predictions guide which layouts to test; they never become the final winner by t
 | A compiled EC-Earth 4 project launched directly with ScriptEngine | `ece4-scriptengine` | [EC-Earth 4 + ScriptEngine](docs/running/ece4-scriptengine.md) |
 | Existing AutoLB/Lucia measurement data, without new simulations | `balancer` | [Standalone balancer](docs/running/balancer.md) |
 
-The shipped profiles target OIFS and NEMO on MareNostrum 5-style CPU nodes. Review and adapt the appropriate profile before submitting work.
+The shipped profiles target OIFS and NEMO on MareNostrum 5-style CPU nodes. Keep resource and site inputs explicit. Every profile exposes the objective weights, `tts: 0.5` and `ets: auto` (50/50), matching code defaults in every mode. Other balancing, environment and study-control settings use code defaults unless overridden. AutoLB saves the resolved configuration and provenance with the results. Review the [defaults and overrides](docs/configuration.md#optional-overrides) before submitting work.
 
 ## Quick start
 

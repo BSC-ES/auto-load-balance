@@ -243,7 +243,7 @@ def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_pat
     from src.metrics.dataset import append_table
     from src.scriptengine.orchestrator import _task_from_job
     data = yaml.safe_load(CONFIG.read_text())
-    data["balancing"]["optimizer_samples"] = 100
+    data.setdefault("balancing", {})["optimizer_samples"] = 100
     profile = tmp_path / "config.yml"
     profile.write_text(yaml.safe_dump(data))
     orchestrator = ScriptEngineOrchestrator(ROOT, profile, tmp_path / "state.json",

@@ -22,7 +22,7 @@ def test_component_sypd_balance_is_an_absolute_ratio():
 
 
 def test_measured_objective_defaults_to_tts_ets_not_component_balance():
-    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml", case="ece4-scriptengine")
     rows = []
     for member, component_sypd, coupled_sypd, coupled_chsy in (
         ("1", {"oifs": 24.0, "nemo": 60.0}, 24.0, 120.0),
@@ -49,7 +49,7 @@ def test_shipped_profiles_use_performance_only_selection(name):
 
 
 def test_candidate_selection_prioritizes_predicted_balance_without_changing_final_scoring(monkeypatch):
-    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml", case="ece4-scriptengine")
     config.balancing.balance_weight = 0.0
     models = {
         "oifs": ((10.0, 0.5, 0.0), (1.0, 0.0)),
@@ -67,7 +67,7 @@ def test_candidate_selection_prioritizes_predicted_balance_without_changing_fina
 
 
 def test_final_diagnostic_marks_an_earlier_winner(tmp_path):
-    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml", case="ece4-scriptengine")
     selected_packing = tmp_path / "selected.yml"
     final_packing = tmp_path / "final.yml"
     write_packing(selected_packing, build_packing(config, 4, {"oifs": 60, "nemo": 167}))
@@ -93,8 +93,8 @@ def test_final_diagnostic_marks_an_earlier_winner(tmp_path):
     assert "SIM_BALANCING_0_1" in svg
     assert "SELECTED WINNER" not in svg
     assert "WINNER" in svg
-    assert "Selection policy: TTS 75%" in svg
-    assert "ETS 25%" in svg
+    assert "Selection policy: TTS 50%" in svg
+    assert "ETS 50%" in svg
     assert "EDP reporting only" in svg
     assert "EDP N/A" in svg
 
@@ -119,7 +119,7 @@ def test_single_oifs_diagnostics_render(tmp_path):
 
 
 def test_balance_transfer_keeps_the_same_packing_budget(tmp_path):
-    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml", case="ece4-scriptengine")
     ranks = {"oifs": 104, "nemo": 133}
     packing = build_packing(config, 5, ranks)
     packing_path = tmp_path / "incumbent.yml"

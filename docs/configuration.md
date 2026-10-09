@@ -10,6 +10,25 @@ AutoLB profiles are YAML files under `config/`. They describe the computational 
 
 Case selection is made on the command line, not in YAML. All profile keys are validated strictly; unknown keys are rejected.
 
+Profiles contain explicit resource/site inputs, visible objective weights and
+**only intentional overrides** for other policy settings. Every shipped profile
+exposes the same objective:
+
+```yaml
+balancing:
+  tts: 0.5
+  ets: auto
+```
+
+TTS controls candidate ranking and measured-winner selection; `ets: auto`
+derives `1 - tts`, giving a 50/50 preference by default in every mode.
+Keep these weights visible when preparing a study. Other balancing options,
+`env`, `dev` and `scalability.members` may be omitted entirely. Omitted objective
+values also use the same code defaults.
+Code defaults are resolved and validated before any work; existing full profiles
+remain supported. Nothing is inferred from other platform/experiment files to
+fill these resource or site settings.
+
 ## Terminology
 
 AutoLB uses these terms consistently:
@@ -57,30 +76,86 @@ packing_rules:
     rnfm: 1
 
 scalability:
-  members: 5
   min_nodes: 4
   max_nodes: 20
 
 balancing:
-  members: 3
-  iterations: 2
-  method: function_fit
   tts: 0.5
   ets: auto
-  optimizer_samples: 15000
-  optimizer_random_seed: 42
-  minimum_candidate_rank_distance: 0.05
-  balance_weight: 0.0
-  balance_target_sypd_ratio: 0.9
-
-env:
-  modules: ""  # Optional site-specific modules
-
-dev:
-  toy_model: false
 ```
 
-These values are examples. Match them to the EC-Earth experiment.
+These resource values are examples, not code defaults. Match them to the
+EC-Earth experiment. Keep components, thread counts, node capacity and packing
+(or EC-Earth 3 fixed ranks) explicit. Unlisted components still use the existing
+one-thread convention; no four-thread OIFS setting is inferred.
+
+## Optional overrides
+
+All options below still exist. Add only the ones you intend to change:
+
+```yaml
+balancing:
+  tts: 0.25
+  iterations: 1
+  optimizer_samples: 20000
+
+env:
+  modules: "site-python scientific-libraries"
+```
+
+Other balancing fields retain their defaults, including `ets = 1 - tts`.
+Omit a section to use defaults; `null` is not an omission. Lists and resource
+maps supplied by the user replace those values; AutoLB does not inject physical
+components or merge in auxiliary ranks from a preset.
+
+| Option | Default | Meaning / override |
+| --- | --- | --- |
+| `scalability.members` | `5` in every mode, capped by node-range size | Initial layouts. Explicit counts are never silently reduced. Implicit live studies require at least three node counts; standalone support comes from the CSV. |
+| `balancing.members` | `3` | Candidate layouts proposed/measured per round. |
+| `balancing.iterations` | `2` | Real validation rounds; changing this changes HPC work. |
+| `balancing.method` | `function_fit` | Compatibility label; the maintained optimizer is function fitting, not a selectable legacy algorithm. |
+| `balancing.tts` | `0.5` in every mode and shipped profile | Throughput versus core-hour preference. Exposed in YAML because it changes the results. |
+| `balancing.ets` | `auto` → `1 - tts` | Derived core-hour-efficiency weight. A conflicting explicit value is rejected. |
+| `balancing.optimizer_samples` | `15000` | Internal search evaluations, not HPC simulations. |
+| `balancing.optimizer_random_seed` | `42` | Reproducible search seed. |
+| `balancing.local_refinement_steps` | `5` | Second transfer size tested in refinement, alongside size `1`. |
+| `balancing.minimum_candidate_rank_distance` | `0.05` | Relative rank separation from historical/selected layouts. |
+| `balancing.balance_weight` | `0.0` | Additional balance preference; positive values also enforce target eligibility when possible. |
+| `balancing.balance_target_sypd_ratio` | `0.9` | Candidate guidance: minimum/maximum component SYPD ratio. |
+| `env.modules` | empty string | Explicit optional site modules; direct ScriptEngine does not use this field. |
+| `dev.toy_model` | `false` | Legacy compatibility field; it does not enable a supported toy workflow. |
+
+Work-size defaults are shared by every mode: five scalability layouts, three
+balancing candidates per round and two rounds. AS3 now also defaults to five
+initial layouts; an existing explicit `members: 4` remains an override. The
+loader uses an explicit case, never the YAML filename, for the remaining mode
+policies such as output locations. Objective defaults are identical across modes.
+Programmatic callers should use `ConfigManager.load_config(path, case="ece4-scriptengine")` or
+`resolve_case`; omitting `case` uses shared defaults (`tts=0.5`, five initial
+points, generic output paths).
+
+### Resolved configuration and provenance
+
+Before execution, AutoLB saves complete resolved values and a
+`config.provenance.yml` recording explicit/default/derived origins, input and
+resolved checksums, code revision/dirty state, effective thread counts and work
+size. The files are:
+
+- Autosubmit 4: `out/autosubmit/config.yml`;
+- Autosubmit 3: `out/as3/config.yml`;
+- direct ScriptEngine: `config.resolved.yml` beside that study's graph/dataset;
+- standalone: `config.resolved.yml` in the requested output directory.
+
+Generated Autosubmit jobs, direct Lucia processing and direct final reporting
+use the resolved copy. Editing the original profile does not silently change
+queued job processing. Direct initialization prints the resolved study size;
+normal direct execution prints it before starting.
+
+Do not shorten or edit an active/historical study's input. The existing raw-YAML
+and resolved-value digest guard remains: even equivalent reformatting can refuse
+resume. New defaults apply to new studies; compatible resumes preserve and
+check their snapshot rather than overwriting it. No existing CLI arguments or
+profile paths are removed.
 
 ## Components
 
@@ -191,7 +266,7 @@ scalability:
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `members` | positive integer | Number of initial scalability layouts. |
+| `members` | optional positive integer | Number of initial scalability layouts; default target is five in every mode, capped to the available node counts. |
 | `min_nodes` | positive integer | Smallest node allocation in the scalability study. |
 | `max_nodes` | positive integer | Largest node allocation and the maximum packing/search envelope. |
 
@@ -202,7 +277,7 @@ Examples from the shipped profiles:
 | Profile | Generated node counts |
 | --- | --- |
 | EC-Earth 4 + Autosubmit 4 | `4, 8, 12, 16, 20` |
-| EC-Earth 3 + Autosubmit 3 | `4, 6, 8, 10` |
+| EC-Earth 3 + Autosubmit 3 | `4, 6, 7, 8, 10` |
 | Direct ScriptEngine | `4, 5, 6, 7, 8` |
 
 The direct ScriptEngine profile uses a 4–8-node envelope. Increasing it permits larger submissions but does not show that the model is reliable at larger scales.
@@ -264,7 +339,7 @@ ets: auto
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `method` | required non-empty string | The active workflow uses function fitting regardless of this label. Set it to `function_fit`. |
+| `method` | optional non-empty string; default `function_fit` | The active workflow uses function fitting regardless of this compatibility label. |
 | `optimizer_samples` | positive integer | Number of internal random rank allocations evaluated in the model search. It does **not** submit this many simulations. |
 | `optimizer_random_seed` | integer | Seed for deterministic random sampling. Keep it fixed when comparing repeated searches. |
 | `local_refinement_steps` | optional positive integer; default `5` | Second transfer size tested by local refinement. The active path tests transfer sizes `1` and this value; it does not test every intermediate size. |
@@ -326,8 +401,8 @@ scriptengine:
 | `project_root` | non-empty path | Remote root of the already compiled EC-Earth 4 project. |
 | `platform_file` | non-empty path | ScriptEngine platform YAML, relative to `project_root` or absolute. It must match the compiled platform and scheduler capacity. |
 | `experiment_config` | non-empty path | Authoritative ScriptEngine experiment YAML, relative to `project_root` or absolute. AutoLB reads its run directory and `DTSTART`. |
-| `output_local` | non-empty path; default `out` | Local root for state and output artifacts. Relative paths are relative to the local AutoLB repository. |
-| `output_remote` | non-empty path; default `.out/autolb` | Remote root for AutoLB-owned runtime copies. Relative paths are relative to `project_root`. |
+| `output_local` | optional non-empty path; direct default `.out` | Local root for state and output artifacts. Relative paths are relative to the local AutoLB repository. |
+| `output_remote` | optional non-empty path; direct default `.out` | Remote root for AutoLB-owned runtime copies. Relative paths are relative to `project_root`. |
 | `runtime_dir` | non-empty path; default `scripts/runtime` | Remote ScriptEngine runtime source copied into isolated task runtimes. Relative paths are relative to `project_root`. |
 | `slurm.account` | non-empty string | Scheduler account passed to ScriptEngine. |
 | `slurm.qos` | non-empty string | Scheduler QoS passed to ScriptEngine. |
@@ -338,7 +413,7 @@ scriptengine:
 ## Configuration workflow
 
 1. Start with the profile matching the selected case.
-2. Change only values that describe the copied experiment and target allocation.
+2. Set explicit resource/site values; add advanced overrides only intentionally. Keep node limits and scheduler account/QoS/wallclock explicit.
 3. Validate by running a dry generation or direct initialization before model submission.
 4. Inspect generated `packings/*.yml`: `allocated_cores` must equal `nodes × cores_per_node` for packing-based cases.
 5. Keep the profile with the result. Candidate output and direct state include provenance; the profile records the allocation contract.

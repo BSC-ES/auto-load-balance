@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
+
+from .defaults import BALANCING_ITERATIONS, BALANCING_MEMBERS, ENV_MODULES, SCALABILITY_MEMBERS, case_default
 
 
 class ComponentsConfig(BaseModel):
@@ -52,31 +54,36 @@ class PackingRules(BaseModel):
 
 
 class ScalabilityConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", validate_default=True)
 
-    members: int = Field(gt=0)
+    members: int = Field(default=SCALABILITY_MEMBERS, gt=0)
     min_nodes: int = Field(gt=0)
     max_nodes: int = Field(gt=0)
 
     @model_validator(mode="after")
-    def validate_range(self) -> "ScalabilityConfig":
+    def validate_range(self, info: ValidationInfo) -> "ScalabilityConfig":
         if self.min_nodes > self.max_nodes:
             raise ValueError("scalability.min_nodes must not exceed scalability.max_nodes")
+        if "members" not in self.model_fields_set:
+            case = (info.context or {}).get("case")
+            self.members = min(SCALABILITY_MEMBERS, self.max_nodes - self.min_nodes + 1)
+            if case in {"ece3-as3", "ece4-as4", "ece4-scriptengine"} and self.members < 3:
+                raise ValueError("default scalability study needs at least three node counts; widen min_nodes/max_nodes or explicitly override members")
         if self.members > self.max_nodes - self.min_nodes + 1:
             raise ValueError("scalability.members requires distinct node counts within the configured range")
         return self
 
 
 class BalancingConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", validate_default=True)
 
-    members: int = Field(gt=0)
-    iterations: int = Field(gt=0)
-    method: str = Field(min_length=1)
-    tts: float = Field(ge=0, le=1)
+    members: int = Field(default=BALANCING_MEMBERS, gt=0)
+    iterations: int = Field(default=BALANCING_ITERATIONS, gt=0)
+    method: str = Field(default="function_fit", min_length=1)
+    tts: float = Field(default=.5, ge=0, le=1)
     ets: float | Literal["auto"] = "auto"
-    optimizer_samples: int = Field(gt=0)
-    optimizer_random_seed: int
+    optimizer_samples: int = Field(default=15000, gt=0)
+    optimizer_random_seed: int = 42
     local_refinement_steps: int = Field(default=5, gt=0)
     minimum_candidate_rank_distance: float = Field(default=.05, ge=0, le=1)
     # Component balance remains a diagnostic; TTS/ETS is the default selector.
@@ -96,7 +103,7 @@ class BalancingConfig(BaseModel):
 class EnvironmentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    modules: str = ""
+    modules: str = ENV_MODULES
 
 
 class DevelopmentConfig(BaseModel):
@@ -136,12 +143,31 @@ class WorkflowConfig(BaseModel):
     platform: PlatformConfig
     packing_rules: PackingRules | None = None
     scalability: ScalabilityConfig
-    balancing: BalancingConfig
+    balancing: BalancingConfig = Field(default_factory=BalancingConfig)
     component_nthreads: dict[str, int] = Field(default_factory=dict)
     fixed_processes: dict[str, int] = Field(default_factory=dict)
     env: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
     scriptengine: ScriptEngineConfig | None = None
     dev: DevelopmentConfig = Field(default_factory=DevelopmentConfig)
+    _source_text: str | None = PrivateAttr(default=None)
+    _source_path: str | None = PrivateAttr(default=None)
+    _case: str | None = PrivateAttr(default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def apply_case_defaults(cls, data, info: ValidationInfo):
+        if not isinstance(data, dict):
+            return data
+        case = (info.context or {}).get("case")
+        data = dict(data)
+        contract = data.get("scriptengine")
+        if isinstance(contract, dict):
+            data["scriptengine"] = {
+                "output_local": case_default(case, "scriptengine.output_local", ScriptEngineConfig.model_fields["output_local"].default),
+                "output_remote": case_default(case, "scriptengine.output_remote", ScriptEngineConfig.model_fields["output_remote"].default),
+                **contract,
+            }
+        return data
 
     @model_validator(mode="after")
     def validate_packing_components(self) -> "WorkflowConfig":

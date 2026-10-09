@@ -102,7 +102,7 @@ function post_process_lucia_lite_logs() {
     LUCIA_COMPONENT_NTHREADS=()
     while IFS= read -r value; do
         [[ -n "${value}" ]] && LUCIA_COMPONENT_NTHREADS+=("${value}")
-    done < <(PYTHONPATH="${AUTOLBWORKFLOWDIR}:${PYTHONPATH:-}" python -c 'import sys, yaml; from src.metrics.dataset import lucia_component_name; data = yaml.safe_load(open(sys.argv[1])) or {}; values = data.get("component_nthreads", {}) or {}; print("\n".join(f"{lucia_component_name(component)}={threads}" for component, threads in values.items()))' "${config_file}")
+    done < <(PYTHONPATH="${AUTOLBWORKFLOWDIR}:${PYTHONPATH:-}" python -c 'import sys; from src.config.config_manager import ConfigManager; from src.metrics.dataset import lucia_component_name; values = ConfigManager.load_config(sys.argv[1], case="ece4-as4").component_nthreads; print("\n".join(f"{lucia_component_name(component)}={threads}" for component, threads in values.items()))' "${config_file}")
     if [ "$toy_model" == "true" ] || [ "$toy_model" == "True" ]; then
         inidata_target_dir=$lucia_target_dir/../inidata_${ci}_${member_n}
         mkdir --parents "${inidata_target_dir}"

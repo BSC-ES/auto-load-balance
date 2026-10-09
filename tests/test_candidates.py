@@ -40,7 +40,7 @@ def test_candidates_are_deterministic_and_packable():
 
 
 def test_candidates_explore_physical_scriptengine_ranks_beyond_observations():
-    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml", case="ece4-scriptengine")
     models = {
         "oifs": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
         "nemo": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
@@ -188,7 +188,7 @@ def test_selection_refills_the_global_sample_window(monkeypatch):
 def test_selection_excludes_measured_and_nearby_rank_layouts(monkeypatch):
     import src.balancers.function_fit as candidate_module
 
-    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml")
+    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml", case="ece4-scriptengine")
     config.balancing.members = 2
     config.balancing.balance_target_sypd_ratio = 0.0
     config.balancing.minimum_candidate_rank_distance = 0.05

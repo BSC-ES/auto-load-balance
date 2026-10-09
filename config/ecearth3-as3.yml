@@ -9,7 +9,8 @@ components:
     - rnfm
     - xios
 
-# EC-Earth3 uses one core per MPI rank; no OpenMP setting is needed.
+# EC-Earth 3 uses one core per MPI rank; an empty map means one thread.
+component_nthreads: {}
 
 # MareNostrum 5 platform configuration
 platform:
@@ -23,29 +24,13 @@ fixed_processes:
   xios: 10
   rnfm: 1
 
-# Scalability phase
+# Resource envelope. Study/optimizer defaults and optional overrides:
+# docs/configuration.md#optional-overrides
 scalability:
-  members: 4
   min_nodes: 4
   max_nodes: 10
 
-# Balancing phase
+# Objective weights: throughput versus core-hour efficiency.
 balancing:
-  members: 3
-  iterations: 2
-  method: function_fit
   tts: 0.5
   ets: auto
-  optimizer_samples: 15000
-  optimizer_random_seed: 42
-  # Search the full packable domain, independently of measured component ranks.
-  minimum_candidate_rank_distance: 0.05
-  # Candidate proposals prioritize this predicted component-SYPD ratio; the final winner uses TTS/ETS.
-  balance_weight: 0.0
-  balance_target_sypd_ratio: 0.9
-
-env:
-  modules: ""  # Optional site modules; use a prepared Python environment.
-
-dev:
-  toy_model: false

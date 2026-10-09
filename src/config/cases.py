@@ -61,4 +61,4 @@ def resolve_case(workflow: Path, case: str, config_path: Path | None = None):
     elif not config_path.is_absolute():
         config_path = workflow / config_path
     config_path = config_path.resolve()
-    return spec, ConfigManager.load_config(config_path), config_path
+    return spec, ConfigManager.load_config(config_path, case=case), config_path

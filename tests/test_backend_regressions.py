@@ -34,7 +34,7 @@ def test_case_resolver_selects_explicit_backend_profiles():
 
 def test_case_profiles_are_explicit_and_backend_specific():
     as4 = ConfigManager.load_config(AS4_CONFIG_PATH)
-    as3 = ConfigManager.load_config(AS3_CONFIG_PATH)
+    as3 = ConfigManager.load_config(AS3_CONFIG_PATH, case="ece3-as3")
 
     assert as4.fixed_processes == {}
     assert as4.component_nthreads == {"oifs": 4}
@@ -46,7 +46,7 @@ def test_case_profiles_are_explicit_and_backend_specific():
     assert as3.component_nthreads == {}
     assert as3.packing_rules is None
     assert as3.fixed_processes == {"xios": 10, "rnfm": 1}
-    assert as3.scalability.members == 4
+    assert as3.scalability.members == 5
 
 
 def test_raw_allocation_accounts_for_hardcoded_runoff_process():
@@ -73,7 +73,8 @@ def test_case_entrypoints_select_the_matching_profile():
         if name.endswith("_as4.sh"):
             assert "out/autosubmit/config.yml" in text
         else:
-            assert "config.yml" not in text
+            assert "out/as3/config.yml" in text
+        assert '--config "${CONFIG_PATH}"' in text
 
 
 def test_as4_candidate_keeps_scriptengine_packing():

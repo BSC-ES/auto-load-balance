@@ -52,7 +52,9 @@ def test_generator_writes_static_graph_and_scalability_packings(tmp_path):
     assert jobs["SIM_BALANCING_1_1"]["DEPENDENCIES"] == "LOAD_BALANCE_1"
     assert jobs["FINAL_REPORT"]["DEPENDENCIES"] == "POST_LUCIA_BALANCING_2_1 POST_LUCIA_BALANCING_2_2 POST_LUCIA_BALANCING_2_3"
     assert len(manifest["instances"]) == 11
-    assert yaml.safe_load((output.parent / "config.yml").read_text()) == yaml.safe_load(CONFIG_PATH.read_text())
+    assert yaml.safe_load((output.parent / "config.yml").read_text()) == CONFIG.model_dump(mode="json")
+    assert (output.parent / "config.provenance.yml").exists()
+
     post_template = (output.parent / "templates" / "post_lucia_scalability_1.tmpl.sh").read_text()
     assert "component_nthreads" in post_template
     assert "--component-nthreads" in post_template
@@ -60,6 +62,19 @@ def test_generator_writes_static_graph_and_scalability_packings(tmp_path):
     for instance in manifest["instances"][:5]:
         packing = yaml.safe_load(Path(instance["packing"]).read_text())
         assert packing["allocated_cores"] == packing["nodes"] * CONFIG.platform.cores_per_node
+
+
+def test_as4_replay_uses_frozen_profile_without_overwriting_provenance(tmp_path):
+    experiment = experiment_fixture(tmp_path)
+    output, _ = generate(experiment, CONFIG_PATH, tmp_path / "output")
+    before = output.read_bytes()
+    frozen = output.parent / "config.yml"
+    snapshot = frozen.read_bytes()
+    provenance = (output.parent / "config.provenance.yml").read_bytes()
+    generate(experiment, frozen, output.parent)
+    assert output.read_bytes() == before
+    assert frozen.read_bytes() == snapshot
+    assert (output.parent / "config.provenance.yml").read_bytes() == provenance
 
 
 def test_scalability_templates_embed_groups_and_threads(tmp_path):

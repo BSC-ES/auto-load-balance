@@ -28,15 +28,13 @@ scriptengine:
   project_root: <compiled-ecearth4-project>
   platform_file: scripts/platforms/<platform>.yml
   experiment_config: scripts/runtime/<experiment>.yml
-  output_local: .out
-  output_remote: .out
   slurm:
     account: <account>
     qos: <qos>
     wallclock_min: "120"
 ```
 
-Also configure the shared component, threading, node-packing, scalability, and balancing sections. The shipped direct profile is a 4–8-node study with 5 scaling layouts and 3 candidates over 2 balancing iterations.
+Keep component declarations, threads, node capacity, packing and `scalability.min_nodes/max_nodes` explicit. The profile also exposes `balancing.tts: 0.5` and `balancing.ets: auto`: these define the objective and resolve to TTS/ETS 50/50, matching code defaults in every mode. Other balancing, environment, development, sample-count and output-path options have code defaults; add only intentional [overrides](../configuration.md#optional-overrides). The shipped direct profile resolves to a 4–8-node study with 5 scaling layouts, 3 candidates over 2 balancing iterations and `.out` outputs.
 
 Read [Configuration](../configuration.md#direct-scriptengine-settings) before starting. In particular, `wallclock_min` is a digits-only minute count, and `platform.cores_per_node` must agree with the remote allocation capacity.
 
@@ -52,7 +50,7 @@ python -m src.cli.run_ece4_scriptengine \
   --initialize
 ```
 
-`--initialize` reads the authoritative experiment YAML and creates local state, scalability packings, and the workflow graph. It does not submit simulations. During a normal run, the first `MODEL_BUILT` step checks the remote project, ScriptEngine, platform and experiment files, executable, and output directory.
+`--initialize` reads the authoritative experiment YAML and creates local state, scalability packings, the workflow graph, `config.resolved.yml` and `config.provenance.yml`. Its JSON summary shows the simulation count, node envelope and objective weights. It does not submit simulations. During a normal run, the first `MODEL_BUILT` step checks the remote project, ScriptEngine, platform and experiment files, executable, and output directory.
 
 ## Inspect the local workflow
 
@@ -160,12 +158,22 @@ Advanced timing controls are available as CLI overrides:
 
 Their defaults are documented in [Reference](../reference.md#direct-scriptengine-options).
 
+## CLI-only input
+
+The command already runs the entire workflow autonomously, but currently reads
+an AutoLB profile (the default file or `--config`). A future argument-only input
+layer could construct the same validated configuration and save its resolved
+snapshot, avoiding a user-written AutoLB YAML. That layer is not implemented
+here. ScriptEngine still requires its platform, scientific experiment and task
+YAML; generating those internally would not make the runtime YAML-free.
+
 ## Results
 
 All outputs for a named state are under its state directory, for example:
 
 ```text
 <LOCAL_OUTPUT>/first-study/
+├── config.resolved.yml and config.provenance.yml
 ├── measurements.csv
 ├── candidates_<iteration>.yml
 ├── packings/

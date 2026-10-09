@@ -26,26 +26,16 @@ packing_rules:
 
 scalability:
   # Retain only the demonstrated 4–8-node layouts after model timeouts above 8 nodes.
-  members: 5
   min_nodes: 4
   max_nodes: 8
 
+# Objective weights: throughput versus core-hour efficiency.
 balancing:
-  members: 3
-  iterations: 2
-  method: function_fit
-  tts: 0.75
+  tts: 0.5
   ets: auto
-  optimizer_samples: 15000
-  optimizer_random_seed: 42
-  # Search the full packable 4–8-node domain, independently of measured component ranks.
-  minimum_candidate_rank_distance: 0.05
-  # Candidate proposals prioritize this predicted component-SYPD ratio; the final winner uses TTS/ETS.
-  balance_weight: 0.0
-  balance_target_sypd_ratio: 0.9
 
-env:
-  modules: ""  # Optional site modules; unused by direct ScriptEngine.
+# Other study/optimizer defaults and optional overrides:
+# docs/configuration.md#optional-overrides
 
 scriptengine:
   remote_host: glogin1
@@ -53,12 +43,7 @@ scriptengine:
   project_root: /gpfs/scratch/bsc32/bsc335617/ece4-mpi-omp
   platform_file: scripts/platforms/bsc-marenostrum5-intel+intelmpi.yml
   experiment_config: scripts/runtime/my-experiment-config.yml
-  output_local: .out
-  output_remote: .out
   slurm:
     account: bsc32
     qos: gp_debug
     wallclock_min: "120"
-
-dev:
-  toy_model: false

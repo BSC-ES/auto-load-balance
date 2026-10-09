@@ -83,7 +83,7 @@ def sim_values(nodes: int, config) -> tuple[int, int, int]:
 
 
 def generate(root: Path, config_path: Path) -> str:
-    config = ConfigManager.load_config(config_path)
+    config = ConfigManager.load_config(config_path, case="ece3-as3")
     expdef = configparser.ConfigParser(); expdef.optionxform = str
     expdef.read(root / "conf" / f"expdef_{root.name}.conf")
     expid = expdef["DEFAULT"]["EXPID"]
@@ -113,6 +113,8 @@ def generate(root: Path, config_path: Path) -> str:
         return template_body.replace("source ./ecconf.cfg\n\nconfigure", replacement, 1)
 
     output_dir = root / "auto_lb_workflow" / "out" / "as3"
+    if config_path.resolve() != (output_dir / "config.yml").resolve():
+        ConfigManager.write_snapshot(config, output_dir, name="config.yml")
     template_dir = output_dir / "templates"; template_dir.mkdir(parents=True, exist_ok=True)
     packing_dir = output_dir / "packings"; packing_dir.mkdir(parents=True, exist_ok=True)
     post_template = template_dir / "post_lucia_as3.tmpl.sh"
@@ -123,8 +125,8 @@ def generate(root: Path, config_path: Path) -> str:
     replacement = """function config_validator() {
   set +xuve
   echo "Skipping config validator for AutoLB Autosubmit 3 integration"
-  source "${ROOTDIR}/auto_lb_workflow/scripts/load_environment.sh" "${ROOTDIR}/auto_lb_workflow/config/ecearth3-as3.yml"
-  python "${ROOTDIR}/auto_lb_workflow/scripts/generate_autosubmit3_workflow.py" --experiment-root "${ROOTDIR}" --write
+  source "${ROOTDIR}/auto_lb_workflow/scripts/load_environment.sh" "${ROOTDIR}/auto_lb_workflow/out/as3/config.yml"
+  python "${ROOTDIR}/auto_lb_workflow/scripts/generate_autosubmit3_workflow.py" --experiment-root "${ROOTDIR}" --config "${ROOTDIR}/auto_lb_workflow/out/as3/config.yml" --write
   set -xuve
 }"""
     body, substitutions = re.subn(r"function config_validator\(\) \{.*?^\}", replacement, body, count=1, flags=re.MULTILINE | re.DOTALL)
