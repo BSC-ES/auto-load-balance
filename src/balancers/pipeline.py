@@ -1,4 +1,4 @@
-"""Shared analysis stages with explicit, unchanged backend search policies."""
+"""Shared analysis stages and method dispatch with explicit backend search policies."""
 from __future__ import annotations
 
 import itertools
@@ -32,6 +32,17 @@ def analyze_measurements(config, rows, case, *, infeasible=None, residual_filter
     Only standalone analysis has exact-flat/support safeguards and exhaustive
     small-domain search. Production proposal policies deliberately stay intact.
     """
+    if config.balancing.method == "min_max":
+        from .min_max import select_candidates as min_max_candidates
+        with search_cache():
+            candidates = min_max_candidates(config, rows, case, infeasible) if propose else []
+            if propose and case != "balancer" and len(candidates) != config.balancing.members:
+                raise ValueError("min_max did not produce enough novel feasible transfers; reduce balancing.members or inspect convergence and packing constraints")
+            bounds = full_physical_rank_bounds(config, case) if propose else None
+        return Analysis({}, set(), candidates,
+                        {"method": "min_max", "optimality": "local coupling-cost heuristic; no global optimum guarantee",
+                         "status": "complete" if len(candidates) == config.balancing.members else "insufficient novel transfers in halving search"},
+                        "not applied: min_max uses measured coupling cost", bounds)
     models = fit_models(rows, config.components.balanced)
     excluded = residual_filter(rows, config.components.balanced, models)
     status = "applied"
@@ -106,11 +117,11 @@ def propose_candidates(config, models, rows, excluded, case):
 def candidate_record(config, models, candidate, member, packing: Path) -> dict:
     """One machine-readable prediction record used by orchestration adapters."""
     ranks = {name: int(candidate[name]) for name in config.components.balanced}
-    predictions = {name: {"sypd": float(amdahl(rank, *models[name][0])),
-                          "chsy": float(exponential(rank, *models[name][1])), "cpl_cost": None}
+    predictions = {name: {"sypd": float(amdahl(rank, *models[name][0])) if models else None,
+                          "chsy": float(exponential(rank, *models[name][1])) if models else None, "cpl_cost": None}
                    for name, rank in ranks.items()}
-    coupled = {"sypd": min(item["sypd"] for item in predictions.values()),
-               "chsy": sum(item["chsy"] for item in predictions.values()), "cpl_cost": None}
+    coupled = {"sypd": min(item["sypd"] for item in predictions.values()) if models else None,
+               "chsy": sum(item["chsy"] for item in predictions.values()) if models else None, "cpl_cost": None}
     predictions["coupled"] = coupled
     return {"member": member, "strategy": candidate.get("strategy", "global_search"),
             "refinement_source": candidate.get("refinement_source"), "balance_step": candidate.get("balance_step"),
@@ -123,6 +134,8 @@ def candidate_record(config, models, candidate, member, packing: Path) -> dict:
 
 
 def fit_diagnostics(config, rows, models, excluded):
+    if not models:
+        return {}
     result = {}
     for name in config.components.balanced:
         support = [row for row in rows if row["component_name"] == name and sample_key(row) not in excluded]

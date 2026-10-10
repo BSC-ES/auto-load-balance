@@ -447,6 +447,8 @@ def pack_rank_candidates(
 
 def random_candidate_space(config, models, samples: int, case: CaseName = "ece4-as4", rows: list[dict[str, str]] | None = None):
     """Sample packable rank-first layouts across the configured search bounds."""
+    if not models:
+        return []
     rng = random.Random(config.balancing.optimizer_random_seed)
     bounds = full_physical_rank_bounds(config, case)
     evaluated = []

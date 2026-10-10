@@ -141,7 +141,7 @@ def main() -> None:
         "candidate_minimum_rank_distance": config.balancing.minimum_candidate_rank_distance,
         "candidates": result,
         "autosubmit_jobs": str(jobs_path),
-        "note": "Coupled rows are retained for diagnostics and final ranking; component models use only their matching component rows.",
+        "note": "Coupled rows are retained for diagnostics and final ranking; component models use only their matching component rows." if models else "min_max transfers cores using measured coupling wait cost; performance predictions are unavailable.",
     }
     (workflow / "out" / f"lb_audit_{args.iteration}.yml").write_text(yaml.safe_dump(audit, sort_keys=False), encoding="utf8")
     print(yaml.safe_dump(audit, sort_keys=False), end="")

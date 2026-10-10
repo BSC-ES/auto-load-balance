@@ -1,6 +1,6 @@
 # Standalone balancer
 
-Use `balancer` to analyze an AutoLB/Lucia measurement CSV without submitting simulations. It fits component models, identifies the best measured coupled layout, and writes predicted layouts.
+Use `balancer` to analyze an AutoLB/Lucia measurement CSV without submitting simulations. It identifies the best measured coupled layout and writes feasible proposals. The default `function_fit` fits performance models; `min_max` uses measured coupling-cost transfers.
 
 ## Use this mode
 
@@ -25,6 +25,12 @@ nproc, sypd, chsy
 A full AutoLB dataset also contains `nthreads`, `ncores`, `cpl_cost`, `packing`, and Lucia timing fields. The function-fit path requires at least three distinct measured rank values for each balanced component. It also requires coupled rows to identify the best measured configuration.
 
 The current standalone balancer uses the EC-Earth 4 packing code. Give it a profile with `component_nthreads` and `packing_rules`, such as `config/ecearth4-as4.yml` or `config/ecearth4-scriptengine.yml`; the raw-MPI EC-Earth 3 profile is not suitable for this command.
+
+For a fit-free, two-component alternative, set `balancing.method: min_max`.
+It needs one complete measured layout and component `cpl_cost` values, not
+three distinct ranks. Predictions are N/A and fit metadata is empty. It may
+return fewer/no proposals when costs tie or its halving search finds no novel
+feasible transfers. See [Balancing methods](../configuration.md#balancing-methods).
 
 ## Run
 
@@ -61,7 +67,7 @@ It reads but does not modify the dataset. The output includes its SHA-256 digest
 `analysis.yml` contains:
 
 - `best_measured`: the highest-scoring **measured** coupled sample under the profile's selection policy;
-- `candidates`: packable **predicted** layouts that could be validated in a future model run;
+- `candidates`: packable **proposed** layouts that could be validated in a future model run;
 - `physical_rank_ranges`: the search limits implied by the selected profile and packing rules;
 - `excluded_fit_outliers` and `outlier_filter_status`: fit exclusions and sparse-data safeguards;
 - `fit_models` and `fit_validation`: fitted parameters, support and relative RMS residuals;
@@ -69,7 +75,7 @@ It reads but does not modify the dataset. The output includes its SHA-256 digest
 - `balance_policy` and `selection_policy`: the objective and balance settings used;
 - `dataset_sha256`: identity of the input data.
 
-Rank grids up to 20,000 combinations are searched exhaustively. The first proposal
+For `function_fit`, rank grids up to 20,000 combinations are searched exhaustively. The first proposal
 is optimal for the **fitted model** under the configured balance-target and
 novelty policy. Larger seeded searches are explicitly heuristic. Unused cores
 are not filled automatically: doing so can worsen cost or balance. An exhausted

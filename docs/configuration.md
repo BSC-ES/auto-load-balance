@@ -113,7 +113,7 @@ components or merge in auxiliary ranks from a preset.
 | `scalability.members` | `5` in every mode, capped by node-range size | Initial layouts. Explicit counts are never silently reduced. Implicit live studies require at least three node counts; standalone support comes from the CSV. |
 | `balancing.members` | `3` | Candidate layouts proposed/measured per round. |
 | `balancing.iterations` | `2` | Real validation rounds; changing this changes HPC work. |
-| `balancing.method` | `function_fit` | Compatibility label; the maintained optimizer is function fitting, not a selectable legacy algorithm. |
+| `balancing.method` | `function_fit` | Candidate generator: `function_fit` or `min_max` (exactly two balanced components). |
 | `balancing.tts` | `0.5` in every mode and shipped profile | Throughput versus core-hour preference. Exposed in YAML because it changes the results. |
 | `balancing.ets` | `auto` → `1 - tts` | Derived core-hour-efficiency weight. A conflicting explicit value is rejected. |
 | `balancing.optimizer_samples` | `15000` | Internal search evaluations, not HPC simulations. |
@@ -335,11 +335,45 @@ tts: 0.75
 ets: auto
 ```
 
+### Balancing methods
+
+The default remains `function_fit`. To use the historical two-component method:
+
+```yaml
+balancing:
+  method: min_max
+  tts: 0.5
+  ets: auto
+```
+
+`min_max` requires **exactly two balanced components**; one or three-or-more
+is a configuration error before execution. Auxiliary/unbalanced components do
+not count toward this limit. It works in AS3, AS4, direct ScriptEngine and
+standalone mode without curve fits or three-point measurement support.
+
+The method uses the latest measured round, averaging coupling wait costs over
+chunks. It transfers resources from the highest-cost (waiting/faster) component
+to the lowest-cost (slower) component. Transfers start at one declared node's
+worth of cores and halve, down to the smallest integral thread-aware transfer.
+Thread counts and the existing even-OIFS-rank mitigation are respected. The
+node count stays fixed when its source packing is available; without one, the
+smallest feasible baseline allocation is used. Fixed/auxiliary ranks remain
+unchanged, and each proposal preserves the balanced core budget.
+
+TTS/ETS orders measured source layouts and still selects the final measured
+winner. No fitted scores, SYPD or CHSY predictions are invented: they are N/A.
+Historical/near-duplicate and known-infeasible layouts are rejected using the
+same configured rank-distance threshold. Equal coupling costs give no transfer
+direction. Standalone can return fewer proposals; execution modes fail clearly
+if the requested candidate count cannot be filled. Inspect convergence or
+reduce `balancing.members` rather than remeasuring duplicates. This local,
+naive method has no optimality guarantee and may converge slowly.
+
 ### Candidate search
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `method` | optional non-empty string; default `function_fit` | The active workflow uses function fitting regardless of this compatibility label. |
+| `method` | `function_fit` or `min_max`; default `function_fit` | Choose fitted search or two-component coupling-wait transfers. |
 | `optimizer_samples` | positive integer | Number of internal random rank allocations evaluated in the model search. It does **not** submit this many simulations. |
 | `optimizer_random_seed` | integer | Seed for deterministic random sampling. Keep it fixed when comparing repeated searches. |
 | `local_refinement_steps` | optional positive integer; default `5` | Second transfer size tested by local refinement. The active path tests transfer sizes `1` and this value; it does not test every intermediate size. |

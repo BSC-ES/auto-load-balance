@@ -79,7 +79,7 @@ class BalancingConfig(BaseModel):
 
     members: int = Field(default=BALANCING_MEMBERS, gt=0)
     iterations: int = Field(default=BALANCING_ITERATIONS, gt=0)
-    method: str = Field(default="function_fit", min_length=1)
+    method: Literal["function_fit", "min_max"] = "function_fit"
     tts: float = Field(default=.5, ge=0, le=1)
     ets: float | Literal["auto"] = "auto"
     optimizer_samples: int = Field(default=15000, gt=0)
@@ -171,6 +171,8 @@ class WorkflowConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_packing_components(self) -> "WorkflowConfig":
+        if self.balancing.method == "min_max" and len(self.components.balanced) != 2:
+            raise ValueError("min_max requires exactly two balanced components")
         if any(not name.strip() for name in self.component_nthreads):
             raise ValueError("component_nthreads names must be non-empty")
         if any(value <= 0 for value in self.component_nthreads.values()):

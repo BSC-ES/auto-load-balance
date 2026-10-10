@@ -236,7 +236,8 @@ def test_runtime_compatibility_patch_uses_python_stdin_and_is_idempotent(tmp_pat
     assert (Path(runtime) / ".autolb-runtime").read_text() == "ready-v3\n"
 
 
-def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_path):
+@pytest.mark.parametrize("method", ["function_fit", "min_max"])
+def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_path, method):
     import csv
     import math
     import yaml
@@ -244,6 +245,7 @@ def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_pat
     from src.scriptengine.orchestrator import _task_from_job
     data = yaml.safe_load(CONFIG.read_text())
     data.setdefault("balancing", {})["optimizer_samples"] = 100
+    data["balancing"]["method"] = method
     profile = tmp_path / "config.yml"
     profile.write_text(yaml.safe_dump(data))
     orchestrator = ScriptEngineOrchestrator(ROOT, profile, tmp_path / "state.json",
@@ -270,7 +272,8 @@ def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_pat
             threads = orchestrator.config.component_nthreads.get(name, 1)
             rate = (3 if name == "oifs" else 2) / (.08 + .92/ranks + .00001*(ranks-1))
             rows.append({"component_name": name, "nproc": ranks, "nthreads": threads,
-                         "ncores": ranks*threads, "sypd": rate, "chsy": 24*ranks*threads/rate, "cpl_cost": .1})
+                         "ncores": ranks*threads, "sypd": rate, "chsy": 24*ranks*threads/rate,
+                         "cpl_cost": .4 if method == "min_max" and name == "oifs" else .1})
         rate = .8 * min(row["sypd"] for row in rows)
         cores = sum(task.packing.cores.values())
         rows.append({"component_name": "coupled", "nproc": sum(task.packing.ranks.values()), "nthreads": 1,

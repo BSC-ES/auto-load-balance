@@ -79,7 +79,7 @@ def main() -> None:
     proposed = []
     for candidate in candidates:
         ranks = {component: int(candidate[component]) for component in config.components.balanced}
-        component_sypd = predicted_component_sypd(config, models, ranks)
+        component_sypd = predicted_component_sypd(config, models, ranks) if models else {name: None for name in ranks}
         packing = build_packing(config, int(candidate["nodes"]), ranks)
         proposed.append({
             "strategy": candidate["strategy"],
@@ -91,9 +91,9 @@ def main() -> None:
             "idle_cores": packing.idle_cores,
             "predicted_score": candidate["predicted_score"],
             "predicted_component_sypd": component_sypd,
-            "predicted_coupled_sypd": min(component_sypd.values()),
-            "predicted_chsy": float(sum(exponential(ranks[component], *models[component][1]) for component in ranks)),
-            "predicted_balance_ratio": component_sypd_balance(component_sypd),
+            "predicted_coupled_sypd": min(component_sypd.values()) if models else None,
+            "predicted_chsy": float(sum(exponential(ranks[component], *models[component][1]) for component in ranks)) if models else None,
+            "predicted_balance_ratio": component_sypd_balance(component_sypd) if models else None,
             "balance_target_met": candidate["balance_target_met"],
         })
 
@@ -127,7 +127,7 @@ def main() -> None:
                        for component, parameters in models.items()},
         "fit_validation": fit_validation,
         "candidate_search": search,
-        "prediction_limitations": "Amdahl+contention cannot represent arbitrary multiple peaks or abrupt regressions; proposals require coupled measurements",
+        "prediction_limitations": "Amdahl+contention cannot represent arbitrary multiple peaks or abrupt regressions; proposals require coupled measurements" if models else "min_max uses measured coupling wait cost; no performance predictions; proposals require coupled measurements",
         "measured_tie_policy": "objective, then higher SYPD, lower CHSY, stable sample identity",
         "best_measured": {
             "sample": list(sample_key(best)),

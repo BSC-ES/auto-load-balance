@@ -53,11 +53,12 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         sypd, chsy = np.array([float(row["sypd"]) for row in clean]), np.array([float(row["chsy"]) for row in clean])
         candidate_limit = max((candidate[component] for candidate in candidates), default=0)
         curve_x = np.linspace(max(1, x.min() * .7), max(x.max() * 1.45, candidate_limit * 1.05), 250)
-        for axis, values, fitted, title, ylabel, color in ((fit_axes[0][column], sypd, amdahl(curve_x, *models[component][0]), "throughput", "SYPD", "#343a40"), (fit_axes[1][column], chsy, exponential(curve_x, *models[component][1]), "core-hours", "CHSY", "#343a40")):
+        for axis, values, fitted, title, ylabel, color in ((fit_axes[0][column], sypd, amdahl(curve_x, *models[component][0]) if models else None, "throughput", "SYPD", "#343a40"), (fit_axes[1][column], chsy, exponential(curve_x, *models[component][1]) if models else None, "core-hours", "CHSY", "#343a40")):
             axis.scatter(x, values, color="#111111", label="measured")
             if outliers: axis.scatter([float(row["nproc"]) for row in outliers], [float(row["sypd"] if ylabel == "SYPD" else row["chsy"]) for row in outliers], color="#c1121f", marker="x", s=85, linewidths=2.5, label="excluded outlier")
-            axis.plot(curve_x, fitted, color=color, label="fit")
-            if show_candidates:
+            if fitted is not None:
+                axis.plot(curve_x, fitted, color=color, label="fit")
+            if show_candidates and models:
                 for index, candidate in enumerate(candidates):
                     value = amdahl(candidate[component], *models[component][0]) if ylabel == "SYPD" else exponential(candidate[component], *models[component][1])
                     axis.scatter(candidate[component], value, marker="x", s=60, color="#1f4e79", linewidths=1.8, label="candidate" if index == 0 else None)
@@ -68,7 +69,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
             axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9)
             axis.grid(alpha=.2)
     if show_candidates:
-        for candidate in candidates:
+        for candidate in candidates if models else []:
             predicted.append((min(amdahl(candidate[name], *models[name][0]) for name in components), sum(exponential(candidate[name], *models[name][1]) for name in components)))
         cloud_x, cloud_y = [item[1] for item in random_space], [item[2] for item in random_space]
         pareto_axis.scatter(cloud_x, cloud_y, s=7, alpha=.12, color="#6c757d", label="random search")
@@ -81,7 +82,12 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
             pareto_axis.scatter(*point, marker="X", s=70, color="#1f4e79", label="validation candidate" if index == 0 else None)
             pareto_axis.annotate(f"C{index}", point, xytext=(4, -10), textcoords="offset points", va="top")
         pareto_axis.set(title="Random-search Pareto space", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
-        pareto_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9); pareto_axis.grid(alpha=.2)
+        if models:
+            pareto_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9)
+        else:
+            pareto_axis.set_title("MIN MAX: no performance predictions")
+            pareto_axis.text(.5, .5, "Coupling-cost transfers require measurements", ha="center", transform=pareto_axis.transAxes)
+        pareto_axis.grid(alpha=.2)
         labels = [f"B{iteration}.{i + 1}" for i in range(len(candidates))]
         bottom = np.zeros(len(candidates))
         colors = ("#2878b5", "#e6ab02", "#7570b3", "#66a61e")
@@ -164,15 +170,15 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 else:
                     packing = build_packing(config, candidate["nodes"], ranks)
                     total_ranks = sum(packing.ranks.values())
-                predicted_rates = predicted_component_sypd(config, models, ranks)
-                predicted_sypd = min(predicted_rates.values())
-                predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
+                predicted_rates = predicted_component_sypd(config, models, ranks) if models else {}
+                predicted_sypd = min(predicted_rates.values()) if models else None
+                predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks) if models else None
                 strategy = candidate.get("strategy", "global_search").replace("_", " ")
                 candidate_ranks_text = " · ".join(f"{component.upper()} {candidate[component]}" for component in components)
-                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"{candidate_ranks_text}\ntotal {total_ranks} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f}", strategy, "#d9e7f5")
+                job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"{candidate_ranks_text}\ntotal {total_ranks} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted" if models else "Proposed; unmeasured", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f}" if models else "SYPD N/A · CHSY N/A", strategy, "#d9e7f5")
             elif phase == "balancing" and show_candidates:
                 empty_ranks = " · ".join(f"{component.upper()} -" for component in components)
-                job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", f"{empty_ranks}\ntotal - MPI\n- nodes · - cores", "Awaiting prediction", "SYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
+                job_box(x, y, f"SIM_BALANCING_{phase_iteration}_{member}", f"{empty_ranks}\ntotal - MPI\n- nodes · - cores", "Awaiting prediction" if models else "Awaiting proposal", "SYPD - · CHSY -", f"awaiting LOAD_BALANCE_{phase_iteration}", "#f3f4f6", "#d1d5db")
         workflow_axis.text(-.20, y + .45, label, rotation=90, va="center", fontsize=10, weight="bold")
     for target, source in lineage:
         if source in positions:

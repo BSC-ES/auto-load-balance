@@ -31,6 +31,7 @@ not `xxd`; it refuses to write through an external scriptlib directory.
 | `src/config/config_manager.py` | Case-aware typed resolution, work summaries and resolved/provenance snapshots. |
 | `src/config/defaults.py` | Shared study controls and mode-policy defaults; no hardware/scientific/site inference. |
 | `src/balancers/function_fit.py` | Existing fits, scores, rank search and packing policy. |
+| `src/balancers/min_max.py` | Fit-free two-component coupling-wait transfers with step halving. |
 | `src/balancers/pipeline.py` | Fit/filter/refit, explicit backend dispatch, candidate records and fit diagnostics. |
 | `src/metrics/validation.py` | Finite metrics, canonical names, integer resource accounting, duplicates and sample completeness. |
 | `src/metrics/dataset.py` | Shared metric fields/aliases and locked, idempotent CSV accumulation. |
@@ -40,10 +41,11 @@ not `xxd`; it refuses to write through an external scriptlib directory.
 Current CLI module paths and arguments remain unchanged. Existing explicit
 helper imports from the Autosubmit-named CLI are forwarded to the shared core;
 new code and test patches should target the shared modules directly.
-Unsupported legacy balancer/orchestrator classes and their experimental fitting
-scripts are retired. They had no callers in maintained execution modes.
+The historical `min_max` rule is restored as a simple shared proposal function,
+not the obsolete mutable orchestrator class. Other unsupported legacy
+balancer/orchestrator classes and experimental fitting scripts are retired. They had no callers in maintained execution modes.
 
-Search behavior is deliberately unchanged: production adapters retain their
+For the default `function_fit`, search behavior is deliberately unchanged: production adapters retain their
 seeded search and proportional packing; standalone retains its support/flat-fit
 safeguards and exhaustive small-domain search. Model families, score
 normalization and objective weighting are not redesigned. Winners remain

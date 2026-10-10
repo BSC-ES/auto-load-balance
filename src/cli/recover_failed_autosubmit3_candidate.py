@@ -8,7 +8,7 @@ import yaml
 
 from ..config.cases import CASE_NAMES, resolve_case
 from ..metrics.validation import read_measurements
-from ..balancers.pipeline import analyze_measurements
+from ..balancers.pipeline import analyze_measurements, candidate_record
 from ..allocation import raw_allocation, write_raw_allocation
 from ..balancers.function_fit import amdahl, exponential, ranked_candidates
 from .run_load_balancer_autosubmit import update_balancing_processors
@@ -33,6 +33,9 @@ def record(candidate: dict, score: float, models: dict, iteration: int, member: 
     ranks = {name: int(candidate[name]) for name in ("oifs", "nemo")}
     packing = raw_allocation(config, int(candidate["nodes"]), ranks)
     write_raw_allocation(path, packing)
+    if not models:
+        return {**candidate_record(config, models, candidate, member, path),
+                "replaces": {"iteration": iteration, "member": member}}
     predictions = {name: {"sypd": float(amdahl(ranks[name], *models[name][0])), "chsy": float(exponential(ranks[name], *models[name][1])), "cpl_cost": None} for name in ranks}
     predictions["coupled"] = {"sypd": min(item["sypd"] for item in predictions.values()), "chsy": sum(item["chsy"] for item in predictions.values()), "cpl_cost": None}
     return {"member": member, "strategy": "recovery_global_search", "predicted_score": float(score),
@@ -66,7 +69,12 @@ def main() -> None:
     models, excluded = analysis.models, analysis.excluded
     used = {key(candidate) for index, candidate in enumerate(candidates) if index != args.member - 1}
     replacement = None
-    for score, candidate in ranked_candidates(config, models, rows, excluded, args.case):
+    if config.balancing.method == "min_max":
+        from ..balancers.min_max import select_candidates
+        alternatives = [(None, candidate) for candidate in select_candidates(config, rows, args.case, infeasible | used)]
+    else:
+        alternatives = ranked_candidates(config, models, rows, excluded, args.case)
+    for score, candidate in alternatives:
         candidate_key = (candidate["nodes"], candidate["oifs"], candidate["nemo"])
         if candidate_key not in infeasible and candidate_key not in used:
             replacement = {**candidate, "config": config}

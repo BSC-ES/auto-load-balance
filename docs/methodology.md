@@ -20,6 +20,12 @@ Updated measurements
 Best measured configuration
 ```
 
+The diagram and fitted-search details below describe the default
+`balancing.method: function_fit`. The alternative `min_max` skips curve fits
+and uses measured coupling-cost transfers between exactly two components.
+Both paths validate packing and select only measured winners; EDP remains
+reporting-only. See [Balancing methods](configuration.md#balancing-methods).
+
 ## 1. Initial scalability measurements
 
 AutoLB first creates `scalability.members` layouts spanning `scalability.min_nodes` through `scalability.max_nodes`. For EC-Earth 4, each layout is packed with the configured OIFS threads, fixed components, and reserved cores. For EC-Earth 3, it is a whole-node raw-MPI allocation with configured fixed ranks.
