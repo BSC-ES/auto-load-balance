@@ -32,7 +32,7 @@ The shipped profiles target OIFS and NEMO on MareNostrum 5-style CPU nodes. Keep
 
 ## Installable application
 
-An installable `0.1.0` version now separates application code from study
+An installable `0.2.0` version now separates application code from study
 workspaces. `autolb init` exports YAML templates offline; users do not need a
 source checkout. See [Installation and workspaces](docs/installation.md) for
 local wheel/conda builds, all four modes and clean-install validation.

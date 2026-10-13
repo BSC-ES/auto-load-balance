@@ -78,7 +78,7 @@ def test_installed_autosubmit_workspace(tmp_path, case):
     assert not (experiment / "auto_lb_workflow").exists()
     mode = "as3" if case == "ece3-as3" else "autosubmit"
     meta = yaml.safe_load((output / mode / "config.provenance.yml").read_text())
-    assert meta["software_versions"]["auto-lb-workflow"] == "0.1.0"
+    assert meta["software_versions"]["auto-lb-workflow"] == "0.2.0"
     assert meta["software_versions"]["lucia-lite"] == "0.1.0"
     assert meta["code_revision"] is None
     for script in output.rglob("*.sh"):

@@ -36,7 +36,7 @@ def test_workspace_paths_and_version_provenance(tmp_path):
     values = ConfigManager.load_config(config, case="balancer")
     snapshot = ConfigManager.write_snapshot(values, tmp_path / "custom-out")
     meta = yaml.safe_load((snapshot.parent / "config.provenance.yml").read_text())
-    assert meta["software_versions"]["auto-lb-workflow"] == "0.1.0"
+    assert meta["software_versions"]["auto-lb-workflow"] == "0.2.0"
     assert snapshot.parent != resource_path("config", "ecearth4-as4.yml").parent
 
 

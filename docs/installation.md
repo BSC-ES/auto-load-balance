@@ -5,20 +5,24 @@ templates are read-only; each study owns its configuration and outputs.
 
 ## Release status
 
-The current distribution is **0.1.0**, the locally tested first version.
+The current distribution is **0.2.0**, the locally tested workspace-based version.
 It is not yet published on PyPI or conda-forge. AutoLB's project licence must be
 approved before public redistribution. Lucia Lite retains its existing
 GPL-3.0-or-later licence. Package names and channel publication need maintainer
 approval; the commands below do not imply a public release.
 
-## Install version 0.1.0
+Git tag `v0.1.0` identifies Sergi Palomas’ original Master’s-thesis
+implementation, formerly tagged `v1.0.0`. Tag `v0.2.0` identifies the current
+implementation with installable packages and workspaces.
+
+## Install version 0.2.0
 
 With both built wheels in a local directory:
 
 ```bash
 python -m venv ~/.venvs/autolb
 source ~/.venvs/autolb/bin/activate
-python -m pip install --find-links /path/to/wheels 'auto-lb-workflow==0.1.0'
+python -m pip install --find-links /path/to/wheels 'auto-lb-workflow==0.2.0'
 autolb --version
 ```
 
