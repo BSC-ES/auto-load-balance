@@ -5,6 +5,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import os
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
@@ -212,7 +213,7 @@ def _run_final_report(root: Path, config_path: Path, dataset: Path, output: Path
     command = [
         sys.executable,
         "-m",
-        "src.cli.final_report_autosubmit",
+        f"{__package__.split('.')[0]}.cli.final_report_autosubmit",
         "--case",
         "ece4-scriptengine",
         "--config",
@@ -222,7 +223,11 @@ def _run_final_report(root: Path, config_path: Path, dataset: Path, output: Path
         "--output",
         str(output),
     ]
-    result = subprocess.run(command, cwd=root, text=True, capture_output=True, check=False)
+    environment = os.environ.copy()
+    if __package__.startswith("src."):
+        source = str(Path(__file__).resolve().parents[2])
+        environment["PYTHONPATH"] = source + os.pathsep + environment.get("PYTHONPATH", "")
+    result = subprocess.run(command, cwd=root, env=environment, text=True, capture_output=True, check=False)
     if result.returncode:
         raise OrchestrationError(f"final report failed: {result.stderr.strip() or result.stdout.strip()}")
 
@@ -512,7 +517,7 @@ def _nonnegative_int(value: str) -> int:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run AutoLB directly through EC-Earth 4 ScriptEngine.")
     parser.add_argument("--case", required=True, choices=("ece4-scriptengine",))
-    parser.add_argument("--rootdir", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--rootdir", type=Path, default=Path(__file__).resolve().parents[2] if __package__.startswith("src.") else Path.cwd())
     parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--state", type=Path, default=None)
     parser.add_argument("--preflight", action="store_true")
@@ -524,7 +529,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--poll-interval-seconds", type=_positive_float, default=30.0)
     parser.add_argument("--submission-timeout-seconds", type=_positive_float, default=300.0)
     parser.add_argument("--run-timeout-seconds", type=_positive_float, default=86400.0)
-    parser.add_argument("--lucia-script", type=Path, default=Path("deps/lucia-lite/lucia_lite_v2.py"))
+    parser.add_argument("--lucia-script", type=Path, default=None)
     parser.add_argument("--lucia-average", type=_nonnegative_int, nargs=3, metavar=("A", "B", "C"), default=(30, 30, 128))
     return parser.parse_args()
 

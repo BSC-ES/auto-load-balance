@@ -14,8 +14,14 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 if str(REPOSITORY) not in sys.path:
     sys.path.insert(0, str(REPOSITORY))
 
-from src.config.config_manager import ConfigManager
-from src.packing import build_packing, scalability_node_counts, write_packing
+if __package__ and __package__.startswith("autolb."):
+    from ..config.config_manager import ConfigManager
+    from ..packing import build_packing, scalability_node_counts, write_packing
+    from ..resources import resource_path, runtime_scripts
+else:
+    from src.config.config_manager import ConfigManager
+    from src.packing import build_packing, scalability_node_counts, write_packing
+    from src.resources import resource_path, runtime_scripts
 
 FOUNDATION_JOBS = ("SYNCHRONIZE", "CONFIG_SETUP", "REMOTE_SETUP")
 FOUNDATION_FIELDS = {
@@ -30,6 +36,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--experiment-root", type=Path, default=REPOSITORY.parent)
     parser.add_argument("--config", type=Path, default=REPOSITORY / "config" / "ecearth4-as4.yml")
     parser.add_argument("--output-dir", type=Path, default=None)
+    parser.add_argument("--workspace", type=Path)
     parser.add_argument("--write", action="store_true", help="Atomically replace conf/jobs_<expid>.yml")
     return parser.parse_args()
 
@@ -134,7 +141,7 @@ def write_yaml(path: Path, value: object) -> None:
     temporary.replace(path)
 
 
-def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[str, object]]:
+def generate(root: Path, config_path: Path, output: Path, *, workspace: Path | None = None) -> tuple[Path, dict[str, object]]:
     config = ConfigManager.load_config(config_path, case="ece4-as4")
     expid, hpcarch = experiment_definition(root)
     baseline_path = root / "conf" / f"jobs_{expid}.yml"
@@ -152,8 +159,9 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         ConfigManager.write_snapshot(config, output, name="config.yml")
     packing_dir = output / "packings"
     template_dir = output / "templates"
-    base_sim_template = (REPOSITORY / "scripts" / "sim_autolb.tmpl.sh").read_text(encoding="utf8")
-    base_post_template = (REPOSITORY / "scripts" / "post_lucia_as4.sh").read_text(encoding="utf8")
+    scripts = runtime_scripts(workspace.resolve(), output.parent, "ece4-as4") if workspace else None
+    base_sim_template = resource_path("scripts", "sim_autolb.tmpl.sh").read_text(encoding="utf8")
+    base_post_template = (scripts / "post_lucia_as4.sh" if scripts else resource_path("scripts", "post_lucia_as4.sh")).read_text(encoding="utf8")
     manifest: dict[str, object] = {"version": 1, "config": str(config_path.resolve()), "instances": []}
 
     scalability_nodes = scalability_node_counts(
@@ -171,7 +179,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         template_path.parent.mkdir(parents=True, exist_ok=True)
         rendered = base_sim_template.replace('AUTOLB_GROUPS="%AUTOLB_GROUPS%"', f'AUTOLB_GROUPS="$(printf %s {encoded_groups} | base64 --decode)"').replace('%AUTOLB_OIFS_THREADS%', str(config.threads_for("oifs")))
         template_path.write_text(rendered, encoding="utf8")
-        job_template = f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh"
+        job_template = str(template_path) if workspace else f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh"
         jobs[task] = merge_job(
             existing_jobs.get(task),
             sim_job(
@@ -186,7 +194,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         post_template.write_text(base_post_template.replace("PACKING=%AUTOLB_PACKING%", f"PACKING=\"{packing_path}\""), encoding="utf8")
         jobs[post_name] = merge_job(
             existing_jobs.get(post_name),
-            post_job(task, f"../../auto_lb_workflow/out/autosubmit/templates/{post_name.lower()}.tmpl.sh"),
+            post_job(task, str(post_template) if workspace else f"../../auto_lb_workflow/out/autosubmit/templates/{post_name.lower()}.tmpl.sh"),
         )
         post_names.append(post_name)
         manifest["instances"].append({
@@ -208,7 +216,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
             f"POST_LUCIA_BALANCING_{iteration - 1}_{member}" for member in range(1, config.balancing.members + 1)
         )
         jobs[load_balance] = merge_job(existing_jobs.get(load_balance), {
-            "FILE": "../../auto_lb_workflow/scripts/load_balance_launch_as4.sh",
+            "FILE": str(scripts / "load_balance_launch_as4.sh") if scripts else "../../auto_lb_workflow/scripts/load_balance_launch_as4.sh",
             "DEPENDENCIES": dependencies,
             "RUNNING": "once",
             "PLATFORM": "LOCAL",
@@ -224,7 +232,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
             jobs[task] = merge_job(
                 existing_jobs.get(task),
                 sim_job(
-                    f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh",
+                    str(template_path) if workspace else f"../../auto_lb_workflow/out/autosubmit/templates/{task.lower()}.tmpl.sh",
                     balancing_processors,
                     load_balance,
                     inherited_sim_job(existing_jobs, task),
@@ -235,7 +243,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
             post_template.write_text(base_post_template.replace("PACKING=%AUTOLB_PACKING%", f"PACKING=\"{packing_path}\""), encoding="utf8")
             jobs[post_name] = merge_job(
                 existing_jobs.get(post_name),
-                post_job(task, f"../../auto_lb_workflow/out/autosubmit/templates/{post_name.lower()}.tmpl.sh"),
+                post_job(task, str(post_template) if workspace else f"../../auto_lb_workflow/out/autosubmit/templates/{post_name.lower()}.tmpl.sh"),
             )
             manifest["instances"].append({
                 "task": task,
@@ -253,7 +261,7 @@ def generate(root: Path, config_path: Path, output: Path) -> tuple[Path, dict[st
         for member in range(1, config.balancing.members + 1)
     )
     jobs["FINAL_REPORT"] = merge_job(existing_jobs.get("FINAL_REPORT"), {
-        "FILE": "../../auto_lb_workflow/scripts/final_report_as4.sh",
+        "FILE": str(scripts / "final_report_as4.sh") if scripts else "../../auto_lb_workflow/scripts/final_report_as4.sh",
         "DEPENDENCIES": final_dependencies,
         "RUNNING": "once",
         "PLATFORM": "LOCAL",
@@ -268,7 +276,9 @@ def main() -> None:
     args = parse_args()
     root = args.experiment_root.resolve()
     output = args.output_dir or root / "auto_lb_workflow" / "out" / "autosubmit"
-    generated, manifest = generate(root, args.config.resolve(), output)
+    if args.workspace:
+        output = (args.output_dir or args.workspace / "out") / "autosubmit"
+    generated, manifest = generate(root, args.config.resolve(), output, workspace=args.workspace)
     if args.write:
         destination = root / "conf" / generated.name
         write_yaml(destination, yaml.safe_load(generated.read_text(encoding="utf8")))

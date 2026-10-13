@@ -7,14 +7,22 @@ import configparser
 import copy
 import re
 import sys
+import shlex
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from src.allocation import raw_allocation, write_raw_allocation
-from src.config.config_manager import ConfigManager
-from src.packing import scalability_node_counts
+if __package__ and __package__.startswith("autolb."):
+    from ..allocation import raw_allocation, write_raw_allocation
+    from ..config.config_manager import ConfigManager
+    from ..packing import scalability_node_counts
+    from ..resources import PACKAGE, resource_path, runtime_scripts
+else:
+    from src.allocation import raw_allocation, write_raw_allocation
+    from src.config.config_manager import ConfigManager
+    from src.packing import scalability_node_counts
+    from src.resources import PACKAGE, resource_path, runtime_scripts
 
 
 def args() -> argparse.Namespace:
@@ -22,6 +30,8 @@ def args() -> argparse.Namespace:
     parser.add_argument("--experiment-root", type=Path, default=ROOT.parent)
     parser.add_argument("--config", type=Path, default=ROOT / "config" / "ecearth3-as3.yml")
     parser.add_argument("--write", action="store_true")
+    parser.add_argument("--workspace", type=Path)
+    parser.add_argument("--output-dir", type=Path)
     return parser.parse_args()
 
 
@@ -82,7 +92,7 @@ def sim_values(nodes: int, config) -> tuple[int, int, int]:
     return ifs, nemo, total
 
 
-def generate(root: Path, config_path: Path) -> str:
+def generate(root: Path, config_path: Path, *, workspace: Path | None = None, output_dir: Path | None = None) -> str:
     config = ConfigManager.load_config(config_path, case="ece3-as3")
     expdef = configparser.ConfigParser(); expdef.optionxform = str
     expdef.read(root / "conf" / f"expdef_{root.name}.conf")
@@ -112,13 +122,14 @@ def generate(root: Path, config_path: Path) -> str:
         )
         return template_body.replace("source ./ecconf.cfg\n\nconfigure", replacement, 1)
 
-    output_dir = root / "auto_lb_workflow" / "out" / "as3"
+    output_dir = output_dir or root / "auto_lb_workflow" / "out" / "as3"
+    scripts = runtime_scripts(workspace.resolve(), output_dir.parent, "ece3-as3") if workspace else None
     if config_path.resolve() != (output_dir / "config.yml").resolve():
         ConfigManager.write_snapshot(config, output_dir, name="config.yml")
     template_dir = output_dir / "templates"; template_dir.mkdir(parents=True, exist_ok=True)
     packing_dir = output_dir / "packings"; packing_dir.mkdir(parents=True, exist_ok=True)
     post_template = template_dir / "post_lucia_as3.tmpl.sh"
-    post_template.write_text((ROOT / "scripts/post_lucia_as3.sh").read_text(encoding="utf8").replace("NCHUNKS=%EXPERIMENT.NUMCHUNKS%", f"NCHUNKS={nchunks}"), encoding="utf8")
+    post_template.write_text((scripts / "post_lucia_as3.sh" if scripts else resource_path("scripts", "post_lucia_as3.sh")).read_text(encoding="utf8").replace("NCHUNKS=%EXPERIMENT.NUMCHUNKS%", f"NCHUNKS={nchunks}"), encoding="utf8")
     local_setup_source = root / "proj" / "auto-ecearth3" / "templates/localsetup.tmpl.sh"
     local_setup = template_dir / "localsetup_as3.tmpl.sh"
     body = local_setup_source.read_text(encoding="utf8")
@@ -129,6 +140,14 @@ def generate(root: Path, config_path: Path) -> str:
   python "${ROOTDIR}/auto_lb_workflow/scripts/generate_autosubmit3_workflow.py" --experiment-root "${ROOTDIR}" --config "${ROOTDIR}/auto_lb_workflow/out/as3/config.yml" --write
   set -xuve
 }"""
+    if workspace:
+        prefix = f"{PACKAGE}.generators" if PACKAGE == "autolb" else "scripts"
+        replacement = ("function config_validator() {\n  set +xuve\n  source "
+                       + shlex.quote(str(scripts / "load_environment.sh")) + " " + shlex.quote(str(output_dir / "config.yml"))
+                       + "\n  " + shlex.quote(sys.executable) + f" -m {prefix}.generate_autosubmit3_workflow"
+                       + ' --experiment-root "${ROOTDIR}" --workspace ' + shlex.quote(str(workspace.resolve()))
+                       + " --output-dir " + shlex.quote(str(output_dir.parent))
+                       + " --config " + shlex.quote(str(output_dir / "config.yml")) + " --write\n  set -xuve\n}")
     body, substitutions = re.subn(r"function config_validator\(\) \{.*?^\}", replacement, body, count=1, flags=re.MULTILINE | re.DOTALL)
     if substitutions != 1:
         raise ValueError("could not replace Auto-EC-Earth3 config_validator function")
@@ -161,7 +180,7 @@ def generate(root: Path, config_path: Path) -> str:
     max_processors=config.scalability.max_nodes * config.platform.cores_per_node
     for iteration in range(1, config.balancing.iterations + 1):
         load=f"LOAD_BALANCE_{iteration}"
-        section(lines, load, FILE=str(root / "auto_lb_workflow/scripts/load_balance_launch_as3.sh"), PLATFORM="LOCAL", DEPENDENCIES=previous, RUNNING="once", WALLCLOCK="00:15", CHECK="true")
+        section(lines, load, FILE=str(scripts / "load_balance_launch_as3.sh" if scripts else root / "auto_lb_workflow/scripts/load_balance_launch_as3.sh"), PLATFORM="LOCAL", DEPENDENCIES=previous, RUNNING="once", WALLCLOCK="00:15", CHECK="true")
         posts=[]
         for member in range(1, config.balancing.members + 1):
             sim=f"SIM_BALANCING_{iteration}_{member}"; post=f"POST_LUCIA_BALANCING_{iteration}_{member}"
@@ -179,15 +198,23 @@ def generate(root: Path, config_path: Path) -> str:
             section(lines, post, FILE=str(post_template), PLATFORM="LOCAL", DEPENDENCIES=sim, RUNNING="member", WALLCLOCK="00:15", CHECK="true")
             posts.append(post)
         previous=" ".join(posts)
-    section(lines, "FINAL_REPORT", FILE=str(root / "auto_lb_workflow/scripts/final_report_as3.sh"), PLATFORM="LOCAL", DEPENDENCIES=previous, RUNNING="once", WALLCLOCK="00:15", CHECK="true")
+    section(lines, "FINAL_REPORT", FILE=str(scripts / "final_report_as3.sh" if scripts else root / "auto_lb_workflow/scripts/final_report_as3.sh"), PLATFORM="LOCAL", DEPENDENCIES=previous, RUNNING="once", WALLCLOCK="00:15", CHECK="true")
     return "\n".join(lines)
 
 
 def main() -> None:
-    parsed=args(); root=parsed.experiment_root.resolve(); rendered=generate(root, parsed.config.resolve())
+    parsed=args(); root=parsed.experiment_root.resolve()
+    output_dir = ((parsed.output_dir or parsed.workspace / "out") / "as3") if parsed.workspace else parsed.output_dir
+    rendered=generate(root, parsed.config.resolve(), workspace=parsed.workspace, output_dir=output_dir)
     output=root / "conf" / f"jobs_{root.name}.conf"
     if parsed.write:
         output.write_text(rendered, encoding="utf8"); print(f"Wrote {output}")
-    else: print(rendered)
+    else:
+        if parsed.workspace:
+            generated = output_dir / f"jobs_{root.name}.conf"
+            generated.write_text(rendered, encoding="utf8")
+            print(f"Dry run wrote {generated}")
+        else:
+            print(rendered)
 
 if __name__ == "__main__": main()

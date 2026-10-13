@@ -2,6 +2,7 @@ import hashlib
 import json
 import subprocess
 import tempfile
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import yaml
@@ -10,6 +11,7 @@ from pydantic import ValidationError
 from .defaults import CASE_DEFAULTS
 from .models import WorkflowConfig
 from ..core.exceptions import ConfigError
+from .._version import __version__
 
 
 class ConfigManager:
@@ -86,18 +88,24 @@ class ConfigManager:
         code = Path(__file__).resolve().parents[2]
         revision, dirty = None, None
         try:
-            result = subprocess.run(["git", "-C", str(code), "rev-parse", "HEAD"], text=True, capture_output=True, timeout=10)
-            if result.returncode == 0:
+            result = subprocess.run(["git", "-C", str(code), "rev-parse", "HEAD"], text=True, capture_output=True, timeout=10) if (code / ".git").exists() and __package__.startswith("src.") else None
+            if result is not None and result.returncode == 0:
                 revision = result.stdout.strip()
                 status = subprocess.run(["git", "-C", str(code), "status", "--porcelain"], text=True, capture_output=True, timeout=10)
                 dirty = bool(status.stdout.strip()) if status.returncode == 0 else None
         except (OSError, subprocess.TimeoutExpired):
             pass
+        software = {"auto-lb-workflow": __version__, "lucia-lite": None}
+        for distribution in software:
+            try:
+                software[distribution] = version(distribution)
+            except PackageNotFoundError:
+                pass
         provenance = {
             "version": 1, "case": config._case, "source": config._source_path,
             "source_sha256": hashlib.sha256(config._source_text.encode()).hexdigest() if config._source_text is not None else None,
             "resolved_sha256": hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest(),
-            "code_revision": revision, "code_dirty": dirty,
+            "code_revision": revision, "code_dirty": dirty, "software_versions": software,
             "origins": dict(sorted(origins.items())),
             "effective_component_nthreads": {name: config.threads_for(name) for name in config.components.all},
             "study": ConfigManager.summary(config),

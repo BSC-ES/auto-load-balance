@@ -57,7 +57,9 @@ def resolve_case(workflow: Path, case: str, config_path: Path | None = None):
     if config_path is None:
         if spec.config_name is None:
             raise ConfigError(f"case {case} requires --config")
-        config_path = workflow / "config" / spec.config_name
+        config_path = workflow / "conf" / "autolb.yml"
+        if not config_path.is_file():
+            config_path = workflow / "config" / spec.config_name
     elif not config_path.is_absolute():
         config_path = workflow / config_path
     config_path = config_path.resolve()

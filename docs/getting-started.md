@@ -1,5 +1,9 @@
 # Getting started
 
+For installation without a checkout and separate study directories, see
+[Installation and workspaces](installation.md). The source-based instructions
+below remain supported for developers and existing experiments.
+
 ## What AutoLB needs
 
 AutoLB operates on a working EC-Earth configuration. It changes the resource allocation used for AutoLB simulations; it does not compile EC-Earth or create a scientific experiment definition for you.
@@ -10,9 +14,11 @@ Before starting, have:
 - access to the HPC scheduler used by that experiment;
 - the workflow manager required by your mode (Autosubmit 3, Autosubmit 4, or ScriptEngine);
 - a Python environment on the orchestration host with `numpy`, `scipy`, `PyYAML`, Pydantic v2 and `matplotlib`, plus Lucia's `pandas`, `xarray` and a suitable NetCDF backend;
-- Git and the Lucia Lite submodule.
+- Git and the Lucia Lite submodule only when working from a source checkout.
 
-The repository currently has no packaged application installer or pinned runtime dependency file. Use the Python/module environment normally used for the chosen EC-Earth integration, and check it before launching a workflow:
+Runtime dependencies are declared in the AutoLB and Lucia Lite `pyproject.toml`
+files. Source users can retain the prepared Python/module environment normally
+used for their EC-Earth integration. Check it before launching a workflow:
 
 ```bash
 python -c 'import numpy, scipy, yaml, pydantic, matplotlib, pandas, xarray; print("AutoLB/Lucia Python dependencies available")'

@@ -3,7 +3,6 @@ from __future__ import annotations
 import csv
 import shlex
 import subprocess
-import sys
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -13,6 +12,7 @@ from ..metrics.dataset import append_table, canonical_component, lucia_component
 from ..metrics.validation import validate_metric_rows
 from ..metrics.edp import edp_metadata, slurm_energy_from_mapping
 from ..config.models import WorkflowConfig
+from ..resources import lucia_command
 from .configs import ScriptEngineTask
 from .options import ScriptEngineOptions
 from .remote import RemoteExecutor
@@ -40,11 +40,10 @@ class LuciaProcessor:
         self.options = options or ScriptEngineOptions()
         self.dataset_lock = dataset_lock
         self.artifact_root = artifact_root or workflow_root / "out" / "scriptengine" / "artifacts"
-        self.lucia = self.options.lucia_script
-        if not self.lucia.is_absolute():
-            self.lucia = workflow_root / self.lucia
-        if not self.lucia.is_file():
-            raise PostProcessingError(f"Lucia script does not exist: {self.lucia}")
+        try:
+            self.lucia = lucia_command(self.options.lucia_script, workflow_root)
+        except FileNotFoundError as exc:
+            raise PostProcessingError(str(exc)) from exc
 
     def _chunks(self, task: ScriptEngineTask) -> list[int]:
         remote_root = f"{task.run_dir}/log"
@@ -61,8 +60,7 @@ class LuciaProcessor:
 
     def _lucia_command(self, log_dir: Path) -> list[str]:
         command = [
-            sys.executable,
-            str(self.lucia),
+            *self.lucia,
             "--data_path",
             str(log_dir),
             "average",

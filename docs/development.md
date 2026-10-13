@@ -16,7 +16,8 @@ Conda export is not a minimal or portable AutoLB dependency list.
 ScriptEngine, its task plugins, Slurm and the compiled model remain remote
 prerequisites. OpenSSH handles remote execution and transfers. EAR's `eacct` is
 optional for energy reporting. Autosubmit remains required only by its own
-execution modes. No packaging or installer is introduced here.
+execution modes. [Installation and workspaces](installation.md) documents wheel
+and conda builds, bundled resources and isolated installed-package tests.
 
 The dependency graph uses only the Python standard library, with deterministic
 layered layout, escaped XML, text/colour status indicators and atomic SVG output.

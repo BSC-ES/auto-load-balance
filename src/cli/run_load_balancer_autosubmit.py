@@ -32,6 +32,8 @@ def __dir__():
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rootdir", required=True, type=Path)
+    parser.add_argument("--workspace", type=Path)
+    parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--case", required=True, choices=CASE_NAMES)
     parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--hpc-user", default="")
@@ -41,7 +43,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--expid", default="")
     return parser.parse_args()
 
-def update_balancing_processors(root: Path, iteration: int, candidates: list[dict[str, int]], config, case: CaseName = "ece4-as4") -> Path:
+def update_balancing_processors(root: Path, iteration: int, candidates: list[dict[str, int]], config, case: CaseName = "ece4-as4", output_dir: Path | None = None) -> Path:
     """Atomically refresh pending backend job resources and AS3 rendered SIM templates."""
     if case == "ece3-as3":
         expid = root.name
@@ -52,7 +54,7 @@ def update_balancing_processors(root: Path, iteration: int, candidates: list[dic
         if not source.exists():
             raise FileNotFoundError(f"Auto-EC-Earth3 runtime script is unavailable: {source}")
         template_body = source.read_text(encoding="utf8")
-        template_dir = root / "auto_lb_workflow/out/as3/templates"; template_dir.mkdir(parents=True, exist_ok=True)
+        template_dir = (output_dir / "as3/templates" if output_dir else root / "auto_lb_workflow/out/as3/templates"); template_dir.mkdir(parents=True, exist_ok=True)
         for member, candidate in enumerate(candidates, start=1):
             task = f"SIM_BALANCING_{iteration}_{member}"
             processors = candidate["nodes"] * config.platform.cores_per_node
@@ -89,17 +91,18 @@ def materialize_remote_groups(packing, task: str, hpc_user: str, hpc_host: str, 
 def main() -> None:
     args = parse_args()
     root = args.rootdir.resolve()
-    workflow = root / "auto_lb_workflow"
+    workflow = args.workspace.resolve() if args.workspace else root / "auto_lb_workflow"
+    output_dir = args.output_dir.resolve() if args.output_dir else workflow / "out"
     spec, config, config_path = resolve_case(workflow, args.case, args.config)
     case = spec.name
     if spec.adapter == "rank-only":
         raise ValueError("use python -m src.cli.run_balancer for --case balancer")
     if args.iteration < 1 or args.iteration > config.balancing.iterations:
         raise ValueError(f"iteration must be in [1, {config.balancing.iterations}]")
-    dataset = workflow / "out" / "measurements.csv"
+    dataset = output_dir / "measurements.csv"
     rows = read_measurements(dataset, config.components.balanced)
     regressions = outlier_members(rows, config.components.balanced)
-    registry_path = workflow / "out" / "infeasible_layouts.yml"
+    registry_path = output_dir / "infeasible_layouts.yml"
     registry = yaml.safe_load(registry_path.read_text(encoding="utf8")) if registry_path.exists() else {"layouts": []}
     infeasible = {
         (int(item["nodes"]), *(int(item[component]) for component in config.components.balanced))
@@ -108,8 +111,8 @@ def main() -> None:
     }
     analysis = analyze_measurements(config, rows, case, infeasible=infeasible)
     models, excluded, candidates = analysis.models, analysis.excluded, analysis.candidates
-    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples, case, rows), excluded, args.iteration, config, case=case)
-    packing_dir = workflow / "out" / ("as3" if case == "ece3-as3" else "autosubmit") / "packings"
+    write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples, case, rows), excluded, args.iteration, config, case=case, output_dir=output_dir, candidate_dir=output_dir)
+    packing_dir = output_dir / ("as3" if case == "ece3-as3" else "autosubmit") / "packings"
     result = []
     for member, candidate in enumerate(candidates, start=1):
         nodes = candidate["nodes"]
@@ -126,9 +129,9 @@ def main() -> None:
             write_packing(path, packing)
             materialize_remote_groups(packing, f"SIM_BALANCING_{args.iteration}_{member}", args.hpc_user, args.hpc_host, args.hpc_root, packing_dir)
         result.append(candidate_record(config, models, candidate, member, path))
-    output = workflow / "out" / f"candidates_{args.iteration}.yml"
+    output = output_dir / f"candidates_{args.iteration}.yml"
     output.write_text(yaml.safe_dump({"case": case, "config": str(config_path), "iteration": args.iteration, "candidates": result}, sort_keys=False), encoding="utf8")
-    jobs_path = update_balancing_processors(root, args.iteration, candidates, config, case)
+    jobs_path = update_balancing_processors(root, args.iteration, candidates, config, case, output_dir)
     audit = {
         "case": case,
         "config": str(config_path),
@@ -143,7 +146,7 @@ def main() -> None:
         "autosubmit_jobs": str(jobs_path),
         "note": "Coupled rows are retained for diagnostics and final ranking; component models use only their matching component rows." if models else "min_max transfers cores using measured coupling wait cost; performance predictions are unavailable.",
     }
-    (workflow / "out" / f"lb_audit_{args.iteration}.yml").write_text(yaml.safe_dump(audit, sort_keys=False), encoding="utf8")
+    (output_dir / f"lb_audit_{args.iteration}.yml").write_text(yaml.safe_dump(audit, sort_keys=False), encoding="utf8")
     print(yaml.safe_dump(audit, sort_keys=False), end="")
     print(f"Generated {len(result)} packable candidates for iteration {args.iteration}")
 

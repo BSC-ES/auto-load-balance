@@ -30,7 +30,15 @@ Predictions guide which layouts to test; they never become the final winner by t
 
 The shipped profiles target OIFS and NEMO on MareNostrum 5-style CPU nodes. Keep resource and site inputs explicit. Every profile exposes the objective weights, `tts: 0.5` and `ets: auto` (50/50), matching code defaults in every mode. Other balancing, environment and study-control settings use code defaults unless overridden. AutoLB saves the resolved configuration and provenance with the results. Review the [defaults and overrides](docs/configuration.md#optional-overrides) before submitting work.
 
-## Quick start
+## Installable application
+
+An installable `0.1.0` version now separates application code from study
+workspaces. `autolb init` exports YAML templates offline; users do not need a
+source checkout. See [Installation and workspaces](docs/installation.md) for
+local wheel/conda builds, all four modes and clean-install validation.
+Public PyPI/conda publication is still pending licence approval.
+
+## Source-checkout quick start
 
 ### EC-Earth 4 + Autosubmit 4
 

@@ -11,7 +11,7 @@ class ScriptEngineOptions:
     poll_interval_seconds: float = 30.0
     submission_timeout_seconds: float = 300.0
     run_timeout_seconds: float = 86400.0
-    lucia_script: Path = Path("deps/lucia-lite/lucia_lite_v2.py")
+    lucia_script: Path | None = None
     lucia_average: tuple[int, int, int] = (30, 30, 128)
 
     def __post_init__(self) -> None:

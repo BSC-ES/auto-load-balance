@@ -1,0 +1,35 @@
+{% set version = "0.1.0" %}
+package:
+  name: auto-lb-workflow
+  version: {{ version }}
+source:
+  path: ../../..
+build:
+  noarch: python
+  script: "{{ PYTHON }} -m pip install . --no-deps --no-build-isolation -vv"
+  entry_points:
+    - autolb = autolb.cli.app:main
+requirements:
+  host:
+    - python >=3.10
+    - pip
+    - setuptools >=77
+  run:
+    - python >=3.10
+    - numpy >=1.23
+    - scipy >=1.9
+    - pyyaml >=6
+    - pydantic >=2,<3
+    - matplotlib-base >=3.6
+    - lucia-lite >=0.1.0,<0.2
+test:
+  imports:
+    - autolb
+    - autolb.cli.app
+  commands:
+    - autolb --version
+    - autolb init smoke-workspace --case balancer
+about:
+  summary: Measured load balancing for coupled Earth system models
+  # Private build placeholder, not an approved public redistribution license.
+  license: LicenseRef-AutoLB-Pending

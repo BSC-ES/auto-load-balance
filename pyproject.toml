@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "auto-lb-workflow"
+version = "0.1.0"
+description = "Measured load balancing for coupled Earth system models"
+readme = "README.md"
+requires-python = ">=3.10"
+# Public distribution is blocked until the project license is approved.
+dependencies = [
+  "numpy>=1.23", "scipy>=1.9", "PyYAML>=6",
+  "pydantic>=2,<3", "matplotlib>=3.6", "lucia-lite>=0.1.0,<0.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "build>=1", "pyflakes>=3"]
+docs = ["mkdocs-material>=9"]
+
+[project.scripts]
+autolb = "autolb.cli.app:main"
+
+[tool.setuptools]
+packages = [
+  "autolb", "autolb.cli", "autolb.config", "autolb.core",
+  "autolb.balancers", "autolb.allocation", "autolb.packing", "autolb.metrics",
+  "autolb.plotters", "autolb.scriptengine", "autolb.integrations",
+  "autolb.generators", "autolb.assets",
+]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+autolb = "src"
+"autolb.generators" = "scripts"
+"autolb.assets" = "."
+
+[tool.setuptools.package-data]
+"autolb.assets" = [
+  "config/*.yml", "scripts/sim_autolb.tmpl.sh", "scripts/load_environment.sh",
+  "scripts/post_lucia_as3.sh", "scripts/post_lucia_as4.sh",
+  "scripts/load_balance_launch_as3.sh", "scripts/load_balance_launch_as4.sh",
+  "scripts/final_report_as3.sh", "scripts/final_report_as4.sh",
+]

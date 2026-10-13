@@ -1,0 +1,32 @@
+{% set version = "0.1.0" %}
+package:
+  name: lucia-lite
+  version: {{ version }}
+source:
+  path: ../../../deps/lucia-lite
+build:
+  noarch: python
+  script: "{{ PYTHON }} -m pip install . --no-deps --no-build-isolation -vv"
+  entry_points:
+    - lucia-lite = lucia_lite.lucia_lite_v2:main
+requirements:
+  host:
+    - python >=3.10
+    - pip
+    - setuptools >=77
+  run:
+    - python >=3.10
+    - numpy >=1.23
+    - pandas >=1.5
+    - xarray >=2023.1
+    - matplotlib-base >=3.6
+    - netcdf4 >=1.6
+test:
+  imports:
+    - lucia_lite
+  commands:
+    - lucia-lite --help
+about:
+  summary: Performance accounting for coupled model timelines
+  license: GPL-3.0-or-later
+  license_file: LICENSE.txt
