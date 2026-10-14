@@ -25,7 +25,7 @@ from src.scriptengine.options import ScriptEngineOptions
 from src.scriptengine.orchestrator import ScriptEngineOrchestrator, _default_state_path, build_initial_jobs
 from src.scriptengine.runner import ScriptEngineRunner
 from src.scriptengine.post import LuciaProcessor
-from src.scriptengine.remote import parse_sacct, parse_submission_id, parse_squeue_state
+from src.scriptengine.remote import RemoteExecutor, parse_sacct, parse_submission_id, parse_squeue_state
 from src.scriptengine.state import create_state, ready_jobs, transition
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,6 +68,27 @@ def test_experiment_layout_uses_scriptengine_run_root_and_start_date():
     )
 
 
+def test_remote_executor_uses_strict_configured_known_hosts(tmp_path):
+    calls = []
+
+    def fake_runner(arguments, **_kwargs):
+        calls.append(arguments)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    host_keys = tmp_path / "known_hosts"
+    remote = RemoteExecutor("hpc-batch", "esp0401", fake_runner, host_keys)
+    remote.run("true")
+    source = tmp_path / "input.yml"
+    source.write_text("test: true\n")
+    remote.upload(source, "/remote/input.yml")
+
+    for arguments in (calls[0], calls[-1]):
+        assert "UserKnownHostsFile=" + str(host_keys) in arguments
+        assert "StrictHostKeyChecking=yes" in arguments
+        assert "BatchMode=yes" in arguments
+    assert calls[0][0] == "ssh" and calls[-1][0] == "scp"
+
+
 def test_remote_paths_keep_absolute_project_root():
     assert remote_join("/gpfs/scratch/model", "sources") == "/gpfs/scratch/model/sources"
     assert remote_join("relative", "runtime") == "relative/runtime"
@@ -76,6 +97,9 @@ def test_remote_paths_keep_absolute_project_root():
 def test_overlay_contains_independent_run_and_operational_contract(tmp_path):
     config = ConfigManager.load_config(CONFIG_PATH)
     contract = config.scriptengine
+    contract.slurm.partition = "par"
+    contract.slurm.export = "ALL,EC_force_cluster=ac"
+    contract.slurm.exclusive = True
     packing = build_packing(config, 4)
     task = ScriptEngineTask(
         name="SIM_SCALABILITY_1",
@@ -92,6 +116,9 @@ def test_overlay_contains_independent_run_and_operational_contract(tmp_path):
     assert context["experiment"]["run_dir"].endswith("/runtime/autolb/workflow/SIM_SCALABILITY_1")
     assert context["scratch"] == contract.project_root
     assert context["job"]["slurm"]["sbatch"]["opts"]["time"] == "120"
+    assert context["job"]["slurm"]["sbatch"]["opts"]["partition"] == "par"
+    assert context["job"]["slurm"]["sbatch"]["opts"]["export"] == "ALL,EC_force_cluster=ac"
+    assert context["job"]["slurm"]["sbatch"]["opts"]["exclusive"] is True
     assert context["job"]["launch"]["method"] == "slurm-wrapper-taskset"
     assert context["job"]["resubmit"] is False
     assert context["job"]["groups"] == packing.groups
@@ -102,6 +129,40 @@ def test_overlay_contains_independent_run_and_operational_contract(tmp_path):
     user = yaml.safe_load(render_user_overlay(task, contract.project_root))
     assert user[0]["base.context"]["experiment"]["base_dir"] == contract.project_root
     assert user[0]["base.context"]["scratch"] == contract.project_root
+
+
+def test_submission_command_supports_conda_and_micromamba(tmp_path):
+    import subprocess
+
+    config = ConfigManager.load_config(CONFIG_PATH)
+    runner = ScriptEngineRunner(ROOT, config, config.scriptengine, remote=SimpleNamespace())
+    task = ScriptEngineTask(
+        name="SIM_SCALABILITY_1",
+        phase="scalability",
+        iteration=1,
+        member=1,
+        nodes=4,
+        packing=build_packing(config, 4),
+        run_dir=task_run_dir(LAYOUT, "SIM_SCALABILITY_1", "workflow"),
+        remote_runtime="",
+    )
+
+    command = runner._submission_command(task, "/remote/runtime")
+
+    assert "command -v conda" in command and "conda activate" in command
+    assert "command -v micromamba" in command and "micromamba activate" in command
+    assert 'eval "$(micromamba shell hook --shell bash)"' in command
+    assert 'activation_rc=$?; if [ "$activation_rc" -ne 0 ]' in command
+
+    command = runner._submission_command(task, str(tmp_path))
+    result = subprocess.run([
+        "bash", "--noprofile", "--norc", "-c",
+        'conda() { if [ "$1" = activate ]; then return 7; fi; }; '
+        'se() { echo unexpected-launch; }; ' + command,
+    ], capture_output=True, text=True)
+    assert result.returncode == 7
+    assert "unexpected-launch" not in result.stdout
+    assert not (tmp_path / "autolb-se.log").exists()
 
 
 def test_scriptengine_calibration_uses_the_operational_4_to_8_node_envelope():

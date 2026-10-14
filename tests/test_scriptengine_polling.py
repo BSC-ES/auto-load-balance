@@ -201,6 +201,46 @@ def test_lost_submission_reply_is_recovered_without_resubmission(tmp_path):
     assert job["job_id"] == "123" and job["status"] == "completed"
 
 
+def test_retry_prepares_the_fresh_runtime_used_for_submission(tmp_path):
+    from src.scriptengine.configs import task_runtime_dir
+    from src.scriptengine.orchestrator import build_initial_jobs
+
+    layout = ExperimentLayout("/remote/run", "19900101")
+    orchestrator = ScriptEngineOrchestrator(ROOT, CONFIG, tmp_path / "state.json")
+    state = create_state("test", "digest", build_initial_jobs(orchestrator.config, layout, tmp_path / "state", "test"))
+    state["jobs"]["MODEL_BUILT"]["status"] = "completed"
+    transition(state, "SIM_SCALABILITY_1", "failed", error="first submission failed before Slurm")
+    orchestrator.initialize = lambda: state
+    prepared = []
+    submitted = []
+
+    def prepare(runtime_id, task, input_dir):
+        prepared.append(runtime_id)
+
+    def submit(task, remote_runtime):
+        submitted.append(remote_runtime)
+        return Submission("123", remote_runtime, task.run_dir, task.name)
+
+    orchestrator.runner = SimpleNamespace(
+        experiment_layout=lambda: layout,
+        prepare_task=prepare,
+        submit_prepared=submit,
+        poll=lambda items: {"123": PollResult("COMPLETED", result={"job_id": "123"})},
+    )
+    result = orchestrator.run(retry_failed=True, stop_after="SIM_SCALABILITY_1")
+    job = result["jobs"]["SIM_SCALABILITY_1"]
+    expected_runtime = task_runtime_dir(
+        orchestrator.contract,
+        orchestrator.contract.project_root,
+        job["runtime_id"],
+        "SIM_SCALABILITY_1",
+    )
+    assert prepared == [job["runtime_id"]]
+    assert submitted == [expected_runtime]
+    assert job["remote_runtime"] == expected_runtime
+    assert job["status"] == "completed"
+
+
 def test_runtime_compatibility_patch_uses_python_stdin_and_is_idempotent(tmp_path):
     import subprocess
     import sys

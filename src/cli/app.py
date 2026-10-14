@@ -55,8 +55,10 @@ def main() -> None:
     parser.add_argument("--version", action="version", version=f"AutoLB {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="Create conf/autolb.yml and out/ offline")
-    init.add_argument("directory", type=Path)
-    init.add_argument("--case", choices=CASE_NAMES, required=True)
+    init.add_argument("directory", type=Path, nargs="?", default=Path.home(),
+                      help="Local study directory (default: user home directory)")
+    init.add_argument("--case", choices=CASE_NAMES, default="ece4-scriptengine",
+                      help="Integration case (default: ece4-scriptengine)")
     for name in ("run", "generate"):
         command = commands.add_parser(name, help="Run direct/CSV analysis" if name == "run" else "Prepare Autosubmit jobs without submission")
         command.add_argument("--workspace", type=Path, default=Path.cwd())

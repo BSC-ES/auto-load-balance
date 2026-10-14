@@ -6,7 +6,7 @@ import sys
 import pytest
 import yaml
 
-from src.cli.app import initialize
+from src.cli.app import initialize, main
 from src.config.config_manager import ConfigManager
 from src.resources import lucia_command, resource_path, runtime_scripts
 
@@ -29,6 +29,38 @@ def test_init_is_offline_and_never_overwrites(tmp_path, monkeypatch, case):
         text = config.read_text()
         assert "CHANGE_ME" in text and "bsc335617" not in text
         assert values.scriptengine.project_root == "/CHANGE_ME"
+
+
+@pytest.mark.parametrize("directory,case", [
+    (None, None),
+    ("study", None),
+    (None, "balancer"),
+    ("study", "ece4-as4"),
+])
+def test_init_cli_defaults_and_overrides(tmp_path, monkeypatch, directory, case):
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.chdir(tmp_path)
+    arguments = ["autolb", "init"]
+    if directory is not None:
+        arguments.append(directory)
+    if case is not None:
+        arguments.extend(["--case", case])
+    monkeypatch.setattr(sys, "argv", arguments)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("init must be offline"))
+
+    main()
+
+    workspace = tmp_path / directory if directory is not None else home
+    config = workspace / "conf/autolb.yml"
+    assert (workspace / "out").is_dir()
+    values = ConfigManager.load_config(config, case=case or "ece4-scriptengine")
+    assert (values.scriptengine is not None) == (case is None)
+    before = config.read_bytes()
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2
+    assert config.read_bytes() == before
 
 
 def test_workspace_paths_and_version_provenance(tmp_path):

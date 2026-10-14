@@ -414,7 +414,8 @@ Only `config/ecearth4-scriptengine.yml` has this section:
 scriptengine:
   remote_host: <hpc-host>
   # remote_user: <optional-login-name>
-  conda_prefix: <remote-conda-prefix>
+  # ssh_known_hosts_file: <local-known-hosts-file>
+  conda_prefix: <remote-conda-or-micromamba-prefix>
   project_root: <compiled-ecearth4-project>
   platform_file: scripts/platforms/<platform>.yml
   experiment_config: scripts/runtime/<experiment>.yml
@@ -425,13 +426,15 @@ scriptengine:
     account: <scheduler-account>
     qos: <scheduler-qos>
     wallclock_min: "120"
+    # export: "ALL,EC_force_cluster=ac"  # optional site-specific sbatch export
 ```
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `remote_host` | non-empty string | SSH host or configured SSH alias for the HPC system. |
 | `remote_user` | optional string | SSH login name. Omit it to use the SSH configuration/default user. |
-| `conda_prefix` | non-empty path | Remote Conda environment containing the `se` executable. |
+| `ssh_known_hosts_file` | optional local path | Additional known-hosts file for strict SSH/SCP host verification. |
+| `conda_prefix` | non-empty path | Remote Conda or micromamba environment containing the `se` executable. |
 | `project_root` | non-empty path | Remote root of the already compiled EC-Earth 4 project. |
 | `platform_file` | non-empty path | ScriptEngine platform YAML, relative to `project_root` or absolute. It must match the compiled platform and scheduler capacity. |
 | `experiment_config` | non-empty path | Authoritative ScriptEngine experiment YAML, relative to `project_root` or absolute. AutoLB reads its run directory and `DTSTART`. |
@@ -441,6 +444,9 @@ scriptengine:
 | `slurm.account` | non-empty string | Scheduler account passed to ScriptEngine. |
 | `slurm.qos` | non-empty string | Scheduler QoS passed to ScriptEngine. |
 | `slurm.wallclock_min` | digits-only string | Wallclock limit in minutes. Quote it in YAML, for example `"120"`; `HH:MM` syntax is not accepted by the current validator. |
+| `slurm.partition` | optional string | Optional Slurm partition selected by the site. |
+| `slurm.export` | optional string | Optional value for Slurm's `--export` option, useful for site-specific scheduler routing. |
+| `slurm.exclusive` | boolean; default `false` | Request whole-node exclusivity when supported by the target scheduler. Some sites enforce it at the partition level and reject the explicit flag. |
 
 `--initialize` reads the authoritative experiment YAML, creates local state and the workflow graph, and does not submit a model simulation. The direct workflow stores an input digest; after changing the profile or authoritative experiment YAML, use a new `--state` path.
 

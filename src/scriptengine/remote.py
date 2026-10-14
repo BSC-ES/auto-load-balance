@@ -33,10 +33,26 @@ Runner = Callable[..., subprocess.CompletedProcess[str]]
 class RemoteExecutor:
     """Small SSH/SCP adapter with injectable subprocess execution for tests."""
 
-    def __init__(self, host: str, user: str | None = None, runner: Runner | None = None):
+    def __init__(
+        self,
+        host: str,
+        user: str | None = None,
+        runner: Runner | None = None,
+        known_hosts_file: str | Path | None = None,
+    ):
         self.host = host
         self.user = user or ""
         self.runner = runner or subprocess.run
+        self.known_hosts_file = str(known_hosts_file) if known_hosts_file else None
+
+    def _ssh_options(self) -> list[str]:
+        options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+        if self.known_hosts_file:
+            options.extend([
+                "-o", f"UserKnownHostsFile={self.known_hosts_file}",
+                "-o", "StrictHostKeyChecking=yes",
+            ])
+        return options
 
     @property
     def target(self) -> str:
@@ -44,7 +60,7 @@ class RemoteExecutor:
 
     def run(self, command: str, timeout: float | None = None, check: bool = True, input: str | None = None) -> RemoteResult:
         completed = self.runner(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", self.target, "bash", "-lc", shlex.quote(command)],
+            ["ssh", *self._ssh_options(), self.target, "bash", "-lc", shlex.quote(command)],
             input=input,
             text=True,
             capture_output=True,
@@ -61,7 +77,7 @@ class RemoteExecutor:
         self.run(f"mkdir -p {parent}", timeout=timeout)
         destination = f"{self.target}:{remote}"
         completed = self.runner(
-            ["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", str(local), destination],
+            ["scp", *self._ssh_options(), str(local), destination],
             text=True,
             capture_output=True,
             timeout=timeout,
@@ -76,7 +92,7 @@ class RemoteExecutor:
         local.parent.mkdir(parents=True, exist_ok=True)
         source = f"{self.target}:{remote}"
         completed = self.runner(
-            ["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-r", source, str(local)],
+            ["scp", *self._ssh_options(), "-r", source, str(local)],
             text=True,
             capture_output=True,
             timeout=timeout,

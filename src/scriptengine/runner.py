@@ -70,7 +70,11 @@ class ScriptEngineRunner:
         self.config = config
         self.contract = contract
         self.options = options or ScriptEngineOptions()
-        self.remote = remote or RemoteExecutor(contract.remote_host, contract.remote_user)
+        self.remote = remote or RemoteExecutor(
+            contract.remote_host,
+            contract.remote_user,
+            known_hosts_file=contract.ssh_known_hosts_file,
+        )
         self.project_root = contract.project_root
         self._experiment_layout: ExperimentLayout | None = None
 
@@ -118,7 +122,7 @@ class ScriptEngineRunner:
 
         warnings: list[str] = []
         status = self.remote.run(
-            f"git -C {shlex.quote(self.project_root)} status --porcelain 2>/dev/null || true",
+            f"git -C {shlex.quote(self.project_root)} status --porcelain --untracked-files=no --ignore-submodules=all 2>/dev/null || true",
             check=False,
         )
         if status.stdout.strip():
@@ -193,8 +197,10 @@ class ScriptEngineRunner:
         parts = [
             "set +e",
             f"cd {shlex.quote(remote_runtime)}",
-            "eval \"$(conda shell.bash hook)\"",
-            f"conda activate {shlex.quote(self.contract.conda_prefix)}",
+            f"if command -v conda >/dev/null 2>&1; then eval \"$(conda shell.bash hook)\" && conda activate {shlex.quote(self.contract.conda_prefix)}; "
+            f"elif command -v micromamba >/dev/null 2>&1; then eval \"$(micromamba shell hook --shell bash)\" && micromamba activate {shlex.quote(self.contract.conda_prefix)}; "
+            "else echo 'neither conda nor micromamba is available' >&2; exit 127; fi",
+            'activation_rc=$?; if [ "$activation_rc" -ne 0 ]; then exit "$activation_rc"; fi',
             f"se --loglevel debug {shlex.quote(user)} {shlex.quote(platform)} {shlex.quote(experiment)} {shlex.quote(reset)} {shlex.quote(overlay)} scriptlib/main.yml > {shlex.quote(log)} 2>&1",
             "rc=$?",
             f"job_id=$(grep -oE 'JOBID is[[:space:]]+[0-9]+' {shlex.quote(log)} | tail -1 | grep -oE '[0-9]+$')",
@@ -243,7 +249,10 @@ class ScriptEngineRunner:
         )
         job_id = self._receipt(remote_runtime) or parse_submission_id(result.stdout + "\n" + result.stderr) or self._reconcile(task)
         if not job_id:
-            raise SimulationError("ScriptEngine submission returned no Slurm job ID and could not be reconciled")
+            raise SimulationError(
+                f"ScriptEngine submission returned no Slurm job ID and could not be reconciled "
+                f"(exit {result.returncode}); inspect {remote_runtime}/autolb-se.log"
+            )
         return Submission(job_id, remote_runtime, task.run_dir, task.name)
 
     def recover(self, task: ScriptEngineTask, remote_runtime: str, known_job_id: str | None = None) -> Submission | None:

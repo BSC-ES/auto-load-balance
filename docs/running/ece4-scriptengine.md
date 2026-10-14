@@ -10,7 +10,7 @@ You need:
 
 - a local host where AutoLB can run Python and reach the HPC host through SSH;
 - a compiled EC-Earth 4 project on the remote host;
-- a remote Conda environment containing ScriptEngine's `se` command;
+- a remote Conda or micromamba environment containing ScriptEngine's `se` command;
 - a ScriptEngine platform YAML and an authoritative experiment YAML in that project;
 - permission to create the configured remote output directory and submit to the configured Slurm account/QoS;
 - a local Python environment with AutoLB dependencies and the `deps/lucia-lite` submodule available.
@@ -24,7 +24,8 @@ Copy or edit `config/ecearth4-scriptengine.yml`. Replace site- and project-speci
 ```yaml
 scriptengine:
   remote_host: <hpc-host-or-ssh-alias>
-  conda_prefix: <remote-conda-environment>
+  # ssh_known_hosts_file: <local-known-hosts-file>  # optional; strict verification remains enabled
+  conda_prefix: <remote-conda-or-micromamba-environment>
   project_root: <compiled-ecearth4-project>
   platform_file: scripts/platforms/<platform>.yml
   experiment_config: scripts/runtime/<experiment>.yml

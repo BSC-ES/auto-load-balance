@@ -117,7 +117,10 @@ class SlurmExecutionConfig(BaseModel):
 
     account: str = Field(min_length=1)
     qos: str = Field(min_length=1)
+    partition: str | None = None
     wallclock_min: str = Field(pattern=r"^\d+$")
+    export: str | None = None
+    exclusive: bool = False
 
 
 class ScriptEngineConfig(BaseModel):
@@ -126,6 +129,7 @@ class ScriptEngineConfig(BaseModel):
 
     remote_host: str = Field(min_length=1)
     remote_user: str | None = None
+    ssh_known_hosts_file: str | None = None
     conda_prefix: str = Field(min_length=1)
     project_root: str = Field(min_length=1)
     platform_file: str = Field(min_length=1)

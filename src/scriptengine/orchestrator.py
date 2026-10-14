@@ -347,7 +347,7 @@ class ScriptEngineOrchestrator:
             if submission is None:
                 raise SimulationError(f"submission for {task.name} is ambiguous; inspect remote Slurm state before retrying")
         else:
-            self.runner.prepare_task(state["workflow_id"], task, self.state_dir / "inputs" / task.name)
+            self.runner.prepare_task(runtime_key, task, self.state_dir / "inputs" / task.name)
             self._transition(state, task.name, "submitting", remote_runtime=remote_runtime, run_dir=task.run_dir)
             self._save_graph(state)
             submission = self.runner.submit_prepared(task, remote_runtime)

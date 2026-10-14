@@ -34,8 +34,18 @@ AutoLB does not install or redistribute EC-Earth binaries.
 ## Create a study offline
 
 ```bash
-autolb init ~/studies/my-study --case ece4-scriptengine
+autolb init
 ```
+
+With no arguments, `init` uses `ece4-scriptengine` and the user's home directory,
+creating `~/conf/autolb.yml` and `~/out/`. Override either default explicitly:
+
+```bash
+autolb init ~/studies/my-study
+autolb init ~/studies/as-study --case ece4-as4
+```
+
+Relative directories resolve from the current directory, not from home.
 
 This exports the case profile into `conf/autolb.yml` and creates `out/`.
 It does not contact remote hosts or submit jobs and never overwrites an existing
@@ -48,7 +58,8 @@ my-study/
 └── out/
 ```
 
-Case selection is explicit. Available cases are `ece3-as3`, `ece4-as4`,
+For `init`, case selection defaults to `ece4-scriptengine`; `run` and `generate`
+still require `--case`. Available cases are `ece3-as3`, `ece4-as4`,
 `ece4-scriptengine` and `balancer`. The standalone example uses EC-Earth 4
 packing; it does not infer resources from a CSV.
 
