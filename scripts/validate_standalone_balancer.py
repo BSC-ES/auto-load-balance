@@ -21,7 +21,9 @@ def base_config(tts=0.5, threads=2, cores=16):
         "component_nthreads": {"oifs": threads}, "platform": {"cores_per_node": cores},
         "packing_rules": {"layout": "heterogeneous", "per_node": {"xios": 1, "idle": 1}, "once": {"rnfm": 1}},
         "scalability": {"members": 3, "min_nodes": 1, "max_nodes": 3},
-        "balancing": {"members": 3, "iterations": 2, "method": "function_fit", "tts": tts,
+        # Retain the historical independent oracle for the legacy predictor.
+        # Physically consistent elapsed-time prediction has separate regressions.
+        "balancing": {"members": 3, "iterations": 2, "method": "function_fit", "prediction_model": "ideal_bottleneck", "tts": tts,
                       "ets": "auto", "optimizer_samples": 2000, "optimizer_random_seed": 42,
                       "minimum_candidate_rank_distance": 0.05, "balance_weight": 0,
                       "balance_target_sypd_ratio": 0.9},

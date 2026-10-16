@@ -80,6 +80,7 @@ class BalancingConfig(BaseModel):
     members: int = Field(default=BALANCING_MEMBERS, gt=0)
     iterations: int = Field(default=BALANCING_ITERATIONS, gt=0)
     method: Literal["function_fit", "min_max"] = "function_fit"
+    prediction_model: Literal["coupling_aware", "ideal_bottleneck"] = "coupling_aware"
     tts: float = Field(default=.5, ge=0, le=1)
     ets: float | Literal["auto"] = "auto"
     optimizer_samples: int = Field(default=15000, gt=0)

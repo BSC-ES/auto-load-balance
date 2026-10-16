@@ -17,7 +17,8 @@ from ..balancers.pipeline import propose_candidates as propose_candidates, EXHAU
 from ..balancers.function_fit import (
     component_cost,
     component_sypd_balance,
-    exponential,
+    predict_performance,
+    prediction_metadata,
     measured_component_balance,
     measured_objective,
     predicted_component_sypd,
@@ -81,6 +82,7 @@ def main() -> None:
         ranks = {component: int(candidate[component]) for component in config.components.balanced}
         component_sypd = predicted_component_sypd(config, models, ranks) if models else {name: None for name in ranks}
         packing = build_packing(config, int(candidate["nodes"]), ranks)
+        coupled_prediction = predict_performance(config, models, ranks)["coupled"] if models else {}
         proposed.append({
             "strategy": candidate["strategy"],
             "refinement_source": candidate.get("refinement_source"),
@@ -91,8 +93,9 @@ def main() -> None:
             "idle_cores": packing.idle_cores,
             "predicted_score": candidate["predicted_score"],
             "predicted_component_sypd": component_sypd,
-            "predicted_coupled_sypd": min(component_sypd.values()) if models else None,
-            "predicted_chsy": float(sum(exponential(ranks[component], *models[component][1]) for component in ranks)) if models else None,
+            "predicted_coupled_sypd": coupled_prediction.get("sypd"),
+            "predicted_chsy": coupled_prediction.get("chsy"),
+            "predicted_cpl_cost": coupled_prediction.get("cpl_cost"),
             "predicted_balance_ratio": component_sypd_balance(component_sypd) if models else None,
             "balance_target_met": candidate["balance_target_met"],
         })
@@ -125,6 +128,7 @@ def main() -> None:
         "fit_models": {component: {"sypd": [float(value) for value in parameters[0]],
                                     "chsy": [float(value) for value in parameters[1]]}
                        for component, parameters in models.items()},
+        "prediction_model": prediction_metadata(config, models) if models else None,
         "fit_validation": fit_validation,
         "candidate_search": search,
         "prediction_limitations": "Amdahl+contention cannot represent arbitrary multiple peaks or abrupt regressions; proposals require coupled measurements" if models else "min_max uses measured coupling wait cost; no performance predictions; proposals require coupled measurements",

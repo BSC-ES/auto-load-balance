@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .function_fit import (
-    amdahl, exponential, fit_models, residual_outliers, sample_key,
+    amdahl, fit_models, residual_outliers, sample_key,
     predicted_component_sypd, full_physical_rank_bounds, minimum_packing,
     score_rank_allocations, measured_rank_layouts, component_sypd_balance,
     rank_distance, select_candidates, PackingError, search_cache,
+    predict_performance, prediction_metadata,
 )
+from .prediction import fit_coupling_overheads
 
 EXHAUSTIVE_GRID_LIMIT = 20_000
 
@@ -30,7 +32,7 @@ def analyze_measurements(config, rows, case, *, infeasible=None, residual_filter
     """Fit/filter/refit once and dispatch the existing proposal policy.
 
     Only standalone analysis has exact-flat/support safeguards and exhaustive
-    small-domain search. Production proposal policies deliberately stay intact.
+    small-domain search. Both paths use the shared coupled prediction policy.
     """
     if config.balancing.method == "min_max":
         from .min_max import select_candidates as min_max_candidates
@@ -60,6 +62,8 @@ def analyze_measurements(config, rows, case, *, infeasible=None, residual_filter
             chsy = {float(row["chsy"]) for row in support}
             models[name] = ((next(iter(sypd)), 0., 0.) if len(sypd) == 1 else models[name][0],
                             (next(iter(chsy)), 0.) if len(chsy) == 1 else models[name][1])
+    if config.balancing.prediction_model == "coupling_aware":
+        models = fit_coupling_overheads(models, rows, config.components.balanced, excluded)
     if not propose:
         return Analysis(models, excluded, [], {}, status)
     with search_cache():
@@ -100,7 +104,8 @@ def propose_candidates(config, models, rows, excluded, case):
     balanced = [item for item in available if item[2] >= target]
     fallback = [item for item in available if item[2] < target]
     selected = []
-    for score, allocation, balance in [*balanced, *fallback]:
+    ordered = available if config.balancing.prediction_model == "coupling_aware" else [*balanced, *fallback]
+    for score, allocation, balance in ordered:
         if any(rank_distance(allocation, old, components) < max(config.balancing.minimum_candidate_rank_distance, 1e-12)
                for old in selected):
             continue
@@ -110,19 +115,19 @@ def propose_candidates(config, models, rows, excluded, case):
             break
     return selected, {"method": "exhaustive_search", "rank_grid_size": grid_size,
                       "evaluated_feasible_layouts": len(packed), "novel_feasible_layouts": len(available),
-                      "optimality": "first proposal is model-optimal under the target/novelty policy; not a measured optimum",
+                      "optimality": "first proposal is model-optimal under the configured objective/novelty policy; not a measured optimum",
                       "status": "complete" if len(selected) == config.balancing.members else "feasible novel domain exhausted"}
 
 
 def candidate_record(config, models, candidate, member, packing: Path) -> dict:
     """One machine-readable prediction record used by orchestration adapters."""
     ranks = {name: int(candidate[name]) for name in config.components.balanced}
-    predictions = {name: {"sypd": float(amdahl(rank, *models[name][0])) if models else None,
-                          "chsy": float(exponential(rank, *models[name][1])) if models else None, "cpl_cost": None}
-                   for name, rank in ranks.items()}
-    coupled = {"sypd": min(item["sypd"] for item in predictions.values()) if models else None,
-               "chsy": sum(item["chsy"] for item in predictions.values()) if models else None, "cpl_cost": None}
-    predictions["coupled"] = coupled
+    if models:
+        performance = predict_performance(config, models, ranks)
+        predictions = {**performance["components"], "coupled": performance["coupled"]}
+    else:
+        predictions = {name: {"sypd": None, "chsy": None, "cpl_cost": None} for name in [*ranks, "coupled"]}
+    coupled = predictions["coupled"]
     return {"member": member, "strategy": candidate.get("strategy", "global_search"),
             "refinement_source": candidate.get("refinement_source"), "balance_step": candidate.get("balance_step"),
             "predicted_score": candidate["predicted_score"],
@@ -130,7 +135,8 @@ def candidate_record(config, models, candidate, member, packing: Path) -> dict:
             "balance_target_met": candidate["balance_target_met"], "nodes": int(candidate["nodes"]),
             "ranks": ranks, "packing": str(packing), "predictions": predictions,
             "predicted_coupled_sypd": coupled["sypd"], "predicted_coupled_chsy": coupled["chsy"],
-            "predicted_cpl_cost": None}
+            "predicted_cpl_cost": coupled["cpl_cost"],
+            "prediction_model": prediction_metadata(config, models) if models else None}
 
 
 def fit_diagnostics(config, rows, models, excluded):

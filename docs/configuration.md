@@ -114,6 +114,7 @@ components or merge in auxiliary ranks from a preset.
 | `balancing.members` | `3` | Candidate layouts proposed/measured per round. |
 | `balancing.iterations` | `2` | Real validation rounds; changing this changes HPC work. |
 | `balancing.method` | `function_fit` | Candidate generator: `function_fit` or `min_max` (exactly two balanced components). |
+| `balancing.prediction_model` | `coupling_aware` | Shared elapsed-time/SYPD/CHSY prediction with historical normalized coupling floors. `ideal_bottleneck` reproduces the previous predictor and balance priority. Ignored by `min_max`. See the [README prediction section](../README.md#coupling-aware-performance-prediction). |
 | `balancing.tts` | `0.5` in every mode and shipped profile | Throughput versus core-hour preference. Exposed in YAML because it changes the results. |
 | `balancing.ets` | `auto` → `1 - tts` | Derived core-hour-efficiency weight. A conflicting explicit value is rejected. |
 | `balancing.optimizer_samples` | `15000` | Internal search evaluations, not HPC simulations. |
@@ -121,7 +122,7 @@ components or merge in auxiliary ranks from a preset.
 | `balancing.local_refinement_steps` | `5` | Second transfer size tested in refinement, alongside size `1`. |
 | `balancing.minimum_candidate_rank_distance` | `0.05` | Relative rank separation from historical/selected layouts. |
 | `balancing.balance_weight` | `0.0` | Additional balance preference; positive values also enforce target eligibility when possible. |
-| `balancing.balance_target_sypd_ratio` | `0.9` | Candidate guidance: minimum/maximum component SYPD ratio. |
+| `balancing.balance_target_sypd_ratio` | `0.9` | Useful-rate ratio diagnostic and local-transfer guidance; not a candidate priority with the default predictor. |
 | `env.modules` | empty string | Explicit optional site modules; direct ScriptEngine does not use this field. |
 | `dev.toy_model` | `false` | Legacy compatibility field; it does not enable a supported toy workflow. |
 

@@ -10,7 +10,7 @@ from ..config.cases import CASE_NAMES, resolve_case
 from ..metrics.validation import read_measurements
 from ..balancers.pipeline import analyze_measurements, candidate_record
 from ..allocation import raw_allocation, write_raw_allocation
-from ..balancers.function_fit import amdahl, exponential, ranked_candidates
+from ..balancers.function_fit import component_sypd_balance, predicted_component_sypd, ranked_candidates
 from .run_load_balancer_autosubmit import update_balancing_processors
 
 
@@ -38,13 +38,12 @@ def record(candidate: dict, score: float, models: dict, iteration: int, member: 
     if not models:
         return {**candidate_record(config, models, candidate, member, path),
                 "replaces": {"iteration": iteration, "member": member}}
-    predictions = {name: {"sypd": float(amdahl(ranks[name], *models[name][0])), "chsy": float(exponential(ranks[name], *models[name][1])), "cpl_cost": None} for name in ranks}
-    predictions["coupled"] = {"sypd": min(item["sypd"] for item in predictions.values()), "chsy": sum(item["chsy"] for item in predictions.values()), "cpl_cost": None}
-    return {"member": member, "strategy": "recovery_global_search", "predicted_score": float(score),
-            "replaces": {"iteration": iteration, "member": member}, "refinement_source": None, "nodes": int(candidate["nodes"]),
-            "ranks": ranks, "packing": str(path), "predictions": predictions,
-            "predicted_coupled_sypd": predictions["coupled"]["sypd"],
-            "predicted_coupled_chsy": predictions["coupled"]["chsy"], "predicted_cpl_cost": None}
+    balance = component_sypd_balance(predicted_component_sypd(config, models, ranks))
+    proposal = {**candidate, "strategy": "recovery_global_search", "predicted_score": float(score),
+                "predicted_balance_ratio": float(balance),
+                "balance_target_met": balance >= config.balancing.balance_target_sypd_ratio}
+    return {**candidate_record(config, models, proposal, member, path),
+            "replaces": {"iteration": iteration, "member": member}}
 
 
 def main() -> None:

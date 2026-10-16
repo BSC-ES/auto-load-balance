@@ -7,8 +7,8 @@ from ..config.cases import CaseName
 from ..metrics.edp import edp_value
 from ..packing import build_packing
 from ..balancers.function_fit import (
-    amdahl, exponential, sample_key, measured_objective,
-    predicted_component_sypd, component_cost, SampleKey,
+    amdahl, sample_key, measured_objective,
+    predict_performance, predicted_component_chsy, component_cost, SampleKey,
 )
 
 def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: list[dict[str, int]], models, random_space, excluded, iteration: int, config, selected: SampleKey | None = None, output_index: int | None = None, show_candidates: bool = True, output_stem: str | None = None, footnote: str | None = None, case: CaseName = "ece4-as4", output_dir: Path | None = None, candidate_dir: Path | None = None) -> None:
@@ -53,14 +53,14 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         sypd, chsy = np.array([float(row["sypd"]) for row in clean]), np.array([float(row["chsy"]) for row in clean])
         candidate_limit = max((candidate[component] for candidate in candidates), default=0)
         curve_x = np.linspace(max(1, x.min() * .7), max(x.max() * 1.45, candidate_limit * 1.05), 250)
-        for axis, values, fitted, title, ylabel, color in ((fit_axes[0][column], sypd, amdahl(curve_x, *models[component][0]) if models else None, "throughput", "SYPD", "#343a40"), (fit_axes[1][column], chsy, exponential(curve_x, *models[component][1]) if models else None, "core-hours", "CHSY", "#343a40")):
+        for axis, values, fitted, title, ylabel, color in ((fit_axes[0][column], sypd, amdahl(curve_x, *models[component][0]) if models else None, "throughput", "SYPD", "#343a40"), (fit_axes[1][column], chsy, predicted_component_chsy(config, models, component, curve_x) if models else None, "core-hours", "CHSY", "#343a40")):
             axis.scatter(x, values, color="#111111", label="measured")
             if outliers: axis.scatter([float(row["nproc"]) for row in outliers], [float(row["sypd"] if ylabel == "SYPD" else row["chsy"]) for row in outliers], color="#c1121f", marker="x", s=85, linewidths=2.5, label="excluded outlier")
             if fitted is not None:
                 axis.plot(curve_x, fitted, color=color, label="fit")
             if show_candidates and models:
                 for index, candidate in enumerate(candidates):
-                    value = amdahl(candidate[component], *models[component][0]) if ylabel == "SYPD" else exponential(candidate[component], *models[component][1])
+                    value = amdahl(candidate[component], *models[component][0]) if ylabel == "SYPD" else predicted_component_chsy(config, models, component, candidate[component])
                     axis.scatter(candidate[component], value, marker="x", s=60, color="#1f4e79", linewidths=1.8, label="candidate" if index == 0 else None)
             if component in winner_rows:
                 winner = winner_rows[component]
@@ -70,7 +70,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
             axis.grid(alpha=.2)
     if show_candidates:
         for candidate in candidates if models else []:
-            predicted.append((min(amdahl(candidate[name], *models[name][0]) for name in components), sum(exponential(candidate[name], *models[name][1]) for name in components)))
+            coupled_prediction = predict_performance(config, models, candidate)["coupled"]
+            predicted.append((coupled_prediction["sypd"], coupled_prediction["chsy"]))
         cloud_x, cloud_y = [item[1] for item in random_space], [item[2] for item in random_space]
         pareto_axis.scatter(cloud_x, cloud_y, s=7, alpha=.12, color="#6c757d", label="random search")
         frontier, best_chsy = [], float("inf")
@@ -81,7 +82,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         for index, point in enumerate(predicted):
             pareto_axis.scatter(*point, marker="X", s=70, color="#1f4e79", label="validation candidate" if index == 0 else None)
             pareto_axis.annotate(f"C{index}", point, xytext=(4, -10), textcoords="offset points", va="top")
-        pareto_axis.set(title="Random-search Pareto space", xlabel="predicted bottleneck SYPD ↑", ylabel="predicted CHSY ↓")
+        pareto_axis.set(title="Random-search Pareto space", xlabel="predicted coupled SYPD ↑", ylabel="predicted CHSY ↓")
         if models:
             pareto_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9)
         else:
@@ -170,9 +171,9 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 else:
                     packing = build_packing(config, candidate["nodes"], ranks)
                     total_ranks = sum(packing.ranks.values())
-                predicted_rates = predicted_component_sypd(config, models, ranks) if models else {}
-                predicted_sypd = min(predicted_rates.values()) if models else None
-                predicted_chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks) if models else None
+                coupled_prediction = predict_performance(config, models, ranks)["coupled"] if models else {}
+                predicted_sypd = coupled_prediction.get("sypd")
+                predicted_chsy = coupled_prediction.get("chsy")
                 strategy = candidate.get("strategy", "global_search").replace("_", " ")
                 candidate_ranks_text = " · ".join(f"{component.upper()} {candidate[component]}" for component in components)
                 job_box(x, y, f"SIM_BALANCING_{iteration}_{member}", f"{candidate_ranks_text}\ntotal {total_ranks} MPI\n{candidate['nodes']} nodes · {candidate['nodes'] * config.platform.cores_per_node} cores", "Predicted" if models else "Proposed; unmeasured", f"SYPD {predicted_sypd:.2f} · CHSY {predicted_chsy:.1f}" if models else "SYPD N/A · CHSY N/A", strategy, "#d9e7f5")

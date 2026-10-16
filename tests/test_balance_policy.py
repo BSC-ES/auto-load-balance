@@ -48,9 +48,11 @@ def test_shipped_profiles_use_performance_only_selection(name):
     assert config.balancing.minimum_candidate_rank_distance > 0
 
 
-def test_candidate_selection_prioritizes_predicted_balance_without_changing_final_scoring(monkeypatch):
+@pytest.mark.parametrize("model, expected", [("coupling_aware", (10, 1)), ("ideal_bottleneck", (1, 1))])
+def test_useful_balance_does_not_override_coupled_objective(monkeypatch, model, expected):
     config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml", case="ece4-scriptengine")
     config.balancing.balance_weight = 0.0
+    config.balancing.prediction_model = model
     models = {
         "oifs": ((10.0, 0.5, 0.0), (1.0, 0.0)),
         "nemo": ((10.0, 0.5, 0.0), (1.0, 0.0)),
@@ -62,8 +64,8 @@ def test_candidate_selection_prioritizes_predicted_balance_without_changing_fina
     ]
     monkeypatch.setattr(candidate_module, "ranked_candidates", lambda *args, **kwargs: ranked)
     selected = candidate_module.select_candidates(config, models, [], set(), case="balancer")
-    assert (selected[0]["oifs"], selected[0]["nemo"]) == (1, 1)
-    assert selected[0]["balance_target_met"]
+    assert (selected[0]["oifs"], selected[0]["nemo"]) == expected
+    assert selected[0]["balance_target_met"] == (model == "ideal_bottleneck")
 
 
 def test_final_diagnostic_marks_an_earlier_winner(tmp_path):

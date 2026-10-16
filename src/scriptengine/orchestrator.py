@@ -20,7 +20,7 @@ from ..packing import Packing, build_packing, scalability_node_counts, write_pac
 from ..metrics.validation import read_measurements
 from ..balancers.pipeline import analyze_measurements, candidate_record
 from ..plotters.function_fit import write_diagnostics
-from ..balancers.function_fit import random_candidate_space
+from ..balancers.function_fit import prediction_metadata, random_candidate_space
 from .configs import ExperimentLayout, ScriptEngineTask, safe_task_name, task_run_dir, task_runtime_dir, workflow_digest
 from .graph import render_graph
 from .options import ScriptEngineOptions
@@ -164,6 +164,10 @@ def _write_candidates(root: Path, iteration: int, config: WorkflowConfig, models
         "samples": len(rows),
         "excluded": sorted(str(item) for item in excluded),
         "candidate_count": len(result),
+        "prediction_model": prediction_metadata(config, models) if models else None,
+        "fit_parameters": {name: {"sypd_amdahl": [float(value) for value in values[0]],
+                                  "chsy_exponential": [float(value) for value in values[1]]}
+                           for name, values in models.items()},
     }
     (state_dir / f"lb_audit_{iteration}.yml").write_text(yaml.safe_dump(audit, sort_keys=False), encoding="utf8")
 

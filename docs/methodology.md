@@ -83,7 +83,13 @@ For each balanced component, AutoLB fits:
   CHSY(n) = a × exp(b × n)
   ```
 
-Fits guide candidate selection; simulations remain necessary.
+Useful-speed fits guide candidate selection; simulations remain necessary.
+With the default `prediction_model: coupling_aware`, the CHSY exponential is
+retained for residual filtering only. Useful component CHSY is instead
+`component_cores × 24 / useful_SYPD`; coupled CHSY charges all balanced cores
+over one predicted coupled interval. See the [coupling-aware prediction
+section](../README.md#coupling-aware-performance-prediction) for calibration,
+normalized units, missing-timing behavior and limitations.
 
 Before the final fit, AutoLB identifies residual outliers. It can also exclude a scalability sample when every balanced component simultaneously shows a marked SYPD regression and CHSY increase. Exclusions are recorded in the optimization audit.
 
@@ -122,11 +128,11 @@ Global search spans the full rank domain that can physically fit inside `scalabi
 
 For each rank map, AutoLB predicts:
 
-- coupled SYPD as the minimum predicted SYPD of the balanced components;
-- coupled CHSY as the sum of their predicted component CHSY values;
-- component balance as `min(component SYPD) / max(component SYPD)`.
+- coupled elapsed time as `max(useful_time_i + historical_overhead_floor_i)`, normalized per simulated day;
+- coupled SYPD from that elapsed time, and CHSY as `balanced_cores × 24 / coupled_SYPD`;
+- component balance as `min(useful component SYPD) / max(useful component SYPD)`.
 
-It ranks the sampled maps with the predicted TTS/ETS score, orders maps meeting `balance_target_sypd_ratio` before other maps, and keeps rank-distinct maps. If historical-layout and packing filters leave too few candidates, selection expands its deterministic ranked window until it finds enough candidates or exhausts the complete sample budget. `optimizer_samples` is the number of internal allocations evaluated; it is not the number of submitted simulations.
+It ranks the sampled maps with the predicted coupled TTS/ETS score and keeps rank-distinct maps. Useful-rate balance does not override this ordering with the default predictor. The historical `ideal_bottleneck` option restores minimum-component SYPD, summed exponential CHSY and balance-target priority. If historical-layout and packing filters leave too few candidates, selection expands its deterministic ranked window until it finds enough candidates or exhausts the complete sample budget. `optimizer_samples` is the number of internal allocations evaluated; it is not the number of submitted simulations.
 
 ### Local refinement
 
@@ -157,7 +163,7 @@ Rank maps are converted to backend-specific allocations before they are scored a
 - **EC-Earth 4:** ordinary global-search and local-refinement maps receive a minimum feasible node packing, then remaining usable cores are filled proportionally between OIFS and NEMO. A `balance_transfer` map keeps the incumbent node count fixed.
 - **EC-Earth 3:** the raw-MPI adapter derives a whole-node request after adding `fixed_processes`; it does not create ScriptEngine taskset groups.
 
-Packing failures, rank upper bounds, duplicate packed layouts, historical layouts, and layouts closer than `minimum_candidate_rank_distance` are rejected. The remaining candidates are ordered by predicted score. Candidates meeting the predicted balance target are considered first; other candidates are fallback options. AutoLB writes the selected `balancing.members` proposals and their strategy metadata to `candidates_<N>.yml` and the audit file.
+Packing failures, rank upper bounds, duplicate packed layouts, historical layouts, and layouts closer than `minimum_candidate_rank_distance` are rejected. The remaining candidates are ordered by predicted coupled score. The default coupling-aware predictor does not give priority to useful-rate balance targets; that priority is retained only by the historical predictor. AutoLB writes the selected `balancing.members` proposals and their strategy metadata to `candidates_<N>.yml` and the audit file.
 
 ## 5. Time-to-solution and core-hour preference
 
@@ -170,7 +176,7 @@ score = tts × normalized SYPD
 
 `ets` is derived as `1 - tts`. The score ranks alternatives in that run; it is not an absolute efficiency measure.
 
-The component-balance ratio is always calculated. With the shipped `balance_weight: 0.0`, it guides candidate ordering but does not alter final selection. If `balance_weight` is greater than zero, AutoLB adds balance to the score and first considers measured layouts meeting `balance_target_sypd_ratio` when such layouts exist.
+The component-balance ratio is always calculated. With the shipped `balance_weight: 0.0`, it remains diagnostic and can guide local-transfer generation, but does not override coupled-score candidate ordering or final selection. If `balance_weight` is greater than zero, AutoLB adds balance to the score and first considers measured layouts meeting `balance_target_sypd_ratio` when such layouts exist.
 
 ## 6. Validation and iteration
 

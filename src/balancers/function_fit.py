@@ -244,6 +244,36 @@ def predicted_component_sypd(config, models, allocation: dict[str, int]) -> dict
         for component in config.components.balanced
     }
 
+def predicted_component_chsy(config, models, component, ranks):
+    if config.balancing.prediction_model == "ideal_bottleneck":
+        return exponential(ranks, *models[component][1])
+    return ranks * config.threads_for(component) * 24 / amdahl(ranks, *models[component][0])
+
+
+def prediction_metadata(config, models):
+    return {
+        "model": config.balancing.prediction_model,
+        "coupling_seconds_per_simulated_day": getattr(models, "coupling_overheads", {}),
+        "calibration": getattr(models, "coupling_support", {}),
+        "core_scope": "balanced components only; auxiliary and idle cores excluded",
+    }
+
+
+def predict_performance(config, models, allocation):
+    """One coupled predictor shared by scoring, persisted records and diagnostics."""
+    speeds = predicted_component_sypd(config, models, allocation)
+    if config.balancing.prediction_model == "ideal_bottleneck":
+        components = {
+            name: {"sypd": speed, "chsy": float(exponential(allocation[name], *models[name][1])), "cpl_cost": None}
+            for name, speed in speeds.items()
+        }
+        return {"components": components,
+                "coupled": {"sypd": min(speeds.values()), "chsy": sum(item["chsy"] for item in components.values()), "cpl_cost": None}}
+    from .prediction import elapsed_prediction
+    cores = {name: int(allocation[name]) * config.threads_for(name) for name in speeds}
+    return elapsed_prediction(speeds, cores, getattr(models, "coupling_overheads", {}))
+
+
 def balanced_ranks_are_even(config, allocation: dict[str, int]) -> bool:
     """Return whether every balanced component uses an even MPI rank count."""
     return all(int(allocation[component]) % 2 == 0 for component in config.components.balanced)
@@ -256,8 +286,8 @@ def score_rank_allocations(config, models, allocations: list[dict[str, int]]) ->
     for allocation in allocations:
         ranks = {name: allocation[name] for name in config.components.balanced}
         component_sypd = predicted_component_sypd(config, models, ranks)
-        sypd = min(component_sypd.values())
-        chsy = sum(exponential(ranks[name], *models[name][1]) for name in ranks)
+        coupled = predict_performance(config, models, ranks)["coupled"]
+        sypd, chsy = coupled["sypd"], coupled["chsy"]
         balance = component_sypd_balance(component_sypd)
         metrics.append((allocation, sypd, chsy, balance))
     sypd_bounds = min(item[1] for item in metrics), max(item[1] for item in metrics)
@@ -278,7 +308,9 @@ def score_rank_allocations(config, models, allocations: list[dict[str, int]]) ->
     ), reverse=True, key=lambda item: item[0])
 
 def prioritize_predicted_balance(config, models, ranked: list[tuple[float, dict[str, int]]]) -> list[tuple[float, dict[str, int]]]:
-    """Keep TTS/ETS ordering while proposing target-balanced layouts first."""
+    """Retain balance-target priority only for historical reproduction."""
+    if config.balancing.prediction_model == "coupling_aware":
+        return ranked
     eligible, fallback = [], []
     for item in ranked:
         balance = component_sypd_balance(predicted_component_sypd(config, models, item[1]))
@@ -461,13 +493,15 @@ def random_candidate_space(config, models, samples: int, case: CaseName = "ece4-
             nodes = max(config.scalability.min_nodes, math.ceil((sum(allocation.values()) + sum(config.fixed_processes.values())) / config.platform.cores_per_node))
             if nodes > config.scalability.max_nodes:
                 continue
-            evaluated.append(({"nodes": nodes, **allocation}, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
+            coupled = predict_performance(config, models, allocation)["coupled"]
+            evaluated.append(({"nodes": nodes, **allocation}, coupled["sypd"], coupled["chsy"]))
             continue
         try:
             packing = minimum_packing(config, allocation, case)
         except PackingError:
             continue
-        evaluated.append(({"nodes": packing.nodes, **allocation}, min(amdahl(allocation[name], *models[name][0]) for name in allocation), sum(exponential(allocation[name], *models[name][1]) for name in allocation)))
+        coupled = predict_performance(config, models, allocation)["coupled"]
+        evaluated.append(({"nodes": packing.nodes, **allocation}, coupled["sypd"], coupled["chsy"]))
     return evaluated
 
 def measured_component_balance(rows: list[dict[str, str]], components: list[str]) -> dict[SampleKey, float]:
@@ -629,7 +663,7 @@ def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[
 
 def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
                       infeasible: set[tuple[int, ...]] | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
-    """Select target-balanced, rank-distinct candidates without remeasuring layouts."""
+    """Select coupled-objective, rank-distinct candidates without remeasuring layouts."""
     infeasible = infeasible or set()
     historical = measured_rank_layouts(rows, config.components.balanced)
     minimum_distance = max(config.balancing.minimum_candidate_rank_distance, 1e-12)
@@ -643,7 +677,8 @@ def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[
         eligible = [item for item in scored if item[2] >= config.balancing.balance_target_sypd_ratio]
         fallback = [item for item in scored if item[2] < config.balancing.balance_target_sypd_ratio]
         selected = []
-        for score, candidate, balance in [*eligible, *fallback]:
+        ordered = scored if config.balancing.prediction_model == "coupling_aware" else [*eligible, *fallback]
+        for score, candidate, balance in ordered:
             key = (candidate["nodes"], *(candidate[component] for component in config.components.balanced))
             layouts = [*historical, *selected]
             if key in infeasible or any(

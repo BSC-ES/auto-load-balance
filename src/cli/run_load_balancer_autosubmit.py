@@ -16,7 +16,7 @@ from ..balancers.pipeline import analyze_measurements, candidate_record
 from ..packing import PackingError as PackingError, build_packing, write_packing
 from ..plotters.function_fit import write_diagnostics
 from ..balancers import function_fit as _core
-from ..balancers.function_fit import outlier_members, random_candidate_space, sample_key
+from ..balancers.function_fit import outlier_members, prediction_metadata, random_candidate_space, sample_key
 
 
 def __getattr__(name):
@@ -141,6 +141,7 @@ def main() -> None:
         "joint_scaling_regressions": [dict(zip(("phase", "iteration", "member", "chunk"), key)) for key in sorted(regressions)],
         "excluded_fit_outliers": [dict(zip(("phase", "iteration", "member", "chunk"), key)) for key in sorted(excluded)],
         "fit_parameters": {name: {"sypd_amdahl": [float(value) for value in values[0]], "chsy_exponential": [float(value) for value in values[1]]} for name, values in models.items()},
+        "prediction_model": prediction_metadata(config, models) if models else None,
         "candidate_minimum_rank_distance": config.balancing.minimum_candidate_rank_distance,
         "candidates": result,
         "autosubmit_jobs": str(jobs_path),
