@@ -16,7 +16,7 @@ The exact direct ScriptEngine state directory is `<state-file parent>/<state-fil
 ## Primary files
 
 1. **`final_report.yml`** — machine-readable final recommendation, selection settings, every measured coupled configuration, and prediction-quality summaries.
-2. **`final_report.png` / `.svg`** — visual dashboard. The selected measured layout is marked **WINNER**.
+2. **`final_report.png` / `.svg`** — visual dashboard. The selected measured layout is marked **WINNER**. Large reports have continuation pages; `final_report.pdf` contains the complete report and `final_report_pages.json` lists the current PNG/SVG pages.
 3. **`final_load_distribution.yml`** — node groups for the selected EC-Earth 4 taskset packing.
 4. **`measurements.csv`** — underlying Lucia Lite data for each measured component and coupled row.
 
@@ -93,6 +93,22 @@ If a simulation has several chunks, `measurements.csv` retains one row per chunk
 | `prediction_validation_<N>.yml` | For every candidate and component, predicted and measured SYPD/CHSY/coupling cost, absolute and relative error, plus metric MAPE and member-rank comparison when enough measurements exist. |
 | `diagnostics_<N>.png` / `.svg` | Component fit curves, measured points, proposed candidates, random-search Pareto view, allocation view, and measured workflow dashboard. |
 | `final_report.png` / `.svg` | Final dashboard containing all measured phases and the selected winner. It also explains prediction-quality MAPE and whether predicted/measured coupled-SYPD winners match. |
+
+### Dashboard layout
+
+Final reports and iteration diagnostics size cards from their text, wrap wide
+stages into continuation rows, and adapt fit panels to the balanced components.
+Long identifiers, provenance and prediction-quality notes wrap rather than
+squeezing the plots or extending beyond the canvas. Sparse member numbers and
+seeded iterations retain their identities.
+
+Large workflows are paginated at readable font sizes instead of producing an
+unbounded raster image. The first page keeps the usual name, for example
+`final_report.png`; later pages are `final_report_page_2.png` / `.svg`, and so on.
+`final_report.pdf` contains all pages. Use `final_report_pages.json` to identify
+the current page set if regenerating into a directory with older plot files.
+The same naming applies to `diagnostics_<N>`. Pagination affects presentation
+only, not measurements, objective values or the selected winner.
 
 ### Packing files
 
