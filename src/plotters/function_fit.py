@@ -133,8 +133,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 source = metadata.get("refinement_source") if strategy in {"local_refinement", "balance_transfer"} else None
                 provenance = "resource-conserving balance transfer" if strategy == "balance_transfer" else "local rank-transfer refinement" if strategy == "local_refinement" else strategy.replace("_", " ")
                 if source:
-                    provenance += f" of {source['iteration']}_{source['member']}"
-                    card["source"] = (source.get("phase", "balancing"), str(source["iteration"]), str(source["member"]))
+                    origin = f"S{source['member']}" if source.get("phase") == "scalability" else f"B{source['iteration']}.{source['member']}"
+                    provenance += f" from {origin}"
                 winner = selected is not None and key[:3] == selected[:3]
                 flag = "\nWINNER" if winner else "\nExcluded fit outlier" if key in excluded else ""
                 edp = edp_value(row)

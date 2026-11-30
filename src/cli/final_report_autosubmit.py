@@ -17,7 +17,6 @@ from ..plotters.function_fit import write_diagnostics
 from ..balancers.function_fit import (
     measured_component_balance,
     measured_objective,
-    random_candidate_space,
     sample_key,
 )
 
@@ -118,6 +117,17 @@ def aggregate_simulation_rows(rows: list[dict[str, str]]) -> list[dict[str, str]
     return aggregated
 
 
+def saved_scalability_fit(artifact_dir, rows):
+    """Reuse the first-round component curves for plotting, without refitting."""
+    audit_path = artifact_dir / "lb_audit_1.yml"
+    audit = yaml.safe_load(audit_path.read_text(encoding="utf8")) if audit_path.is_file() else {}
+    audit = audit or {}
+    models = {name: (fit["sypd_amdahl"], fit["chsy_exponential"])
+              for name, fit in audit.get("fit_parameters", {}).items()}
+    exclusions = set(audit.get("excluded", ()))
+    return models, {sample_key(row) for row in rows if str(sample_key(row)) in exclusions}
+
+
 def edp_report(coupled: list[dict[str, str]], selected: dict[str, str]) -> dict:
     available = [row for row in coupled if edp_value(row) is not None]
     selected_value = edp_value(selected)
@@ -172,7 +182,7 @@ def main() -> None:
     best = max((eligible or coupled) if balance_enforced else coupled, key=lambda row: row["objective"])
 
     if spec.name == "ece4-scriptengine" and config.balancing.refinement == "measured_transfer":
-        models, excluded = {}, set()
+        models, excluded = saved_scalability_fit(artifact_dir, rows)
     else:
         analysis = analyze_measurements(config, rows, spec.name, propose=False)
         models, excluded = analysis.models, analysis.excluded
@@ -208,9 +218,7 @@ def main() -> None:
         })
         prediction_quality.append(prediction_quality_entry(candidate_data, validation, config))
     write_diagnostics(
-        workflow, rows, candidates, models,
-        random_candidate_space(config, models, config.balancing.optimizer_samples, spec.name, rows),
-        excluded, final_iteration, config, selected=sample_key(best),
+        workflow, rows, candidates, models, [], excluded, final_iteration, config, selected=sample_key(best),
         output_index=config.balancing.iterations,
         show_candidates=False,
         output_stem="final_report",

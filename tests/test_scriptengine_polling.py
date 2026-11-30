@@ -343,4 +343,7 @@ def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_pat
         second = yaml.safe_load((orchestrator.state_dir / "candidates_2.yml").read_text())
         assert {candidate["strategy"] for candidate in second["candidates"]} == {"balance_transfer"}
     assert (orchestrator.state_dir / "workflow.svg").is_file()
-    assert (orchestrator.state_dir / "final_report.svg").is_file()
+    final_svg = (orchestrator.state_dir / "final_report.svg").read_text()
+    assert "#1d4ed8" not in final_svg
+    if method == "function_fit":
+        assert final_svg.count("<!-- fit -->") + final_svg.count(">fit<") == 4

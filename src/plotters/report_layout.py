@@ -65,8 +65,7 @@ def _workflow_pages(stages, columns):
 
 
 def _draw_workflow(axis, page, columns):
-    from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
-    from matplotlib.path import Path
+    from matplotlib.patches import FancyBboxPatch
 
     width = columns * (CARD_WIDTH + CARD_GAP) - CARD_GAP
     height = sum(row[2] for row in page)
@@ -74,7 +73,7 @@ def _draw_workflow(axis, page, columns):
     axis.axis("off")
     axis.set_title("Simulations workflow and measured performance", fontsize=12,
                    fontweight="bold", pad=12)
-    top, positions = height, {}
+    top = height
     for label, cards, row_height in page:
         axis.text(0, top - .08, label, fontsize=10, fontweight="bold", va="top")
         offset = (width - len(cards) * (CARD_WIDTH + CARD_GAP) + CARD_GAP) / 2
@@ -90,23 +89,7 @@ def _draw_workflow(axis, page, columns):
                 axis.text(x + CARD_WIDTH / 2, cursor, text, ha="center", va="top",
                           fontsize=size, fontweight=weight, linespacing=1.3)
                 cursor -= text_height + .07
-            positions[card["key"]] = (x, y, card["height"])
         top -= row_height
-    # Route lineage through the inter-row gaps and outside the cards. The
-    # footer retains source identity even when the source is on another page.
-    for _, cards, _ in page:
-        for card in cards:
-            if card.get("source") not in positions:
-                continue
-            sx, sy, _ = positions[card["source"]]
-            tx, ty, th = positions[card["key"]]
-            lane = width + .14
-            vertices = [(sx + CARD_WIDTH / 2, sy), (sx + CARD_WIDTH / 2, sy - .06),
-                        (lane, sy - .06), (lane, ty + th + .06),
-                        (tx + CARD_WIDTH / 2, ty + th + .06), (tx + CARD_WIDTH / 2, ty + th)]
-            axis.add_patch(FancyArrowPatch(path=Path(vertices), arrowstyle="-|>",
-                                          color="#1d4ed8", linewidth=1.3,
-                                          linestyle="--", mutation_scale=9))
     arrow_x = width + .40
     axis.annotate("", xy=(arrow_x, .1), xytext=(arrow_x, height - .1),
                   arrowprops={"arrowstyle": "->", "color": "#6c757d", "lw": 1.2})
