@@ -278,7 +278,8 @@ def balanced_ranks_are_even(config, allocation: dict[str, int]) -> bool:
     """Return whether every balanced component uses an even MPI rank count."""
     return all(int(allocation[component]) % 2 == 0 for component in config.components.balanced)
 
-def score_rank_allocations(config, models, allocations: list[dict[str, int]]) -> list[tuple[float, dict[str, int]]]:
+def score_rank_allocations(config, models, allocations: list[dict[str, int]],
+                           rows: list[dict[str, str]] | None = None) -> list[tuple[float, dict[str, int]]]:
     """Score allocations by TTS/ETS performance and optional component balance."""
     if not allocations:
         return []
@@ -292,6 +293,14 @@ def score_rank_allocations(config, models, allocations: list[dict[str, int]]) ->
         metrics.append((allocation, sypd, chsy, balance))
     sypd_bounds = min(item[1] for item in metrics), max(item[1] for item in metrics)
     chsy_bounds = min(item[2] for item in metrics), max(item[2] for item in metrics)
+    if rows and config.balancing.refinement == "measured_transfer":
+        coupled = [row for row in rows if row["component_name"] == "coupled"]
+        if coupled:
+            speeds = [float(row["sypd"]) for row in coupled]
+            costs = [float(row["chsy"]) for row in coupled]
+            if min(speeds) != max(speeds) and min(costs) != max(costs):
+                sypd_bounds = min(speeds), max(speeds)
+                chsy_bounds = min(costs), max(costs)
 
     def high(value, bounds):
         low, upper = bounds
@@ -389,7 +398,8 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
             raw.append(allocation)
     if len(raw) < config.balancing.members:
         raise ValueError("optimizer did not produce enough feasible rank allocations")
-    ranked = prioritize_predicted_balance(config, models, score_rank_allocations(config, models, raw))
+    score_args = (rows,) if config.balancing.refinement == "measured_transfer" else ()
+    ranked = prioritize_predicted_balance(config, models, score_rank_allocations(config, models, raw, *score_args))
     selected, seen = [], set()
     for _, allocation in ranked:
         key = tuple(allocation[component] for component in config.components.balanced)
@@ -659,7 +669,8 @@ def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[
     )
     bounds = full_physical_rank_bounds(config, case)
     upper_bounds = {component: upper for component, (_, upper) in bounds.items()}
-    return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested, case, upper_bounds, rows))
+    score_args = (rows,) if config.balancing.refinement == "measured_transfer" else ()
+    return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested, case, upper_bounds, rows), *score_args)
 
 def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
                       infeasible: set[tuple[int, ...]] | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:

@@ -231,5 +231,9 @@ def render_user_overlay(task: ScriptEngineTask, project_root: str) -> str:
 def workflow_digest(config_path: Path, config: WorkflowConfig) -> str:
     digest = hashlib.sha256()
     digest.update(config_path.read_bytes())
-    digest.update(json.dumps(config.model_dump(mode="json"), sort_keys=True).encode())
+    resolved = config.model_dump(mode="json")
+    if config.balancing.refinement == "fit":
+        # Preserve compatibility with states created before this optional policy.
+        resolved["balancing"].pop("refinement")
+    digest.update(json.dumps(resolved, sort_keys=True).encode())
     return digest.hexdigest()

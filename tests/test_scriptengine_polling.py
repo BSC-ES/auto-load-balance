@@ -312,12 +312,12 @@ def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_pat
             threads = orchestrator.config.component_nthreads.get(name, 1)
             rate = (3 if name == "oifs" else 2) / (.08 + .92/ranks + .00001*(ranks-1))
             rows.append({"component_name": name, "nproc": ranks, "nthreads": threads,
-                         "ncores": ranks*threads, "sypd": rate, "chsy": 24*ranks*threads/rate,
+                         "ncores": ranks*threads, "sypd": rate, "chsy": 24*ranks*threads/rate, "exec_time": 1000/rate,
                          "cpl_cost": .4 if method == "min_max" and name == "oifs" else .1})
         rate = .8 * min(row["sypd"] for row in rows)
         cores = sum(task.packing.cores.values())
         rows.append({"component_name": "coupled", "nproc": sum(task.packing.ranks.values()), "nthreads": 1,
-                     "ncores": cores, "sypd": rate, "chsy": 24*cores/rate, "cpl_cost": .1})
+                     "ncores": cores, "sypd": rate, "chsy": 24*cores/rate, "cpl_cost": .1, "exec_time": 1000/rate})
         table = tmp_path / f"{job['id']}.csv"
         with table.open("w", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=rows[0])
@@ -338,5 +338,9 @@ def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_pat
     assert any(row["component_name"] == "coupled" and all(row[key] == winner[key]
         for key in ("phase", "iteration", "member")) for row in rows)
     assert math.isfinite(winner["objective"])
+    if method == "function_fit":
+        assert [item["iteration"] for item in report["prediction_quality"]] == [1]
+        second = yaml.safe_load((orchestrator.state_dir / "candidates_2.yml").read_text())
+        assert {candidate["strategy"] for candidate in second["candidates"]} == {"balance_transfer"}
     assert (orchestrator.state_dir / "workflow.svg").is_file()
     assert (orchestrator.state_dir / "final_report.svg").is_file()

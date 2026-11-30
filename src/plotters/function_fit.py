@@ -69,7 +69,8 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
         if models:
             pareto_axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9)
         else:
-            pareto_axis.set_title("MIN MAX: no performance predictions")
+            label = "Measured transfer" if any(item.get("strategy") == "balance_transfer" for item in batch) else "MIN MAX"
+            pareto_axis.set_title(f"{label}: no performance predictions")
             pareto_axis.text(.5, .5, "Coupling-cost transfers require measurements", ha="center", transform=pareto_axis.transAxes)
         pareto_axis.grid(alpha=.2)
         labels = [f"B{iteration}.{first_member + i + 1}" for i in range(len(batch))]
@@ -133,7 +134,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                 provenance = "resource-conserving balance transfer" if strategy == "balance_transfer" else "local rank-transfer refinement" if strategy == "local_refinement" else strategy.replace("_", " ")
                 if source:
                     provenance += f" of {source['iteration']}_{source['member']}"
-                    card["source"] = ("balancing", str(source["iteration"]), str(source["member"]))
+                    card["source"] = (source.get("phase", "balancing"), str(source["iteration"]), str(source["member"]))
                 winner = selected is not None and key[:3] == selected[:3]
                 flag = "\nWINNER" if winner else "\nExcluded fit outlier" if key in excluded else ""
                 edp = edp_value(row)

@@ -165,7 +165,7 @@ python -m src.cli.run_ece4_scriptengine --case ece4-scriptengine
 
 The local AutoLB process owns the workflow state; ScriptEngine submits and runs each independent simulation on the configured HPC host. AutoLB derives the run root and start date from the configured ScriptEngine experiment YAML and creates isolated task descendants. Without `--state`, direct state is stored under `scriptengine.output_local` (`.out/` in the shipped profile).
 
-See [EC-Earth 4 + ScriptEngine](docs/running/ece4-scriptengine.md).
+Direct ScriptEngine uses Fitter on scalability measurements for the first balancing round, then refines measured layouts with proportional core transfers at fixed node counts. To fit again in every round, set `balancing.refinement: fit`. See [EC-Earth 4 + ScriptEngine](docs/running/ece4-scriptengine.md#run-the-workflow).
 
 ### Balancer standalone
 

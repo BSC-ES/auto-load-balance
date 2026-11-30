@@ -81,6 +81,7 @@ class BalancingConfig(BaseModel):
     iterations: int = Field(default=BALANCING_ITERATIONS, gt=0)
     method: Literal["function_fit", "min_max"] = "function_fit"
     prediction_model: Literal["coupling_aware", "ideal_bottleneck"] = "coupling_aware"
+    refinement: Literal["fit", "measured_transfer"] = "fit"
     tts: float = Field(default=.5, ge=0, le=1)
     ets: float | Literal["auto"] = "auto"
     optimizer_samples: int = Field(default=15000, gt=0)
@@ -93,6 +94,8 @@ class BalancingConfig(BaseModel):
 
     @model_validator(mode="after")
     def derive_ets(self) -> "BalancingConfig":
+        if self.refinement == "measured_transfer" and self.method != "function_fit":
+            raise ValueError("measured_transfer requires function_fit for the first round")
         derived = 1 - self.tts
         if self.ets == "auto":
             self.ets = derived
@@ -165,6 +168,10 @@ class WorkflowConfig(BaseModel):
             return data
         case = (info.context or {}).get("case")
         data = dict(data)
+        if case == "ece4-scriptengine":
+            balancing = data.get("balancing", {})
+            if isinstance(balancing, dict) and balancing.get("method", "function_fit") == "function_fit":
+                data["balancing"] = {"refinement": "measured_transfer", **balancing}
         contract = data.get("scriptengine")
         if isinstance(contract, dict):
             data["scriptengine"] = {

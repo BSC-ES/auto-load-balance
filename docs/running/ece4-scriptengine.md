@@ -111,6 +111,22 @@ MODEL_BUILT
 → FINAL_REPORT
 ```
 
+By default, direct ScriptEngine with `balancing.method: function_fit` uses two stages:
+
+1. Fitter proposes the first round using score bounds from measured scalability runs.
+2. Later rounds probe proportional core transfers from the component with the
+   shortest useful time to the one with the longest, without new predictions.
+   Transfers preserve node and core counts and leave other components unchanged.
+   If the best measured layout lacks enough feasible novel transfers, the search
+   considers the next best measured layouts. If there are too few feasible
+   transfers to fill the round, AutoLB stops with a diagnostic rather than
+   silently switching to fitting.
+
+The recommendation uses observed metrics across all rounds. Set
+`balancing.refinement: fit` to fit and search again in every round. Autosubmit,
+standalone analysis and `min_max` keep their previous defaults. Use a fresh state
+path to try the new policy; finish older studies with their original AutoLB revision.
+
 With the shipped direct profile, this means 11 distinct layouts. The authoritative ScriptEngine experiment schedule determines the number of chunks used to measure each layout.
 
 ## Monitor and resume

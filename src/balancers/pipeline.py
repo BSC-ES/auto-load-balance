@@ -76,6 +76,15 @@ def analyze_measurements(config, rows, case, *, infeasible=None, residual_filter
     return Analysis(models, excluded, candidates, search, status, bounds)
 
 
+def analyze_scriptengine_round(config, rows, iteration):
+    """Use the scalability fit first, then optionally refine measured layouts."""
+    if iteration > 1 and config.balancing.refinement == "measured_transfer":
+        from .measured_transfer import select_candidates
+        return Analysis({}, set(), select_candidates(config, rows), {"method": "measured_transfer"},
+                        "not applied: measured transfer does not fit")
+    return analyze_measurements(config, rows, "ece4-scriptengine")
+
+
 def propose_candidates(config, models, rows, excluded, case):
     """Preserve standalone exhaustive search and its heuristic large-domain fallback."""
     bounds = full_physical_rank_bounds(config, case)

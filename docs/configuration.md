@@ -407,6 +407,13 @@ Direct ScriptEngine ignores `env.modules` and uses `scriptengine.conda_prefix` o
 
 Keep `false` for EC-Earth workflows. Supported post-processing invokes Lucia with `--toy_model false`; changing this field does not enable a toy-model workflow.
 
+### `balancing.refinement`
+
+For direct ScriptEngine with `function_fit`, the default is `measured_transfer`:
+fit the scalability data for the first balancing round, then propose fixed-resource
+transfers using measured useful times. Set `fit` to run Fitter in every round.
+See the [ScriptEngine workflow](running/ece4-scriptengine.md#run-the-workflow).
+
 ## Direct ScriptEngine settings
 
 Only `config/ecearth4-scriptengine.yml` has this section:

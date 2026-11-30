@@ -171,8 +171,11 @@ def main() -> None:
     eligible = [row for row in coupled if row["balance_target_met"]] if balance_enforced else []
     best = max((eligible or coupled) if balance_enforced else coupled, key=lambda row: row["objective"])
 
-    analysis = analyze_measurements(config, rows, spec.name, propose=False)
-    models, excluded = analysis.models, analysis.excluded
+    if spec.name == "ece4-scriptengine" and config.balancing.refinement == "measured_transfer":
+        models, excluded = {}, set()
+    else:
+        analysis = analyze_measurements(config, rows, spec.name, propose=False)
+        models, excluded = analysis.models, analysis.excluded
     final_iteration = max(int(row["iteration"]) for row in coupled if row["phase"] == "balancing")
     candidates = []
     for member in sorted({int(row["member"]) for row in coupled if row["phase"] == "balancing" and int(row["iteration"]) == final_iteration}):
@@ -190,7 +193,8 @@ def main() -> None:
         with candidate_path.open(encoding="utf8") as stream:
             candidate_data = yaml.safe_load(stream) or {}
         candidate_rows = candidate_data.get("candidates", [])
-        if not candidate_rows or "predictions" not in candidate_rows[0]:
+        if not any(candidate.get("predictions", {}).get("coupled", {}).get("sypd") is not None
+                   for candidate in candidate_rows):
             continue
         for candidate in candidate_rows:
             candidate["iteration"] = candidate_data["iteration"]

@@ -33,6 +33,8 @@ scalability:
 balancing:
   tts: 0.5
   ets: auto
+  # Default for function_fit: measure transfers after the first balancing round.
+  # refinement: fit  # Refit and search globally in every round.
 
 # Other study/optimizer defaults and optional overrides:
 # docs/configuration.md#optional-overrides

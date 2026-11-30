@@ -18,7 +18,7 @@ from ..config.config_manager import ConfigManager
 from ..config.models import WorkflowConfig
 from ..packing import Packing, build_packing, scalability_node_counts, write_packing
 from ..metrics.validation import read_measurements
-from ..balancers.pipeline import analyze_measurements, candidate_record
+from ..balancers.pipeline import analyze_scriptengine_round, candidate_record
 from ..plotters.function_fit import write_diagnostics
 from ..balancers.function_fit import prediction_metadata, random_candidate_space
 from .configs import ExperimentLayout, ScriptEngineTask, safe_task_name, task_run_dir, task_runtime_dir, workflow_digest
@@ -180,7 +180,7 @@ def _generate_candidates(
     dataset: Path,
 ) -> list[dict[str, Any]]:
     rows = read_measurements(dataset, config.components.balanced)
-    analysis = analyze_measurements(config, rows, "ece4-scriptengine")
+    analysis = analyze_scriptengine_round(config, rows, iteration)
     models, excluded, candidates = analysis.models, analysis.excluded, analysis.candidates
     _write_candidates(root, iteration, config, models, rows, excluded, candidates, state_dir)
     write_diagnostics(
