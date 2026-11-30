@@ -5,10 +5,8 @@ import math
 import random
 from contextlib import contextmanager
 from contextvars import ContextVar
-from pathlib import Path
 
 import numpy as np
-import yaml
 
 from ..config.cases import CaseName
 from ..packing import PackingError, build_packing as _build_packing
@@ -62,9 +60,6 @@ def component_cost(config, component: str, case: CaseName) -> int:
     if case == "ece3-as3":
         return 1
     return config.threads_for(component)
-
-def raw_max_rank(config) -> int:
-    return max(1, config.scalability.max_nodes * config.platform.cores_per_node - sum(config.fixed_processes.values()) - 1)
 
 def sample_key(row: dict[str, str]) -> SampleKey:
     """Identity of one measured run; member numbers repeat across phases."""
@@ -182,10 +177,6 @@ def full_physical_rank_bounds(config, case: CaseName = "ece4-as4") -> dict[str, 
         cache[key] = bounds
     return dict(bounds)
 
-def component_rank_bounds(config, _rows=None, _models=None, case: CaseName = "ece4-as4") -> dict[str, tuple[int, int]]:
-    """Compatibility wrapper for the shared full physical rank domain."""
-    return full_physical_rank_bounds(config, case)
-
 def physical_boundary_allocations(
     config,
     case: CaseName = "ece4-as4",
@@ -279,18 +270,20 @@ def balanced_ranks_are_even(config, allocation: dict[str, int]) -> bool:
     return all(int(allocation[component]) % 2 == 0 for component in config.components.balanced)
 
 def score_rank_allocations(config, models, allocations: list[dict[str, int]],
-                           rows: list[dict[str, str]] | None = None) -> list[tuple[float, dict[str, int]]]:
+                           rows: list[dict[str, str]] | None = None, metrics_cache=None) -> list[tuple[float, dict[str, int]]]:
     """Score allocations by TTS/ETS performance and optional component balance."""
     if not allocations:
         return []
+    cache = {} if metrics_cache is None else metrics_cache
     metrics = []
     for allocation in allocations:
-        ranks = {name: allocation[name] for name in config.components.balanced}
-        component_sypd = predicted_component_sypd(config, models, ranks)
-        coupled = predict_performance(config, models, ranks)["coupled"]
-        sypd, chsy = coupled["sypd"], coupled["chsy"]
-        balance = component_sypd_balance(component_sypd)
-        metrics.append((allocation, sypd, chsy, balance))
+        key = tuple(allocation[name] for name in config.components.balanced)
+        if key not in cache:
+            perf = predict_performance(config, models, allocation)
+            coupled = perf["coupled"]
+            balance = component_sypd_balance({name: row["sypd"] for name, row in perf["components"].items()})
+            cache[key] = coupled["sypd"], coupled["chsy"], balance
+        metrics.append((allocation, *cache[key]))
     sypd_bounds = min(item[1] for item in metrics), max(item[1] for item in metrics)
     chsy_bounds = min(item[2] for item in metrics), max(item[2] for item in metrics)
     if rows and config.balancing.refinement == "measured_transfer":
@@ -346,7 +339,7 @@ def measured_rank_layouts(rows: list[dict[str, str]], components: list[str]) -> 
     return list({tuple(layout[component] for component in components): layout for layout in layouts}.values())
 
 def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | None = None,
-                    count: int | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
+                    count: int | None = None, case: CaseName = "ece4-as4", metrics_cache=None) -> list[dict[str, int]]:
     """Return feasible rank-only global candidates, including physical extremes."""
     if set(models) != set(config.components.balanced):
         raise ValueError("function-fit models must cover every balanced component")
@@ -398,8 +391,7 @@ def candidate_ranks(config, models, samples: int, rows: list[dict[str, str]] | N
             raw.append(allocation)
     if len(raw) < config.balancing.members:
         raise ValueError("optimizer did not produce enough feasible rank allocations")
-    score_args = (rows,) if config.balancing.refinement == "measured_transfer" else ()
-    ranked = prioritize_predicted_balance(config, models, score_rank_allocations(config, models, raw, *score_args))
+    ranked = prioritize_predicted_balance(config, models, score_rank_allocations(config, models, raw, rows, metrics_cache))
     selected, seen = [], set()
     for _, allocation in ranked:
         key = tuple(allocation[component] for component in config.components.balanced)
@@ -444,11 +436,9 @@ def fill_proportionally(
 
 def pack_rank_candidates(
     config,
-    models,
     requested: list[dict[str, int]],
     case: CaseName = "ece4-as4",
     upper_bounds: dict[str, int] | None = None,
-    rows: list[dict[str, str]] | None = None,
 ) -> list[dict[str, int]]:
     """Backend adapter: ScriptEngine packs ranks; AS3 only derives a full-node request."""
     packed, seen = [], set()
@@ -463,11 +453,7 @@ def pack_rank_candidates(
                 if nodes > config.scalability.max_nodes:
                     continue
             else:
-                if candidate.get("fixed_nodes") is not None:
-                    ranks = {name: candidate[name] for name in config.components.balanced}
-                    nodes = int(candidate["fixed_nodes"])
-                    packing = build_packing(config, nodes, ranks)
-                elif case == "balancer":
+                if case == "balancer":
                     ranks = {name: candidate[name] for name in config.components.balanced}
                     packing = minimum_packing(config, ranks, case)
                     nodes = packing.nodes
@@ -479,12 +465,7 @@ def pack_rank_candidates(
         key = (nodes, *(ranks[component] for component in config.components.balanced))
         if key not in seen:
             seen.add(key)
-            metadata = {
-                name: candidate[name]
-                for name in ("balance_step", "balance_target", "fixed_nodes")
-                if name in candidate
-            }
-            packed.append({"nodes": nodes, **ranks, "strategy": candidate.get("strategy", "global_search"), "refinement_source": candidate.get("refinement_source"), **metadata})
+            packed.append({"nodes": nodes, **ranks, "strategy": "global_search"})
     return packed
 
 def random_candidate_space(config, models, samples: int, case: CaseName = "ece4-as4", rows: list[dict[str, str]] | None = None):
@@ -553,134 +534,34 @@ def measured_objective(
         )
     return scores
 
-def local_refinement_candidates(config, rows: list[dict[str, str]], models, excluded: set[SampleKey], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
-    """Return spaced rank-only transfers from measured faster to bottleneck component."""
-    components = config.components.balanced
-    if len(components) < 2:
-        return []
-    by_key = {(sample_key(row), row["component_name"]): row for row in rows}
-    coupled = [row for row in rows if row["component_name"] == "coupled" and row["phase"] == "balancing" and sample_key(row) not in excluded]
-    if not coupled:
-        return []
-    scores = measured_objective(config, coupled, rows)
-    incumbent_key = max(scores, key=scores.get)
-    component_rows = {component: by_key[(incumbent_key, component)] for component in components}
-    measured_sypd = {component: float(component_rows[component]["sypd"]) for component in components}
-    if component_sypd_balance(measured_sypd) >= config.balancing.balance_target_sypd_ratio:
-        return []
-    bottleneck = min(components, key=measured_sypd.get)
-    donor = max((component for component in components if component != bottleneck), key=lambda component: float(component_rows[component]["sypd"]))
-    ranks = {component: int(component_rows[component]["nproc"]) for component in components}
-    bounds = full_physical_rank_bounds(config, case)
-    cost = {component: component_cost(config, component, case) for component in components}
-    quantum = math.lcm(cost[bottleneck], cost[donor])
-    increase, decrease = quantum // cost[bottleneck], quantum // cost[donor]
-    steps = sorted({1, config.balancing.local_refinement_steps})
-    candidates = []
-    for step in steps:
-        trial = {**ranks, bottleneck: ranks[bottleneck] + step * increase, donor: ranks[donor] - step * decrease}
-        if trial[donor] < bounds[donor][0]:
-            continue
-        candidates.append({**trial, "strategy": "local_refinement", "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]}})
-    return candidates
-
-def balance_transfer_candidates(config, rows: list[dict[str, str]], models, excluded: set[SampleKey], case: CaseName = "ece4-as4") -> list[dict[str, int]]:
-    """Explore same-resource transfers until component SYPD reaches the target ratio."""
-    if case == "ece3-as3" or len(config.components.balanced) != 2:
-        return []
-    components = config.components.balanced
-    by_key = {(sample_key(row), row["component_name"].lower()): row for row in rows}
-    coupled = [
-        row for row in rows
-        if row["component_name"].lower() == "coupled"
-        and row["phase"] == "balancing"
-        and sample_key(row) not in excluded
-    ]
-    if not coupled:
-        return []
-    scores = measured_objective(config, coupled, rows)
-    incumbent_key = max(scores, key=scores.get)
-    try:
-        component_rows = {component: by_key[(incumbent_key, component)] for component in components}
-    except KeyError:
-        return []
-    measured_sypd = {component: float(row["sypd"]) for component, row in component_rows.items()}
-    if component_sypd_balance(measured_sypd) >= config.balancing.balance_target_sypd_ratio:
-        return []
-    bottleneck = min(components, key=measured_sypd.get)
-    donor = max(components, key=measured_sypd.get)
-    ranks = {component: int(component_rows[component]["nproc"]) for component in components}
-    try:
-        packing_data = yaml.safe_load(Path(component_rows[bottleneck]["packing"]).read_text(encoding="utf8"))
-        nodes = int(packing_data["nodes"])
-    except (KeyError, OSError, TypeError, ValueError):
-        nodes = minimum_packing(config, ranks, case).nodes
-    baseline = build_packing(config, nodes, ranks)
-    cost = {component: component_cost(config, component, case) for component in components}
-    quantum = math.lcm(cost[bottleneck], cost[donor])
-    increase, decrease = quantum // cost[bottleneck], quantum // cost[donor]
-    trials = []
-    for step in range(1, ranks[donor] // decrease + 1):
-        trial = {**ranks, bottleneck: ranks[bottleneck] + step * increase, donor: ranks[donor] - step * decrease}
-        if trial[donor] < nodes:
-            break
-        try:
-            trial_packing = build_packing(config, nodes, trial)
-        except PackingError:
-            continue
-        if trial_packing.idle_cores != baseline.idle_cores:
-            continue
-        balance = component_sypd_balance(predicted_component_sypd(config, models, trial))
-        trials.append((step, balance, trial))
-    if not trials:
-        return []
-    target = next((trial for trial in trials if trial[1] >= config.balancing.balance_target_sypd_ratio), None)
-    pivot = target or max(trials, key=lambda trial: trial[1])
-    steps = {1, max(1, pivot[0] // 2), pivot[0]}
-    selected = [trial for trial in trials if trial[0] in steps]
-    return [
-        {
-            **trial,
-            "strategy": "balance_transfer",
-            "refinement_source": {"iteration": incumbent_key[1], "member": incumbent_key[2]},
-            "balance_step": step,
-            "balance_target": config.balancing.balance_target_sypd_ratio,
-            "fixed_nodes": nodes,
-        }
-        for step, _, trial in selected
-    ]
-
-def ranked_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
-                      case: CaseName = "ece4-as4", global_count: int | None = None):
-    """Return a deterministic packed proposal window in score order."""
-    global_count = min(
-        global_count or max(12, config.balancing.members * 4),
-        config.balancing.optimizer_samples,
-    )
-    requested = balance_transfer_candidates(config, rows, models, excluded, case)
-    requested += local_refinement_candidates(config, rows, models, excluded, case)
-    requested += candidate_ranks(
-        config,
-        models,
-        config.balancing.optimizer_samples,
-        rows,
-        count=global_count,
-        case=case,
-    )
+def _rank_packed_window(config, models, rows, case, requested, metrics_cache=None):
     bounds = full_physical_rank_bounds(config, case)
     upper_bounds = {component: upper for component, (_, upper) in bounds.items()}
-    score_args = (rows,) if config.balancing.refinement == "measured_transfer" else ()
-    return score_rank_allocations(config, models, pack_rank_candidates(config, models, requested, case, upper_bounds, rows), *score_args)
+    packed = pack_rank_candidates(config, requested, case, upper_bounds)
+    return score_rank_allocations(config, models, packed, rows, metrics_cache)
 
-def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[SampleKey],
+
+def ranked_candidates(config, models, rows, case: CaseName = "ece4-as4"):
+    """Return a packed global proposal window for candidate recovery."""
+    samples = config.balancing.optimizer_samples
+    count = min(max(12, config.balancing.members * 4), samples)
+    requested = candidate_ranks(config, models, samples, rows, count=count, case=case)
+    return _rank_packed_window(config, models, rows, case, requested)
+
+
+def select_candidates(config, models, rows: list[dict[str, str]],
                       infeasible: set[tuple[int, ...]] | None = None, case: CaseName = "ece4-as4") -> list[dict[str, int]]:
     """Select coupled-objective, rank-distinct candidates without remeasuring layouts."""
     infeasible = infeasible or set()
     historical = measured_rank_layouts(rows, config.components.balanced)
     minimum_distance = max(config.balancing.minimum_candidate_rank_distance, 1e-12)
-    global_count = min(max(12, config.balancing.members * 4), config.balancing.optimizer_samples)
+    samples = config.balancing.optimizer_samples
+    metrics_cache = {}
+    requested = candidate_ranks(config, models, samples, rows, count=samples, case=case, metrics_cache=metrics_cache)
+    global_count = min(max(12, config.balancing.members * 4), len(requested))
     while True:
-        ranked = ranked_candidates(config, models, rows, excluded, case, global_count)
+        # Keep packed-window normalization unchanged when widening the search.
+        ranked = _rank_packed_window(config, models, rows, case, requested[:global_count], metrics_cache)
         scored = [
             (score, candidate, component_sypd_balance(predicted_component_sypd(config, models, candidate)))
             for score, candidate in ranked
@@ -705,7 +586,7 @@ def select_candidates(config, models, rows: list[dict[str, str]], excluded: set[
             })
             if len(selected) == config.balancing.members:
                 return selected
-        if global_count == config.balancing.optimizer_samples:
+        if global_count == len(requested):
             break
-        global_count = min(config.balancing.optimizer_samples, global_count * 2)
+        global_count = min(len(requested), global_count * 2)
     raise ValueError("packing adapter did not produce enough rank-distinct feasible candidates")

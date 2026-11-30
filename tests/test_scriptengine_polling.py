@@ -276,8 +276,10 @@ def test_runtime_compatibility_patch_uses_python_stdin_and_is_idempotent(tmp_pat
     assert (Path(runtime) / ".autolb-runtime").read_text() == "ready-v3\n"
 
 
-@pytest.mark.parametrize("method", ["function_fit", "min_max"])
-def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_path, method):
+@pytest.mark.parametrize(("method", "transfer_limit"), [
+    ("function_fit", 3), ("function_fit", 1), ("function_fit", 0), ("min_max", 3),
+])
+def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_path, monkeypatch, method, transfer_limit):
     import csv
     import math
     import yaml
@@ -286,6 +288,13 @@ def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_pat
     data = yaml.safe_load(CONFIG.read_text())
     data.setdefault("balancing", {})["optimizer_samples"] = 100
     data["balancing"]["method"] = method
+    if transfer_limit < 3:
+        from src.balancers import measured_transfer
+        original = measured_transfer.select_candidates
+        monkeypatch.setattr(measured_transfer, "select_candidates",
+                            lambda config, rows: original(config, rows)[:transfer_limit])
+        if not transfer_limit:
+            data["balancing"]["iterations"] = 3
     profile = tmp_path / "config.yml"
     profile.write_text(yaml.safe_dump(data))
     orchestrator = ScriptEngineOrchestrator(ROOT, profile, tmp_path / "state.json",
@@ -328,11 +337,15 @@ def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_pat
         return {"rows": count}
     orchestrator._run_post_lucia = post
     state = orchestrator.run()
-    assert len(submissions) == 11
-    assert len(state["jobs"]) == 26 and all(job["status"] == "completed" for job in state["jobs"].values())
+    assert len(submissions) == 8 + transfer_limit
+    cancelled = [job for job in state["jobs"].values() if job["status"] == "cancelled"]
+    assert len(cancelled) == 2 * (3 - transfer_limit) + (7 if not transfer_limit else 0)
+    assert all(job["skip_reason"] == "no feasible novel transfer" and not job["attempts"] for job in cancelled)
+    assert all(job["status"] in {"completed", "cancelled"} for job in state["jobs"].values())
+    assert state["jobs"]["FINAL_REPORT"]["status"] == "completed"
     with orchestrator.dataset.open() as stream:
         rows = list(csv.DictReader(stream))
-    assert len(rows) == 33
+    assert len(rows) == 3 * len(submissions)
     report = yaml.safe_load((orchestrator.state_dir / "final_report.yml").read_text())
     winner = report["best_measured"]
     assert any(row["component_name"] == "coupled" and all(row[key] == winner[key]
@@ -341,7 +354,9 @@ def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_pat
     if method == "function_fit":
         assert [item["iteration"] for item in report["prediction_quality"]] == [1]
         second = yaml.safe_load((orchestrator.state_dir / "candidates_2.yml").read_text())
-        assert {candidate["strategy"] for candidate in second["candidates"]} == {"balance_transfer"}
+        assert [candidate["strategy"] for candidate in second["candidates"]] == ["balance_transfer"] * transfer_limit
+    assert orchestrator.run()["jobs"]["FINAL_REPORT"]["status"] == "completed"
+    assert len(submissions) == 8 + transfer_limit
     assert (orchestrator.state_dir / "workflow.svg").is_file()
     final_svg = (orchestrator.state_dir / "final_report.svg").read_text()
     assert "#1d4ed8" not in final_svg

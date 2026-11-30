@@ -1,8 +1,6 @@
 """Two-component coupling-wait balancing without performance fits."""
-from collections import defaultdict
 from math import ceil, lcm
 from pathlib import Path
-from statistics import fmean
 
 import yaml
 
@@ -11,6 +9,7 @@ from .function_fit import (
     minimum_packing, rank_distance, sample_key, PackingError,
 )
 from ..allocation import raw_allocation
+from ..metrics.dataset import simulation_samples
 
 
 def select_candidates(config, rows, case, infeasible=None):
@@ -18,21 +17,7 @@ def select_candidates(config, rows, case, infeasible=None):
     components = config.components.balanced
     if len(components) != 2:
         raise ValueError("min_max requires exactly two balanced components")
-    grouped = defaultdict(list)
-    for row in rows:
-        if row["component_name"] in [*components, "coupled"]:
-            grouped[(*sample_key(row)[:3], row["component_name"])].append(row)
-    samples = {}
-    for (*identity, component), chunks in grouped.items():
-        if len({row["nproc"] for row in chunks}) != 1:
-            raise ValueError("min_max requires constant component ranks across chunks")
-        average = dict(chunks[0])
-        for metric in ("sypd", "chsy", "cpl_cost"):
-            average[metric] = str(fmean(float(row[metric]) for row in chunks))
-        samples.setdefault(tuple(identity), {})[component] = average
-    for sample in samples.values():
-        for row in sample.values():
-            row["chunk"] = sample["coupled"]["chunk"]
+    samples = simulation_samples(row for row in rows if row["component_name"] in [*components, "coupled"])
     latest = max((identity[0] == "balancing", int(identity[1])) for identity in samples)
     anchors = [sample for identity, sample in samples.items()
                if (identity[0] == "balancing", int(identity[1])) == latest]

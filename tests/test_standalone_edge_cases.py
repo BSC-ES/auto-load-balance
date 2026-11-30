@@ -62,7 +62,7 @@ def test_production_packer_matches_independent_node_split_oracle(threads):
 def test_standalone_does_not_fill_unused_cores_unconditionally():
     config = WorkflowConfig.model_validate(base_config(tts=0))
     candidate = {"oifs": 2, "nemo": 6, "strategy": "global_search"}
-    packed = pack_rank_candidates(config, {}, [candidate], case="balancer")
+    packed = pack_rank_candidates(config, [candidate], case="balancer")
     assert [(p["nodes"], p["oifs"], p["nemo"]) for p in packed] == [(1, 2, 6)]
 
 

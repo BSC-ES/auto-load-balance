@@ -106,7 +106,13 @@ def save_state(path: Path, state: dict[str, Any]) -> None:
 
 
 def dependencies_completed(state: dict[str, Any], job: dict[str, Any]) -> bool:
-    return all(state["jobs"].get(dependency, {}).get("status") == "completed" for dependency in job.get("dependencies", []))
+    for name in job.get("dependencies", []):
+        parent = state["jobs"].get(name, {})
+        if parent.get("status") != "completed" and not (
+            parent.get("status") == "cancelled" and parent.get("skip_reason")
+        ):
+            return False
+    return True
 
 
 def ready_jobs(state: dict[str, Any]) -> list[dict[str, Any]]:

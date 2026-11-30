@@ -86,7 +86,6 @@ class BalancingConfig(BaseModel):
     ets: float | Literal["auto"] = "auto"
     optimizer_samples: int = Field(default=15000, gt=0)
     optimizer_random_seed: int = 42
-    local_refinement_steps: int = Field(default=5, gt=0)
     minimum_candidate_rank_distance: float = Field(default=.05, ge=0, le=1)
     # Component balance remains a diagnostic; TTS/ETS is the default selector.
     balance_weight: float = Field(default=.0, ge=0, le=1)
@@ -108,12 +107,6 @@ class EnvironmentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     modules: str = ENV_MODULES
-
-
-class DevelopmentConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    toy_model: bool = False
 
 
 class SlurmExecutionConfig(BaseModel):
@@ -156,7 +149,6 @@ class WorkflowConfig(BaseModel):
     fixed_processes: dict[str, int] = Field(default_factory=dict)
     env: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
     scriptengine: ScriptEngineConfig | None = None
-    dev: DevelopmentConfig = Field(default_factory=DevelopmentConfig)
     _source_text: str | None = PrivateAttr(default=None)
     _source_path: str | None = PrivateAttr(default=None)
     _case: str | None = PrivateAttr(default=None)
@@ -168,10 +160,15 @@ class WorkflowConfig(BaseModel):
             return data
         case = (info.context or {}).get("case")
         data = dict(data)
-        if case == "ece4-scriptengine":
-            balancing = data.get("balancing", {})
-            if isinstance(balancing, dict) and balancing.get("method", "function_fit") == "function_fit":
-                data["balancing"] = {"refinement": "measured_transfer", **balancing}
+        if data.get("dev") in ({}, {"toy_model": False}, {"toy_model": True}):
+            data.pop("dev")
+        balancing = data.get("balancing", {})
+        if isinstance(balancing, dict):
+            balancing = dict(balancing)
+            balancing.pop("local_refinement_steps", None)
+            if case == "ece4-scriptengine" and balancing.get("method", "function_fit") == "function_fit":
+                balancing.setdefault("refinement", "measured_transfer")
+            data["balancing"] = balancing
         contract = data.get("scriptengine")
         if isinstance(contract, dict):
             data["scriptengine"] = {
@@ -223,8 +220,3 @@ class WorkflowConfig(BaseModel):
     @property
     def ets(self) -> float:
         return float(self.balancing.ets)
-
-# Compatibility aliases for callers that only import these historical names.
-# Autosubmit integration must use WorkflowConfig through ConfigManager.
-Config = WorkflowConfig
-ToyModelConfig = DevelopmentConfig

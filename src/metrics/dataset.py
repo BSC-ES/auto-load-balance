@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import csv
 import fcntl
+from collections import defaultdict
 from pathlib import Path
+from statistics import fmean
 from typing import Mapping
+
+from .edp import aggregate_edp
 
 IDENTITY = ("phase", "iteration", "member", "chunk", "component_name")
 METRIC_FIELDS = ("component_name", "nproc", "nthreads", "ncores", "sypd", "chsy", "cpl_cost")
@@ -19,6 +23,41 @@ def lucia_component_name(name: str) -> str:
     """Translate an AutoLB component name to Lucia's reported name."""
     canonical = canonical_component(name)
     return LUCIA_COMPONENT_NAMES.get(canonical, name.strip())
+
+
+def aggregate_simulation_rows(rows):
+    """Average chunks by simulation and component, retaining a measured identity."""
+    grouped = defaultdict(list)
+    for row in rows:
+        key = (*(row[name] for name in IDENTITY[:3]), canonical_component(row["component_name"]))
+        grouped[key].append(row)
+    aggregated = []
+    for (*_, component), chunks in grouped.items():
+        row = dict(chunks[0], component_name=component)
+        if len({item.get("nproc") for item in chunks}) != 1:
+            raise ValueError(f"{component}: expected constant component ranks across chunks")
+        for metric in ("sypd", "chsy", "cpl_cost", "exec_time"):
+            values = [float(item[metric]) for item in chunks if item.get(metric) not in (None, "")]
+            if values and (metric != "exec_time" or len(values) == len(chunks)):
+                row[metric] = str(fmean(values))
+            elif metric == "exec_time":
+                row.pop(metric, None)
+        if component == "coupled":
+            row.update(aggregate_edp(chunks))
+        aggregated.append(row)
+    return aggregated
+
+
+def simulation_samples(rows):
+    """Index aggregated rows by simulation, aligning component and coupled keys."""
+    samples = defaultdict(dict)
+    for row in aggregate_simulation_rows(rows):
+        identity = tuple(row[name] for name in IDENTITY[:3])
+        samples[identity][row["component_name"]] = row
+    for sample in samples.values():
+        for row in sample.values():
+            row["chunk"] = sample["coupled"]["chunk"]
+    return samples
 
 
 def append_table(

@@ -41,6 +41,9 @@ def runtime_scripts(workspace: Path, output: Path, case: str) -> Path:
              "final_report_as3.sh", "final_report_as4.sh"]
     for name in names:
         body = resource_path("scripts", name).read_text(encoding="utf8")
+        if name.startswith(("load_balance_launch_", "final_report_")):
+            shared = resource_path("scripts", "autosubmit_job.sh").read_text(encoding="utf8")
+            body = body.replace('source "${ROOTDIR}/auto_lb_workflow/scripts/autosubmit_job.sh"', shared.rstrip())
         body = body.replace('AUTOLBWORKFLOWDIR="${ROOTDIR}/auto_lb_workflow"',
                             "AUTOLBWORKFLOWDIR=" + shlex.quote(str(workspace)))
         body = body.replace("${AUTOLBWORKFLOWDIR}/out", "${AUTOLB_OUTPUT_DIR}")
@@ -49,7 +52,7 @@ def runtime_scripts(workspace: Path, output: Path, case: str) -> Path:
         body = body.replace("src.", PACKAGE + ".")
         legacy_lucia = 'python "${AUTOLBWORKFLOWDIR}/deps/lucia-lite/lucia_lite_v2.py"'
         body = body.replace(legacy_lucia, shlex.join(lucia_command()))
-        if name.startswith("load_balance_launch_"):
+        if name.startswith(("load_balance_launch_", "final_report_")):
             body = body.replace('--rootdir "${ROOTDIR}"', '--rootdir "${ROOTDIR}" --workspace ' + shlex.quote(str(workspace)) + " --output-dir " + shlex.quote(str(output)))
         if PACKAGE == "src":
             source = str(Path(__file__).resolve().parent.parent)

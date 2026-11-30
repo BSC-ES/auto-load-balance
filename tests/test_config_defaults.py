@@ -41,7 +41,7 @@ def test_shipped_profiles_expose_objective_and_have_validated_defaults(tmp_path,
     assert config.balancing.optimizer_samples == 15000
     assert config.balancing.optimizer_random_seed == 42
     assert config.env.modules == ""
-    assert config.dev.toy_model is False
+    assert "dev" not in config.model_dump()
     if case == "ece4-scriptengine":
         assert config.scriptengine.output_local == ".out"
         assert config.scriptengine.output_remote == ".out"

@@ -40,5 +40,5 @@ autolb = "src"
   "config/*.yml", "scripts/sim_autolb.tmpl.sh", "scripts/load_environment.sh",
   "scripts/post_lucia_as3.sh", "scripts/post_lucia_as4.sh",
   "scripts/load_balance_launch_as3.sh", "scripts/load_balance_launch_as4.sh",
-  "scripts/final_report_as3.sh", "scripts/final_report_as4.sh",
+  "scripts/final_report_as3.sh", "scripts/final_report_as4.sh", "scripts/autosubmit_job.sh",
 ]

@@ -97,30 +97,10 @@ Before the final fit, AutoLB identifies residual outliers. It can also exclude a
 
 At each balancing iteration, AutoLB combines measured observations, fitted component models, and the backend packing rules to generate the next layouts. The active candidate generator produces three kinds of proposals:
 
-```text
-measured balancing rows
-        ↓
-  ┌───────────────┬──────────────────┬──────────────┐
-  │ balance        │ local refinement  │ global       │
-  │ transfer       │                  │ search       │
-  └───────────────┴──────────────────┴──────────────┘
-        ↓
-backend packing, predicted scoring, spacing and selection
-        ↓
-model simulations
-```
-
-The strategies are combined before final candidate selection. A refinement proposal is not automatically preferred over a global-search proposal; all valid packed proposals are scored with the same predicted TTS/ETS policy.
-
-The activation criteria are:
-
-| Strategy | Activated when | Decision basis |
-| --- | --- | --- |
-| `global_search` | Every balancing iteration | Fitted models and the full physically packable rank domain. |
-| `local_refinement` | Complete balancing measurements exist and the best measured balancing layout is below `balance_target_sypd_ratio` | Measured component SYPD identifies the bottleneck and donor. |
-| `balance_transfer` | The `local_refinement` condition applies, the case is EC-Earth 4, and there are exactly two balanced components | Same-node/resource-preserving transfers are evaluated with fitted models. |
-
-In a fresh workflow, the first balancing iteration normally has only `global_search` proposals because no balancing layout has been measured yet. In later iterations, refinement proposals are added when their conditions are met. `balance_weight` changes candidate scoring but does not enable or disable a strategy; `local_refinement_steps` controls the second transfer size once local refinement is active.
+Fitter proposes only global-search candidates. With direct ScriptEngine's
+default policy, the first balancing round uses Fitter on scalability data.
+Subsequent rounds use measured transfers instead of fitting. Autosubmit and
+`refinement: fit` continue to use Fitter in each round.
 
 ### Global search
 
@@ -132,35 +112,23 @@ For each rank map, AutoLB predicts:
 - coupled SYPD from that elapsed time, and CHSY as `balanced_cores × 24 / coupled_SYPD`;
 - component balance as `min(useful component SYPD) / max(useful component SYPD)`.
 
-It ranks the sampled maps with the predicted coupled TTS/ETS score and keeps rank-distinct maps. Useful-rate balance does not override this ordering with the default predictor. The historical `ideal_bottleneck` option restores minimum-component SYPD, summed exponential CHSY and balance-target priority. If historical-layout and packing filters leave too few candidates, selection expands its deterministic ranked window until it finds enough candidates or exhausts the complete sample budget. `optimizer_samples` is the number of internal allocations evaluated; it is not the number of submitted simulations.
+It ranks the sampled maps with the predicted coupled TTS/ETS score and keeps rank-distinct maps. Useful-rate balance does not override this ordering with the default predictor. The historical `ideal_bottleneck` option restores minimum-component SYPD, summed exponential CHSY and balance-target priority. If historical-layout and packing filters leave too few candidates, selection widens its window over the same ranked sample pool until it finds enough candidates or exhausts the budget. `optimizer_samples` is the number of internal allocations evaluated; it is not the number of submitted simulations.
 
-### Local refinement
+### Measured resource transfers
 
-Local refinement is a measured-data-driven transfer around the best measured balancing layout. It is attempted only when complete balancing measurements exist and the incumbent's measured component-SYPD balance is below `balance_target_sypd_ratio`.
-
-The procedure is:
-
-1. select the measured balancing layout with the highest current measured objective;
-2. identify the bottleneck component with the lowest measured SYPD and the donor component with the highest measured SYPD;
-3. transfer resources from the donor to the bottleneck;
-4. test transfer sizes `1` and `local_refinement_steps`;
-5. pass the resulting rank maps through the normal packing and spacing filters.
-
-Transfers preserve the resource quantum. For EC-Earth 4, a component rank costs `component_nthreads[component]` cores, with unspecified components using one core. The transfer therefore uses the least common multiple of the component costs: for four OIFS threads and one NEMO thread, one transfer unit adds one OIFS rank and removes four NEMO ranks, or the reverse. EC-Earth 3 uses one core per rank.
-
-`local_refinement_steps` is a second transfer size, not the number of intermediate steps to test. A value of `5` therefore tests one transfer unit and a five-unit transfer. The strategy does not perform an exhaustive line search. Candidates record `strategy: local_refinement` and the measured iteration/member used as `refinement_source`.
-
-### Same-resource balance transfer
-
-The `balance_transfer` strategy is used only for EC-Earth 4 with two balanced components. It starts from the same type of measured incumbent and keeps its node count and idle-core count fixed. It enumerates resource-preserving transfers from the faster component to the bottleneck, validates each packing, and evaluates predicted component balance.
-
-If a trial reaches the configured balance target, the first such trial is the pivot. Otherwise, the trial with the highest predicted balance is the pivot. AutoLB emits the one-unit transfer, a midpoint when available, and the pivot. These candidates record `strategy: balance_transfer`, `balance_step`, `balance_target`, and `fixed_nodes`. This strategy is not used by the EC-Earth 3 raw-MPI adapter.
+Direct ScriptEngine ranks previously measured layouts by the measured objective.
+For each anchor, it tries proportional core transfers from the component with
+the shortest useful time to the one with the longest. Transfers preserve the
+node and core counts and leave other components unchanged. The method does not
+fit or predict; it evaluates only novel feasible layouts. If fewer candidates
+than requested are available, it uses those; if none remain, it reports the best
+measured layout and ends the search.
 
 ### Backend packing and candidate selection
 
 Rank maps are converted to backend-specific allocations before they are scored again:
 
-- **EC-Earth 4:** ordinary global-search and local-refinement maps receive a minimum feasible node packing, then remaining usable cores are filled proportionally between OIFS and NEMO. A `balance_transfer` map keeps the incumbent node count fixed.
+- **EC-Earth 4:** global-search maps receive a minimum feasible node packing, then remaining usable cores are filled proportionally between balanced components.
 - **EC-Earth 3:** the raw-MPI adapter derives a whole-node request after adding `fixed_processes`; it does not create ScriptEngine taskset groups.
 
 Packing failures, rank upper bounds, duplicate packed layouts, historical layouts, and layouts closer than `minimum_candidate_rank_distance` are rejected. The remaining candidates are ordered by predicted coupled score. The default coupling-aware predictor does not give priority to useful-rate balance targets; that priority is retained only by the historical predictor. AutoLB writes the selected `balancing.members` proposals and their strategy metadata to `candidates_<N>.yml` and the audit file.

@@ -27,7 +27,7 @@ python scripts/generate_autosubmit_workflow.py \
 - Without `--write`, it writes the generated artifacts to the output directory but does not replace `conf/jobs_<EXPID>.yml`.
 - `--write` atomically replaces that Autosubmit job file.
 
-`scripts/create_lb_jobs_mn5.py` and `scripts/create_scalability_jobs_mn5.py` are compatibility entry points to this generator. Prefer the command above.
+The former `create_lb_jobs_mn5.py` and `create_scalability_jobs_mn5.py` aliases were removed. Use the generator command above.
 
 ### Autosubmit 3 graph generator
 

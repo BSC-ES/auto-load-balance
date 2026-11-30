@@ -375,8 +375,18 @@ class ScriptEngineOrchestrator:
             result = self.preflight()
             self._transition(state, job["id"], "completed", preflight=result)
         elif job["kind"] == "load_balance":
-            _generate_candidates(self.root, self.config, int(job["iteration"]), self.state_dir, self.dataset)
-            _update_balancing_jobs(state, int(job["iteration"]), self.state_dir, self._layout())
+            iteration = int(job["iteration"])
+            candidates = _generate_candidates(self.root, self.config, iteration, self.state_dir, self.dataset)
+            _update_balancing_jobs(state, iteration, self.state_dir, self._layout())
+            if iteration > 1 and self.config.balancing.refinement == "measured_transfer":
+                for pending in state["jobs"].values():
+                    if pending["status"] != "waiting":
+                        continue
+                    round_number = pending.get("iteration", 0)
+                    balancing = pending.get("phase") == "balancing" or pending["kind"] == "load_balance"
+                    if balancing and ((round_number == iteration and pending["member"] > len(candidates))
+                                      or (round_number > iteration and not candidates)):
+                        self._transition(state, pending["id"], "cancelled", skip_reason="no feasible novel transfer")
             self._transition(state, job["id"], "completed")
         elif job["kind"] == "final_report":
             report = self.state_dir / "final_report.yml"

@@ -4,7 +4,6 @@ import pytest
 
 import src.balancers.function_fit as candidate_module
 from src.cli.run_load_balancer_autosubmit import (
-    balance_transfer_candidates,
     component_sypd_balance,
     measured_component_balance,
     measured_objective,
@@ -62,8 +61,9 @@ def test_useful_balance_does_not_override_coupled_objective(monkeypatch, model, 
         (0.8, {"nodes": 5, "oifs": 1, "nemo": 1}),
         (0.7, {"nodes": 5, "oifs": 2, "nemo": 2}),
     ]
-    monkeypatch.setattr(candidate_module, "ranked_candidates", lambda *args, **kwargs: ranked)
-    selected = candidate_module.select_candidates(config, models, [], set(), case="balancer")
+    monkeypatch.setattr(candidate_module, "candidate_ranks", lambda *args, **kwargs: [{}])
+    monkeypatch.setattr(candidate_module, "_rank_packed_window", lambda *args: ranked)
+    selected = candidate_module.select_candidates(config, models, [], case="balancer")
     assert (selected[0]["oifs"], selected[0]["nemo"]) == expected
     assert selected[0]["balance_target_met"] == (model == "ideal_bottleneck")
 
@@ -118,31 +118,3 @@ def test_single_oifs_diagnostics_render(tmp_path):
         output_dir=tmp_path, candidate_dir=tmp_path,
     )
     assert "OIFS 80" in (tmp_path / "diagnostics_1.svg").read_text(encoding="utf8")
-
-
-def test_balance_transfer_keeps_the_same_packing_budget(tmp_path):
-    config = ConfigManager.load_config(ROOT / "config" / "ecearth4-scriptengine.yml", case="ece4-scriptengine")
-    ranks = {"oifs": 104, "nemo": 133}
-    packing = build_packing(config, 5, ranks)
-    packing_path = tmp_path / "incumbent.yml"
-    write_packing(packing_path, packing)
-    rows = []
-    for component, nproc, sypd in (("oifs", 104, 20.685), ("nemo", 133, 49.134), ("coupled", 237, 20.649)):
-        rows.append({
-            "phase": "balancing", "iteration": "2", "member": "1", "chunk": "1",
-            "component_name": component, "nproc": str(nproc), "sypd": str(sypd),
-            "chsy": "600", "exec_time": "333", "packing": str(packing_path),
-        })
-    models = {
-        "oifs": ((0.285568897922316, 0.9965816126614704, 1e-5), (331.7478601329501, 0.0037635303067272054)),
-        "nemo": ((0.40458964572629447, 0.9993503169026878, 4.535271182707305e-08), (59.90862973721249, 0.0005663173456738514)),
-    }
-    candidates = balance_transfer_candidates(config, rows, models, set(), "balancer")
-    assert candidates
-    target = max(candidates, key=lambda candidate: candidate["balance_step"])
-    assert target["oifs"] > ranks["oifs"]
-    assert target["nemo"] < ranks["nemo"]
-    assert "allow_balance_extrapolation" not in target
-    target_packing = build_packing(config, 5, {name: target[name] for name in ranks})
-    assert target_packing.idle_cores == packing.idle_cores
-    assert 4 * target["oifs"] + target["nemo"] == 4 * ranks["oifs"] + ranks["nemo"]

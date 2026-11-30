@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
 from pathlib import Path
-from statistics import fmean
 
 import yaml
 
 from ..config.config_manager import ConfigManager
 from ..config.cases import CASE_NAMES, resolve_case
 from ..metrics.prediction_validation import validate_predictions
-from ..metrics.edp import EDP_POLICY, EDP_UNIT, aggregate_edp, edp_value
+from ..metrics.dataset import aggregate_simulation_rows
+from ..metrics.edp import EDP_POLICY, EDP_UNIT, edp_value
 from ..metrics.validation import read_measurements
 from ..balancers.pipeline import analyze_measurements
 from ..plotters.function_fit import write_diagnostics
@@ -59,7 +58,6 @@ def prediction_quality_entry(candidate_data: dict, validation: dict, config) -> 
         "search": {
             "optimizer_samples": config.balancing.optimizer_samples,
             "optimizer_random_seed": config.balancing.optimizer_random_seed,
-            "local_refinement_steps": config.balancing.local_refinement_steps,
             "minimum_candidate_rank_distance": config.balancing.minimum_candidate_rank_distance,
             "candidate_strategies": [candidate.get("strategy", "global_search") for candidate in candidate_data["candidates"]],
         },
@@ -97,24 +95,6 @@ def prediction_quality_footnote(entries: list[dict]) -> str | None:
         "final selection uses measured results. "
         + " · ".join(parts)
     )
-
-
-def aggregate_simulation_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
-    """Average metric chunks while preserving one real chunk identity for diagnostics."""
-    grouped: dict[tuple[str, str, str, str], list[dict[str, str]]] = defaultdict(list)
-    for row in rows:
-        grouped[(row["phase"], row["iteration"], row["member"], row["component_name"].lower())].append(row)
-    aggregated = []
-    for group in grouped.values():
-        row = dict(group[0])
-        for metric in ("sypd", "chsy", "cpl_cost"):
-            values = [float(item[metric]) for item in group if item.get(metric) not in (None, "")]
-            if values:
-                row[metric] = str(float(fmean(values)))
-        if row["component_name"].lower() == "coupled":
-            row.update(aggregate_edp(group))
-        aggregated.append(row)
-    return aggregated
 
 
 def saved_scalability_fit(artifact_dir, rows):
@@ -186,7 +166,7 @@ def main() -> None:
     else:
         analysis = analyze_measurements(config, rows, spec.name, propose=False)
         models, excluded = analysis.models, analysis.excluded
-    final_iteration = max(int(row["iteration"]) for row in coupled if row["phase"] == "balancing")
+    final_iteration = max((int(row["iteration"]) for row in coupled if row["phase"] == "balancing"), default=1)
     candidates = []
     for member in sorted({int(row["member"]) for row in coupled if row["phase"] == "balancing" and int(row["iteration"]) == final_iteration}):
         candidates.append({

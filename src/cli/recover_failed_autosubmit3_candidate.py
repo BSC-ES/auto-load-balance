@@ -68,14 +68,14 @@ def main() -> None:
     infeasible = {(int(item["nodes"]), int(item["oifs"]), int(item["nemo"])) for item in registry["layouts"]}
     rows = read_measurements(output_dir / "measurements.csv", config.components.balanced)
     analysis = analyze_measurements(config, rows, spec.name, propose=False)
-    models, excluded = analysis.models, analysis.excluded
+    models = analysis.models
     used = {key(candidate) for index, candidate in enumerate(candidates) if index != args.member - 1}
     replacement = None
     if config.balancing.method == "min_max":
         from ..balancers.min_max import select_candidates
         alternatives = [(None, candidate) for candidate in select_candidates(config, rows, args.case, infeasible | used)]
     else:
-        alternatives = ranked_candidates(config, models, rows, excluded, args.case)
+        alternatives = ranked_candidates(config, models, rows, args.case)
     for score, candidate in alternatives:
         candidate_key = (candidate["nodes"], candidate["oifs"], candidate["nemo"])
         if candidate_key not in infeasible and candidate_key not in used:

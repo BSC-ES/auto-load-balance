@@ -71,7 +71,7 @@ def analyze_measurements(config, rows, case, *, infeasible=None, residual_filter
         if case == "balancer":
             candidates, search = propose_candidates(config, models, rows, excluded, case)
         else:
-            candidates = select_candidates(config, models, rows, excluded, infeasible, case)
+            candidates = select_candidates(config, models, rows, infeasible, case)
             search = {"method": "seeded_random_search", "optimality": "heuristic; no global optimum guarantee"}
     return Analysis(models, excluded, candidates, search, status, bounds)
 
@@ -92,7 +92,7 @@ def propose_candidates(config, models, rows, excluded, case):
     domains = [range(bounds[name][0] + bounds[name][0] % 2, bounds[name][1] + 1, 2) for name in components]
     grid_size = math.prod(len(domain) for domain in domains)
     if grid_size > EXHAUSTIVE_GRID_LIMIT:
-        candidates = select_candidates(config, models, rows, excluded, case=case)
+        candidates = select_candidates(config, models, rows, case=case)
         return candidates, {"method": "seeded_random_search", "rank_grid_size": grid_size,
                             "optimality": "heuristic; no global optimum guarantee"}
     packed = []

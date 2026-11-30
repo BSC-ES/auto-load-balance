@@ -88,7 +88,7 @@ If a simulation has several chunks, `measurements.csv` retains one row per chunk
 | --- | --- |
 | `packings/*.yml` | Nodes, ScriptEngine taskset `groups` where applicable, per-component `ranks`, `cores`, `idle_cores`, `processors`, and `allocated_cores`. |
 | `final_load_distribution.yml` | Only the selected packing's `nodes` and taskset groups; use this as the concise EC-Earth 4 allocation record. |
-| `candidates_<N>.yml` | Members selected for validation in balancing iteration `N`: strategy (`global_search`, `local_refinement`, or `balance_transfer`), final packed rank map, nodes, packing path, predicted metrics, predicted score, predicted component balance, and refinement provenance when present. |
+| `candidates_<N>.yml` | Members selected for validation in balancing iteration `N`: strategy (such as `global_search`, `balance_transfer`, or `min_max`; archived results may contain `local_refinement`), final packed rank map, nodes, packing path, predicted metrics, predicted score, predicted component balance, and refinement provenance when present. |
 | `lb_audit_<N>.yml` | Candidate-generation record. Autosubmit output includes fit parameters, excluded outliers, candidate details, and the generated job file; direct ScriptEngine output records case, sample count, exclusions, and candidate count. |
 | `prediction_validation_<N>.yml` | For every candidate and component, predicted and measured SYPD/CHSY/coupling cost, absolute and relative error, plus metric MAPE and member-rank comparison when enough measurements exist. |
 | `diagnostics_<N>.png` / `.svg` | Component fit curves, measured points, proposed candidates, random-search Pareto view, allocation view, and measured workflow dashboard. |

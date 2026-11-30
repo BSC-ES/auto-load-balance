@@ -58,32 +58,23 @@ def test_raw_allocation_accounts_for_hardcoded_runoff_process():
     assert allocation["idle_cores"] == 0
 
 
-def test_case_entrypoints_select_the_matching_profile():
-    for name, profile in (
-        ("load_balance_launch_as4.sh", "ecearth4-as4"),
-        ("post_lucia_as4.sh", "ecearth4-as4"),
-        ("final_report_as4.sh", "ecearth4-as4"),
-        ("load_balance_launch_as3.sh", "ecearth3-as3"),
-        ("post_lucia_as3.sh", "ecearth3-as3"),
-        ("final_report_as3.sh", "ecearth3-as3"),
-    ):
-        text = (ROOT / "scripts" / name).read_text()
-        assert f"config/{profile}.yml" in text
-        assert f"--case {profile.replace('ecearth', 'ece').replace('-autosubmit3', '-as3').replace('-autosubmit4', '-as4')}" in text
-        if name.endswith("_as4.sh"):
-            assert "out/autosubmit/config.yml" in text
-        else:
-            assert "out/as3/config.yml" in text
-        assert '--config "${CONFIG_PATH}"' in text
+@pytest.mark.parametrize(("version", "directory"), [(3, "as3"), (4, "autosubmit")])
+def test_case_entrypoints_select_the_matching_profile(version, directory):
+    case = f"ece{version}-as{version}"
+    profile = f"ecearth{version}-as{version}"
+    for name in ("load_balance_launch", "final_report"):
+        wrapper = (ROOT / "scripts" / f"{name}_as{version}.sh").read_text()
+        assert f"AUTOLB_CASE={case}" in wrapper
+        assert f"AUTOLB_PROFILE={profile}" in wrapper
+        assert f"AUTOLB_CONFIG_DIR={directory}" in wrapper
+        assert "/scripts/autosubmit_job.sh" in wrapper
+    post = (ROOT / "scripts" / f"post_lucia_as{version}.sh").read_text()
+    assert f"config/{profile}.yml" in post and f"--case {case}" in post
 
 
 def test_as4_candidate_keeps_scriptengine_packing():
     config = ConfigManager.load_config(AS4_CONFIG_PATH)
-    models = {
-        "oifs": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
-        "nemo": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
-    }
-    packed = pack_rank_candidates(config, models, [{"oifs": 202, "nemo": 152}])
+    packed = pack_rank_candidates(config, [{"oifs": 202, "nemo": 152}])
     assert len(packed) == 1
     candidate = packed[0]
     assert candidate["nodes"] == 9
@@ -99,17 +90,12 @@ def test_as4_candidate_keeps_scriptengine_packing():
 
 def test_as3_candidate_uses_raw_ranks_and_whole_nodes():
     config = ConfigManager.load_config(AS3_CONFIG_PATH)
-    models = {
-        "oifs": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
-        "nemo": ((100.0, 0.9, 1e-5), (1.0, 1e-4)),
-    }
-    packed = pack_rank_candidates(config, models, [{"oifs": 448, "nemo": 438}], "ece3-as3")
+    packed = pack_rank_candidates(config, [{"oifs": 448, "nemo": 438}], "ece3-as3")
     assert packed == [{
         "nodes": 9,
         "oifs": 448,
         "nemo": 438,
         "strategy": "global_search",
-        "refinement_source": None,
     }]
 
 

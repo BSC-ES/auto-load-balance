@@ -119,12 +119,10 @@ components or merge in auxiliary ranks from a preset.
 | `balancing.ets` | `auto` → `1 - tts` | Derived core-hour-efficiency weight. A conflicting explicit value is rejected. |
 | `balancing.optimizer_samples` | `15000` | Internal search evaluations, not HPC simulations. |
 | `balancing.optimizer_random_seed` | `42` | Reproducible search seed. |
-| `balancing.local_refinement_steps` | `5` | Second transfer size tested in refinement, alongside size `1`. |
 | `balancing.minimum_candidate_rank_distance` | `0.05` | Relative rank separation from historical/selected layouts. |
 | `balancing.balance_weight` | `0.0` | Additional balance preference; positive values also enforce target eligibility when possible. |
 | `balancing.balance_target_sypd_ratio` | `0.9` | Useful-rate ratio diagnostic and local-transfer guidance; not a candidate priority with the default predictor. |
 | `env.modules` | empty string | Explicit optional site modules; direct ScriptEngine does not use this field. |
-| `dev.toy_model` | `false` | Legacy compatibility field; it does not enable a supported toy workflow. |
 
 Work-size defaults are shared by every mode: five scalability layouts, three
 balancing candidates per round and two rounds. AS3 now also defaults to five
@@ -294,7 +292,6 @@ balancing:
   ets: auto
   optimizer_samples: 15000
   optimizer_random_seed: 42
-  local_refinement_steps: 5       # optional; default shown
   minimum_candidate_rank_distance: 0.05
   balance_weight: 0.0
   balance_target_sypd_ratio: 0.9
@@ -377,7 +374,6 @@ naive method has no optimality guarantee and may converge slowly.
 | `method` | `function_fit` or `min_max`; default `function_fit` | Choose fitted search or two-component coupling-wait transfers. |
 | `optimizer_samples` | positive integer | Number of internal random rank allocations evaluated in the model search. It does **not** submit this many simulations. |
 | `optimizer_random_seed` | integer | Seed for deterministic random sampling. Keep it fixed when comparing repeated searches. |
-| `local_refinement_steps` | optional positive integer; default `5` | Second transfer size tested by local refinement. The active path tests transfer sizes `1` and this value; it does not test every intermediate size. |
 | `minimum_candidate_rank_distance` | number in `[0, 1]`; default `0.05` | Minimum relative rank separation from historical and already selected layouts. It avoids remeasuring identical or near-identical rank layouts. |
 
 The global search spans the full physically packable rank domain implied by `max_nodes`, node capacity, and fixed allocations; observed ranks do not narrow that domain. Packing remains the final feasibility check.
@@ -401,11 +397,9 @@ Activate a Python environment containing AutoLB and Lucia Lite dependencies befo
 
 Direct ScriptEngine ignores `env.modules` and uses `scriptengine.conda_prefix` on the remote host; the local AutoLB process needs its own prepared Python environment. See [Development and portability](development.md#runtime-dependencies).
 
-### `dev.toy_model`
-
-**Type:** boolean; default `false`.
-
-Keep `false` for EC-Earth workflows. Supported post-processing invokes Lucia with `--toy_model false`; changing this field does not enable a toy-model workflow.
+Older profiles may still contain `dev.toy_model` or
+`balancing.local_refinement_steps`. These settings are ignored; remove them
+when updating the profile. Lucia continues to use its normal post-processing mode.
 
 ### `balancing.refinement`
 
