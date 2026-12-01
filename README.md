@@ -10,14 +10,11 @@ AutoLB is intended for EC-Earth scientists and HPC practitioners who want to red
 
 ## What AutoLB does
 
-1. Runs a configured scalability study.
-2. Uses Lucia Lite to derive SYPD, CHSY, and coupling-cost measurements.
-3. Fits component performance models and searches physically packable layouts.
-4. Runs selected candidate layouts on the real model.
-5. Repeats validation for the configured number of balancing iterations.
-6. Selects the final recommendation from measured coupled simulations only.
+1. **Measure scalability.** Run the model at several node counts and use Lucia Lite to measure throughput (SYPD) and core-hour cost (CHSY).
+2. **Propose and test layouts.** Fitter uses those measurements to predict performance and select feasible candidates for the first balancing round.
+3. **Refine and recommend.** By default, direct ScriptEngine uses measured useful times in later rounds to transfer cores from the faster component to the slower one without changing the node count or making new predictions. The final recommendation uses only measured results, weighted by the configured TTS/ETS preference.
 
-Predictions guide which layouts to test; they never become the final winner by themselves.
+Autosubmit runs Fitter's global search in each balancing round by default. To do the same with direct ScriptEngine, set `balancing.refinement: fit`.
 
 ## Coupling-aware performance prediction
 
