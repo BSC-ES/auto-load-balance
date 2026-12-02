@@ -1,6 +1,6 @@
 # Reference
 
-Commands and file details for running and inspecting AutoLB are listed here. See the [running guides](index.md#choose-an-execution-mode) for procedures.
+Commands and file details for running and inspecting AutoLB are listed here. See the [running guides](getting-started.md#choose-an-execution-mode) for procedures.
 
 ## Primary commands
 

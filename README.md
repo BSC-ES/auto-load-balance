@@ -37,8 +37,7 @@ AutoLB build with local ScriptEngine support; the Slurm profile works with `main
 
 ## Documentation
 
-[User guide](docs/index.md) · [Methodology](docs/methodology.md) ·
-[Understanding results](docs/results.md)
+[Documentation](docs/index.md) · [Quickstart without HPC](docs/quickstart.md)
 
 ## License
 

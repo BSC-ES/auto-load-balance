@@ -460,4 +460,4 @@ scriptengine:
 4. Inspect generated `packings/*.yml`: `allocated_cores` must equal `nodes × cores_per_node` for packing-based cases.
 5. Keep the profile with the result. Candidate output and direct state include provenance; the profile records the allocation contract.
 
-For operational commands, see the [mode-specific running guides](index.md#choose-an-execution-mode).
+For operational commands, see the [mode-specific running guides](getting-started.md#choose-an-execution-mode).

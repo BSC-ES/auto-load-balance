@@ -1,4 +1,15 @@
-# Development and portability
+# Developer Guide
+
+The CLI selects an integration; the shared optimizer proposes rank layouts;
+the execution adapter runs or materializes them; Lucia Lite measurements feed
+validation and the measured recommendation. Start with the shared services
+below, then use the integration contract for a new model or execution mode.
+
+```{toctree}
+:maxdepth: 1
+
+integrations
+```
 
 ## Runtime dependencies
 
@@ -46,11 +57,9 @@ The historical `min_max` rule is restored as a simple shared proposal function,
 not the obsolete mutable orchestrator class. Other unsupported legacy
 balancer/orchestrator classes and experimental fitting scripts are retired. They had no callers in maintained execution modes.
 
-For the default `function_fit`, search behavior is deliberately unchanged: production adapters retain their
-seeded search and proportional packing; standalone retains its support/flat-fit
-safeguards and exhaustive small-domain search. Model families, score
-normalization and objective weighting are not redesigned. Winners remain
-measured-only and EDP remains reporting-only.
+Keep candidate generation separate from measured selection. Changes to fitting,
+scoring or packing must not make an unmeasured candidate eligible for the final
+recommendation. See [Methodology](methodology.md) for mode-specific policies.
 
 One analysis owns its packing/bounds memoization scope. Keys include the
 resource configuration; successes and infeasibility are reused without leaking
@@ -80,6 +89,19 @@ submission reply stays `submitting` until receipt/Slurm reconciliation succeeds.
 Interrupted local tasks are replayed through the idempotent processing pipeline.
 Status and graph inspection read local snapshots without SSH. Resume still
 checks scientific/profile input compatibility.
+
+## Build the documentation
+
+From the repository root, install the same dependencies as Read the Docs and
+build HTML with warnings treated as errors:
+
+```bash
+python -m pip install -r docs/requirements.txt
+sphinx-build -b html -W docs /tmp/autolb-docs
+```
+
+Open `/tmp/autolb-docs/index.html`. Keep examples in the User Guide, parameter
+definitions in Configuration, and scientific assumptions in Methodology.
 
 ## Validation
 

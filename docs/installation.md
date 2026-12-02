@@ -3,19 +3,10 @@
 AutoLB can be installed without cloning its source. The application and bundled
 templates are read-only; each study owns its configuration and outputs.
 
-## Release status
+## Install AutoLB
 
-The current distribution is **0.2.0**, the locally tested workspace-based version.
-It is not yet published on PyPI or conda-forge. AutoLB's project licence must be
-approved before public redistribution. Lucia Lite retains its existing
-GPL-3.0-or-later licence. Package names and channel publication need maintainer
-approval; the commands below do not imply a public release.
-
-Git tag `v0.1.0` identifies Sergi Palomas’ original Master’s-thesis
-implementation, formerly tagged `v1.0.0`. Tag `v0.2.0` identifies the current
-implementation with installable packages and workspaces.
-
-## Install version 0.2.0
+AutoLB is not published on PyPI or conda-forge. Use the [source installation
+in Quickstart](quickstart.md#install-autolb) or install locally built wheels.
 
 With both built wheels in a local directory:
 

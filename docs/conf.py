@@ -6,8 +6,5 @@ myst_enable_extensions = ["dollarmath"]
 myst_heading_anchors = 4
 exclude_patterns = ["_build"]
 
-html_theme = "pydata_sphinx_theme"
+html_theme = "sphinx_rtd_theme"
 html_title = "AutoLB"
-html_theme_options = {
-    "github_url": "https://github.com/BSC-ES/auto-load-balance",
-}
