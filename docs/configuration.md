@@ -304,7 +304,7 @@ balancing:
 | `members` | positive integer | Candidate layouts measured in each balancing iteration. It directly controls model work. |
 | `iterations` | positive integer | Number of balancing cycles after the scalability study. It directly controls model work. |
 
-The total layout count is `scalability.members + balancing.members × balancing.iterations`. See [Getting started](getting-started.md#understand-the-amount-of-work).
+The total layout count is `scalability.members + balancing.members × balancing.iterations`. See [User Guide](user-guide.md#choose-an-execution-mode).
 
 ### Objective: `tts` and `ets`
 
@@ -395,7 +395,7 @@ Candidate proposals are ordered to try predicted layouts meeting the target firs
 
 Activate a Python environment containing AutoLB and Lucia Lite dependencies before running their jobs. Autosubmit loads this list only when it is non-empty; retain site-specific module names when needed. The environment loader itself needs Python and PyYAML. ESMValTool and NCO are not required.
 
-Direct ScriptEngine ignores `env.modules` and uses `scriptengine.conda_prefix` on the remote host; the local AutoLB process needs its own prepared Python environment. See [Development and portability](development.md#runtime-dependencies).
+Direct ScriptEngine ignores `env.modules` and uses `scriptengine.conda_prefix` on the remote host; the local AutoLB process needs its own prepared Python environment. See [User Guide](user-guide.md#install-autolb).
 
 Older profiles may still contain `dev.toy_model` or
 `balancing.local_refinement_steps`. These settings are ignored; remove them
@@ -406,7 +406,7 @@ when updating the profile. Lucia continues to use its normal post-processing mod
 For direct ScriptEngine with `function_fit`, the default is `measured_transfer`:
 fit the scalability data for the first balancing round, then propose fixed-resource
 transfers using measured useful times. Set `fit` to run Fitter in every round.
-See the [ScriptEngine workflow](running/ece4-scriptengine.md#run-the-workflow).
+See the [ScriptEngine workflow](user-guide.md#direct-scriptengine).
 
 ## Direct ScriptEngine settings
 
@@ -460,4 +460,4 @@ scriptengine:
 4. Inspect generated `packings/*.yml`: `allocated_cores` must equal `nodes × cores_per_node` for packing-based cases.
 5. Keep the profile with the result. Candidate output and direct state include provenance; the profile records the allocation contract.
 
-For operational commands, see the [mode-specific running guides](getting-started.md#choose-an-execution-mode).
+For operational commands, see the [mode-specific running guides](user-guide.md#choose-an-execution-mode).

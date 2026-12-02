@@ -1,6 +1,6 @@
 # Reference
 
-Commands and file details for running and inspecting AutoLB are listed here. See the [running guides](getting-started.md#choose-an-execution-mode) for procedures.
+Commands and file details for running and inspecting AutoLB are listed here. See the [running guides](user-guide.md#choose-an-execution-mode) for procedures.
 
 ## Primary commands
 
@@ -11,7 +11,7 @@ python -m src.cli.list_integrations
 python -m src.cli.list_integrations --json
 ```
 
-The discovered modules and their combined workflow/model assumptions are described in [Adding an integration](integrations.md).
+The discovered modules and their combined workflow/model assumptions are described in [Adding an integration](developer-guide.md#add-an-integration).
 
 ### Autosubmit 4 graph generator
 
@@ -159,4 +159,4 @@ For reproducibility, retain:
 
 The standalone balancer writes a SHA-256 digest of the input CSV. The direct ScriptEngine state records a digest of the AutoLB profile and authoritative experiment YAML and refuses a resume when they differ. Autosubmit generators preserve the copied experiment's non-AutoLB SIM attributes while recording the AutoLB-generated graph and packing artifacts.
 
-For detailed schemas and field meanings, see [Results](results.md).
+For detailed schemas and field meanings, see [Understanding results](user-guide.md#understanding-results).

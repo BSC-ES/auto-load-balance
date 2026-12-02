@@ -21,9 +21,9 @@ AutoLB optimizes load balance to improve the performance of coupled Earth System
 
 | Starting point | Guide |
 | --- | --- |
-| EC-Earth 4 with built-in workflow manager | [Direct ScriptEngine](docs/running/ece4-scriptengine.md) |
-| EC-Earth 4 with Autosubmit 4 workflow manager | [Autosubmit 4](docs/running/ece4-as4.md) |
-| EC-Earth 3 with Autosubmit 3 workflow manager | [Autosubmit 3](docs/running/ece3-as3.md) |
+| EC-Earth 4 with built-in workflow manager | [Direct ScriptEngine](docs/user-guide.md#direct-scriptengine) |
+| EC-Earth 4 with Autosubmit 4 workflow manager | [Autosubmit 4](docs/user-guide.md#autosubmit) |
+| EC-Earth 3 with Autosubmit 3 workflow manager | [Autosubmit 3](docs/user-guide.md#autosubmit) |
 
 ### No model yet? Try the Toy Model
 
@@ -31,13 +31,13 @@ The [EC-Earth 4 ToyModel](https://github.com/BSC-ES/ece4-toy-model) lets you run
 AutoLB end to end without compiling EC-Earth. It generates synthetic timelines
 for Lucia Lite from configurable performance curves.
 
-Clone the ToyModel and follow its [quickstart](https://github.com/BSC-ES/ece4-toy-model#quickstart)
+Clone the ToyModel and follow its [quickstart](docs/toy-model.md#run-with-slurm)
 to set up ScriptEngine and choose a profile. The local profile requires an
 AutoLB build with local ScriptEngine support; the Slurm profile works with `main`.
 
 ## Documentation
 
-[Documentation](docs/index.md) · [Quickstart without HPC](docs/quickstart.md)
+[Documentation](https://auto-load-balance.readthedocs.io/en/latest/) · [Quickstart without HPC](https://auto-load-balance.readthedocs.io/en/latest/user-guide.html#quickstart-without-hpc)
 
 ## License
 

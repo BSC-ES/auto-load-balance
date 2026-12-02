@@ -29,8 +29,8 @@ On MN5, AutoLB uses the aggregate EAR batch record, not a sum of overlapping
 job steps. It divides energy and elapsed time by the simulated duration before
 multiplying them. The result covers the accounted allocation, not facility or
 component energy. Missing or unattributable records produce `N/A`.
-Compare only equivalent workloads and accounting boundaries. See the
-[EAR accounting validation](validation/ear-accounting.md).
+Compare only equivalent workloads and accounting boundaries. The aggregate
+record avoids counting overlapping application steps twice.
 
 ## How layouts are proposed
 
@@ -70,12 +70,6 @@ AutoLB recommends a **measured** configuration, including a scalability layout
 if none of the new tests beats it under the chosen objective. It does not
 establish a global optimum, scientific equivalence, or transferability to
 another workload or machine. Use a representative experiment and validate the
-selected layout before production. See [Results](results.md) and the
-[standalone validation](validation/standalone-balancer.md) for worked evidence.
-
-```{toctree}
-:maxdepth: 1
-
-validation/standalone-balancer
-validation/ear-accounting
-```
+selected layout before production. Abrupt scaling regressions or multiple
+peaks can make the fitted curves unreliable; check the reported fit diagnostics
+and compare predictions with new measurements. See [Understanding results](user-guide.md#understanding-results).
