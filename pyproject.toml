@@ -16,7 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "build>=1", "pyflakes>=3"]
-docs = ["mkdocs-material>=9"]
+docs = ["Sphinx>=8,<9", "myst-parser>=4,<5", "pydata-sphinx-theme>=0.16,<0.17"]
 
 [project.scripts]
 autolb = "autolb.cli.app:main"

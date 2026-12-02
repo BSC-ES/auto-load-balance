@@ -6,7 +6,46 @@ AutoLB allocates MPI ranks between concurrently coupled EC-Earth components and 
 Scalability → Measure → Optimize → Validate → Recommend
 ```
 
-Candidate layouts are generated from fitted performance models and then measured. Final selection uses measured coupled simulations.
+AutoLB tests candidate layouts and recommends the best measured configuration.
+Start with the [Quickstart](quickstart.md) to try the standalone balancer without HPC access.
+
+```{toctree}
+:maxdepth: 1
+
+quickstart
+```
+
+```{toctree}
+:caption: User guide
+:maxdepth: 1
+
+installation
+getting-started
+configuration
+running/ece4-scriptengine
+running/ece4-as4
+running/ece3-as3
+running/balancer
+results
+```
+
+```{toctree}
+:caption: Methods and reference
+:maxdepth: 1
+
+methodology
+reference
+validation/ear-accounting
+validation/standalone-balancer
+```
+
+```{toctree}
+:caption: Developer guide
+:maxdepth: 1
+
+integrations
+development
+```
 
 ## Outputs
 

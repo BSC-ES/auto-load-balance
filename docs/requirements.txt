@@ -1,1 +1,3 @@
-mkdocs-material
+Sphinx>=8,<9
+myst-parser>=4,<5
+pydata-sphinx-theme>=0.16,<0.17
