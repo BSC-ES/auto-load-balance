@@ -1,4 +1,4 @@
 [submodule "lucia-lite"]
 	path = deps/lucia-lite
 	url = https://github.com/BSC-ES/lucia-lite.git
-	branch = master
+	branch = main
