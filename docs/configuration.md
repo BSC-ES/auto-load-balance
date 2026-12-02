@@ -114,7 +114,7 @@ components or merge in auxiliary ranks from a preset.
 | `balancing.members` | `3` | Candidate layouts proposed/measured per round. |
 | `balancing.iterations` | `2` | Real validation rounds; changing this changes HPC work. |
 | `balancing.method` | `function_fit` | Candidate generator: `function_fit` or `min_max` (exactly two balanced components). |
-| `balancing.prediction_model` | `coupling_aware` | Shared elapsed-time/SYPD/CHSY prediction with historical normalized coupling floors. `ideal_bottleneck` reproduces the previous predictor and balance priority. Ignored by `min_max`. See the [README prediction section](../README.md#coupling-aware-performance-prediction). |
+| `balancing.prediction_model` | `coupling_aware` | Shared elapsed-time/SYPD/CHSY prediction with historical normalized coupling floors. `ideal_bottleneck` reproduces the previous predictor and balance priority. Ignored by `min_max`. See the [Coupling-aware prediction](methodology.md#coupling-aware-performance-prediction). |
 | `balancing.tts` | `0.5` in every mode and shipped profile | Throughput versus core-hour preference. Exposed in YAML because it changes the results. |
 | `balancing.ets` | `auto` → `1 - tts` | Derived core-hour-efficiency weight. A conflicting explicit value is rejected. |
 | `balancing.optimizer_samples` | `15000` | Internal search evaluations, not HPC simulations. |

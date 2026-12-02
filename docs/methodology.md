@@ -87,11 +87,70 @@ Useful-speed fits guide candidate selection; simulations remain necessary.
 With the default `prediction_model: coupling_aware`, the CHSY exponential is
 retained for residual filtering only. Useful component CHSY is instead
 `component_cores × 24 / useful_SYPD`; coupled CHSY charges all balanced cores
-over one predicted coupled interval. See the [coupling-aware prediction
-section](../README.md#coupling-aware-performance-prediction) for calibration,
+over one predicted coupled interval. See [Coupling-aware performance prediction](#coupling-aware-performance-prediction) for calibration,
 normalized units, missing-timing behavior and limitations.
 
 Before the final fit, AutoLB identifies residual outliers. It can also exclude a scalability sample when every balanced component simultaneously shows a marked SYPD regression and CHSY increase. Exclusions are recorded in the optimization audit.
+
+### Coupling-aware performance prediction
+
+`function_fit` now uses `balancing.prediction_model: coupling_aware` by default,
+shared by Autosubmit 3/4, direct ScriptEngine, and standalone analysis. Component
+**useful-work** rates remain Amdahl+contention fits; they are not coupled model
+throughput. The old `min(component SYPD)` prediction assumed ideal overlap and
+missed recurring coupling delays. Summing independently fitted useful CHSY also
+omitted the cores charged while components wait.
+
+The prediction has three steps:
+
+1. From **previous measurements only**, estimate each component's historical
+   minimum of `waiting_time + interpo_time + sending_time`, normalized to seconds
+   per simulated day. Infer the monitored interval from component useful
+   `exec_time × SYPD × 365 / 86400`, not from the nominal job duration. Excluded
+   fit outliers do not calibrate these floors.
+2. Convert predicted useful SYPD into useful seconds per simulated day, then
+   predict elapsed time as the **maximum of useful time plus that component's
+   overhead floor**. Do not sum component delays or add all historical waiting:
+   observed waiting also includes imbalance, already represented by the maximum.
+3. Derive coupled SYPD and CHSY from that **same elapsed interval**:
+
+   ```text
+   useful_i = 86400 / (365 × useful_SYPD_i)
+   elapsed  = max_i(useful_i + overhead_floor_i)
+   SYPD     = 86400 / (365 × elapsed)
+   CHSY     = sum_i(MPI_ranks_i × threads_i) × 24 / SYPD
+   ```
+
+CHSY covers **balanced component cores only**, matching the current Lucia CSV;
+auxiliary, reserved-idle and full allocation costs are not silently substituted.
+Predicted `cpl_cost` is the core-time-weighted non-useful fraction of this same
+interval, including imbalance. It is neither network bandwidth nor energy.
+Component CHSY is derived from useful speed and cores. Exponential CHSY fits
+remain available for residual/outlier checks, but do not determine the new cost
+prediction. Scoring, candidate files, the random-search cloud and diagnostic
+plots all call the same coupled predictor.
+
+With `balance_weight: 0`, useful-rate equality no longer has priority over the
+coupled TTS/ETS objective. The useful-rate ratio and target flag remain diagnostics. An explicit positive
+`balance_weight` remains an opt-in preference. Final recommendations still come
+**only from measured coupled results**, including the scalability incumbent.
+`min_max` remains fit-free and does not acquire performance predictions.
+
+Candidate records retain the model, normalized floors, calibration sample IDs,
+support counts and core scope. CSVs lacking complete timing use an explicitly
+**uncalibrated zero-overhead limit** (not a measured zero coupling cost); CHSY is
+still consistent with predicted elapsed time. For historical reproduction only,
+`prediction_model: ideal_bottleneck` restores the previous minimum-rate,
+independent-CHSY and useful-balance-priority behavior.
+
+These floors are empirical lower-envelope estimates, not identified physical
+communication constants. They can retain synchronization/imbalance or
+allocation-dependent I/O effects. Linear duration normalization does not establish
+transferability across schedules, coupling frequencies, model configurations or
+platforms. The model form was motivated by retrospective HPC2020 analysis;
+accounting consistency and retrospective error improvements are **not independent
+predictive validation**. Freeze the model and compare saved predictions with new
+coupled runs before claiming better optimization. Missing energy remains N/A.
 
 ## 4. Candidate generation and packing
 

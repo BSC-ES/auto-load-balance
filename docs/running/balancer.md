@@ -34,6 +34,9 @@ feasible transfers. See [Balancing methods](../configuration.md#balancing-method
 
 ## Run
 
+To try this mode without a model or HPC access, use the bundled synthetic
+`docs/quickstart-measurements.csv` as `--dataset`.
+
 From the AutoLB repository root:
 
 ```bash
