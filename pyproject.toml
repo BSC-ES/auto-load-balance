@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "Measured load balancing for coupled Earth system models"
 readme = "README.md"
 requires-python = ">=3.10"
-# Public distribution is blocked until the project license is approved.
+license = "GPL-3.0-only"
 dependencies = [
   "numpy>=1.23", "scipy>=1.9", "PyYAML>=6",
   "pydantic>=2,<3", "matplotlib>=3.6", "lucia-lite>=0.1.0,<0.2",

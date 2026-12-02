@@ -94,7 +94,7 @@ An installable `0.2.0` version now separates application code from study
 workspaces. `autolb init` exports YAML templates offline; users do not need a
 source checkout. See [Installation and workspaces](docs/installation.md) for
 local wheel/conda builds, all four modes and clean-install validation.
-Public PyPI/conda publication is still pending licence approval.
+AutoLB is not currently published to PyPI or conda.
 
 ## Source-checkout quick start
 
@@ -117,7 +117,7 @@ Clone AutoLB into that experiment and initialise its dependencies:
 
 ```bash
 cd /esarchive/autosubmit/$EXPID
-git clone --recurse-submodules https://gitlab.earth.bsc.es/ces/hpc-for-es-team/auto_lb_workflow.git
+git clone --recurse-submodules https://github.com/BSC-ES/auto-load-balance.git auto_lb_workflow
 cd auto_lb_workflow
 ```
 
@@ -228,4 +228,4 @@ The complete user documentation is in [`docs/`](docs/index.md):
 
 ## License
 
-A project-level AutoLB license file is not currently included. The licensing terms must be confirmed before public redistribution or reuse.
+AutoLB is licensed under the [GNU General Public License, version 3](LICENSE).
