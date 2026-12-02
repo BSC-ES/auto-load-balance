@@ -1,4 +1,4 @@
 [submodule "lucia-lite"]
 	path = deps/lucia-lite
-	url = https://gitlab.earth.bsc.es/ces/hpc-for-es-team/lucia-lite.git
+	url = https://github.com/BSC-ES/lucia-lite.git
 	branch = master
