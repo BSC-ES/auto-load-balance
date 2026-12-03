@@ -433,7 +433,7 @@ scriptengine:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `remote_host` | non-empty string | SSH host or configured SSH alias for the HPC system. |
+| `remote_host` | optional non-empty string | SSH host or alias. Omit for local execution. |
 | `remote_user` | optional string | SSH login name. Omit it to use the SSH configuration/default user. |
 | `ssh_known_hosts_file` | optional local path | Additional known-hosts file for strict SSH/SCP host verification. |
 | `conda_prefix` | non-empty path | Remote Conda or micromamba environment containing the `se` executable. |
@@ -451,6 +451,11 @@ scriptengine:
 | `slurm.exclusive` | boolean; default `false` | Request whole-node exclusivity when supported by the target scheduler. Some sites enforce it at the partition level and reject the explicit flag. |
 
 `--initialize` reads the authoritative experiment YAML, creates local state and the workflow graph, and does not submit a model simulation. The direct workflow stores an input digest; after changing the profile or authoritative experiment YAML, use a new `--state` path.
+
+For local execution, omit `remote_host`, `remote_user`, `ssh_known_hosts_file`,
+and `slurm`. Use absolute `project_root` and `conda_prefix` paths and a
+ScriptEngine platform that supports local launch. Remote execution requires
+`remote_host` and `slurm`.
 
 ## Configuration workflow
 

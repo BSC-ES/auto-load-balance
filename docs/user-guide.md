@@ -66,6 +66,13 @@ use `--stop-after SIM_SCALABILITY_1`. For status, add `--status` to the same
 command. Resume with the same workspace and unchanged inputs; use a new state
 for changed inputs. See [Reference](reference.md#direct-scriptengine-options).
 
+### Run locally
+
+For a project with a local ScriptEngine platform, omit SSH and Slurm settings
+and use absolute project and environment paths. The workflow commands are
+unchanged. If completion cannot be confirmed after an interruption, inspect
+the local task log and receipt before retrying. See the [Toy Model example](toy-model.md#run-locally).
+
 ## Autosubmit
 
 Start with a **copy of a working experiment**. AS4 needs its baseline

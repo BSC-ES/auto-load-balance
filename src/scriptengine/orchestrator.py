@@ -24,6 +24,7 @@ from ..balancers.function_fit import prediction_metadata, random_candidate_space
 from .configs import ExperimentLayout, ScriptEngineTask, safe_task_name, task_run_dir, task_runtime_dir, workflow_digest
 from .graph import render_graph
 from .options import ScriptEngineOptions
+from .local_runner import LocalScriptEngineRunner
 from .post import LuciaProcessor
 from .runner import ScriptEngineRunner, SimulationError
 from .remote import RemoteError
@@ -248,7 +249,8 @@ class ScriptEngineOrchestrator:
         self.contract = self.config.scriptengine
         self.options = options or ScriptEngineOptions()
         self._experiment_layout: ExperimentLayout | None = None
-        self.runner = ScriptEngineRunner(self.root, self.config, self.contract, options=self.options)
+        runner_type = ScriptEngineRunner if self.contract.remote_host else LocalScriptEngineRunner
+        self.runner = runner_type(self.root, self.config, self.contract, options=self.options)
         self.dataset = self.state_dir / "measurements.csv"
         self.resolved_path = self.state_dir / "config.resolved.yml"
         self.processor = LuciaProcessor(
@@ -349,7 +351,7 @@ class ScriptEngineOrchestrator:
         if job["status"] in {"submitting", "queued", "running"}:
             submission = self.runner.recover(task, remote_runtime, job.get("job_id"))
             if submission is None:
-                raise SimulationError(f"submission for {task.name} is ambiguous; inspect remote Slurm state before retrying")
+                raise SimulationError(f"submission for {task.name} is ambiguous; inspect the execution receipt and job state before retrying")
         else:
             self.runner.prepare_task(runtime_key, task, self.state_dir / "inputs" / task.name)
             self._transition(state, task.name, "submitting", remote_runtime=remote_runtime, run_dir=task.run_dir)

@@ -32,8 +32,7 @@ AutoLB end to end without compiling EC-Earth. It generates synthetic timelines
 for Lucia Lite from configurable performance curves.
 
 Clone the ToyModel and follow its [quickstart](docs/toy-model.md#run-with-slurm)
-to set up ScriptEngine and choose a profile. The local profile requires an
-AutoLB build with local ScriptEngine support; the Slurm profile works with `main`.
+to set up ScriptEngine and choose local execution or remote Slurm.
 
 ## Documentation
 

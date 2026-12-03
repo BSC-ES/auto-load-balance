@@ -5,6 +5,20 @@ tests the complete AutoLB workflow without compiling or running EC-Earth. It
 uses configurable fictitious curves to generate NetCDF timing traces. AutoLB
 runs the same ScriptEngine workflow and processes the traces with Lucia Lite.
 
+## Run locally
+
+Install AutoLB and follow **Quickstart → Local** in the ToyModel repository.
+Copy `config/ece4-toy-model-local.yml` into the AutoLB checkout and set the
+absolute `project_root` and `conda_prefix` paths.
+
+```bash
+autolb run --case ece4-scriptengine --config ./ece4-toy-model-local.yml --output-dir ./toy-study --initialize
+autolb run --case ece4-scriptengine --config ./ece4-toy-model-local.yml --output-dir ./toy-study
+```
+
+The first command prepares the study without running simulations. The second
+runs ScriptEngine locally, without SSH or Slurm.
+
 ## Run with Slurm
 
 1. [Install AutoLB](user-guide.md#install-autolb).
@@ -19,9 +33,8 @@ autolb run --case ece4-scriptengine --config ./ece4-toy-model-remote.yml --outpu
 autolb run --case ece4-scriptengine --config ./ece4-toy-model-remote.yml --output-dir ./toy-study
 ```
 
-The second command submits jobs. AutoLB `main` requires SSH and Slurm for
-ScriptEngine runs; it does not support the ToyModel's local profile. To try
-AutoLB without HPC access, use the [CSV quickstart](user-guide.md#quickstart-without-hpc).
+The second command submits jobs to Slurm. Use a fresh output directory when
+switching execution profiles.
 
 ## Read the results
 

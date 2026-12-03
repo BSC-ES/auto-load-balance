@@ -155,20 +155,18 @@ def _overlay_payload(
     project_root: str,
 ) -> list[dict[str, Any]]:
     task_id = safe_task_name(f"ALB_{task.name}")
-    slurm_name = task_id[:120]
-    slurm_opts = {
-        "account": contract.slurm.account,
-        "qos": contract.slurm.qos,
-        "time": contract.slurm.wallclock_min,
-        "job-name": slurm_name,
-        "output": f"{slurm_name}.log",
-    }
-    if contract.slurm.partition is not None:
-        slurm_opts["partition"] = contract.slurm.partition
-    if contract.slurm.export is not None:
-        slurm_opts["export"] = contract.slurm.export
-    if contract.slurm.exclusive:
-        slurm_opts["exclusive"] = True
+    slurm = contract.slurm
+    execution = {}
+    if slurm:
+        opts = {"account": slurm.account, "qos": slurm.qos, "time": slurm.wallclock_min,
+                "job-name": task_id[:120], "output": f"{task_id[:120]}.log"}
+        for name in ("partition", "export"):
+            value = getattr(slurm, name)
+            if value is not None:
+                opts[name] = value
+        if slurm.exclusive:
+            opts["exclusive"] = True
+        execution = {"launch": {"method": "slurm-wrapper-taskset"}, "slurm": {"sbatch": {"opts": opts}}}
     return [{
         "base.context": {
             "scratch": project_root,
@@ -183,18 +181,14 @@ def _overlay_payload(
                 "oasis": {"debug_mode": 0, "load_balancing": 1},
             },
             "job": {
-                "launch": {"method": "slurm-wrapper-taskset"},
+                **execution,
                 "resubmit": False,
                 "groups": task.packing.groups,
                 "oifs": {
                     "omp_num_threads": config.threads_for("oifs"),
                     "omp_stacksize": "64M",
                 },
-                "slurm": {
-                    "sbatch": {
-                        "opts": slurm_opts
-                    }
-                },
+
             },
         }
     }]

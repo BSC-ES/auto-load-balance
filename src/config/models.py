@@ -124,7 +124,7 @@ class ScriptEngineConfig(BaseModel):
     """Stable user-facing contract for the direct ScriptEngine adapter."""
     model_config = ConfigDict(extra="forbid")
 
-    remote_host: str = Field(min_length=1)
+    remote_host: str | None = Field(default=None, min_length=1)
     remote_user: str | None = None
     ssh_known_hosts_file: str | None = None
     conda_prefix: str = Field(min_length=1)
@@ -134,7 +134,20 @@ class ScriptEngineConfig(BaseModel):
     output_local: str = Field(default="out", min_length=1)
     output_remote: str = Field(default=".out/autolb", min_length=1)
     runtime_dir: str = Field(default="scripts/runtime", min_length=1)
-    slurm: SlurmExecutionConfig
+    slurm: SlurmExecutionConfig | None = None
+
+    @model_validator(mode="after")
+    def validate_execution(self):
+        from pathlib import Path
+
+        if self.remote_host:
+            if self.slurm is None:
+                raise ValueError("remote ScriptEngine requires slurm settings")
+        elif self.slurm or self.remote_user or self.ssh_known_hosts_file:
+            raise ValueError("local ScriptEngine does not use SSH or Slurm settings; set remote_host for remote execution")
+        elif not all(Path(path).is_absolute() for path in (self.project_root, self.conda_prefix)):
+            raise ValueError("local ScriptEngine requires absolute project_root and conda_prefix")
+        return self
 
 
 class WorkflowConfig(BaseModel):
