@@ -41,6 +41,8 @@ def _prepare_card(card):
             wrapped = _wrap(text, CARD_WIDTH - .30, size, weight)
             height = len(wrapped.splitlines()) * size * 1.3 / 72
             sections.append((wrapped, size, weight, height))
+    if card.get("winner"):
+        sections.append(("WINNER", 10, "bold", .22))
     return {**card, "sections": sections,
             "height": .32 + sum(section[3] + .07 for section in sections)}
 
@@ -86,7 +88,12 @@ def _draw_workflow(axis, page, columns):
             axis.add_patch(patch)
             cursor = y + card["height"] - .16
             for text, size, weight, text_height in card["sections"]:
-                axis.text(x + CARD_WIDTH / 2, cursor, text, ha="center", va="top",
+                center = x + CARD_WIDTH / 2
+                if text == "WINNER" and card.get("winner"):
+                    axis.scatter(center - .32, cursor - .09, marker="*", s=135,
+                                 color="#60a5fa", edgecolors="#1e3a8a", linewidths=1.4, zorder=5)
+                    center += .10
+                axis.text(center, cursor, text, ha="center", va="top",
                           fontsize=size, fontweight=weight, linespacing=1.3)
                 cursor -= text_height + .07
         top -= row_height
@@ -98,15 +105,14 @@ def _draw_workflow(axis, page, columns):
 def write_dashboard(output_dir, output_stem, title, panels, stages, footnote=None):
     """Write readable PNG/SVG pages and a complete PDF, never omit content.
 
-    A panel callback receives a figure and a two-row SubplotSpec. Workflow
+    A panel callback receives a figure and a two-column SubplotSpec. Workflow
     cards have title, geometry, state, metrics, footer, color and identity.
     """
     import matplotlib.pyplot as plt
     from matplotlib.backends.backend_pdf import PdfPages
 
     columns = min(MAX_COLUMNS, max(1, max((len(cards) for _, cards in stages), default=1)))
-    width = max(10.0, columns * (CARD_WIDTH + CARD_GAP) + .8,
-                min(3, len(panels)) * 4.4 + .6)
+    width = max(10.0, columns * (CARD_WIDTH + CARD_GAP) + 1.0)
     workflow_pages = _workflow_pages(stages, columns)
     panel_pages = [panels[index:index + 3] for index in range(0, len(panels), 3)]
     note_lines = _wrap(footnote, width - .9).splitlines() if footnote else []
@@ -119,7 +125,7 @@ def write_dashboard(output_dir, output_stem, title, panels, stages, footnote=Non
             if len(pages) > 1:
                 heading += f"\nPage {index} of {len(pages)} · complete report: {output_stem}.pdf"
             heading = _wrap(heading, width - .8, 16, "bold")
-            heights = ([6.4] if page_panels else [])
+            heights = ([2.85 * len(page_panels)] if page_panels else [])
             if page_workflow:
                 heights.append(sum(row[2] for row in page_workflow) + .45)
             if page_notes:
@@ -130,14 +136,21 @@ def write_dashboard(output_dir, output_stem, title, panels, stages, footnote=Non
                                 constrained_layout=True)
             try:
                 figure.suptitle(heading, fontsize=16, fontweight="bold")
-                figure.get_layout_engine().set(w_pad=.12, h_pad=.12, hspace=0, wspace=0)
+                figure.get_layout_engine().set(w_pad=.23, h_pad=.20, hspace=0, wspace=0)
                 grid = figure.add_gridspec(len(heights), 1, height_ratios=heights)
                 section = 0
                 if page_panels:
-                    panel_grid = grid[section].subgridspec(1, len(page_panels), wspace=0)
-                    for column, draw in enumerate(page_panels):
-                        draw(figure, panel_grid[column].subgridspec(2, 1, hspace=0))
-                    panel_width = (width - .8) / len(page_panels) - .6
+                    plot_width = min(width, 12.0)
+                    padding = (width - plot_width) / 2
+                    if padding:
+                        centered = grid[section].subgridspec(1, 3, width_ratios=(padding, plot_width, padding))
+                        panel_area = centered[0, 1]
+                    else:
+                        panel_area = grid[section]
+                    panel_grid = panel_area.subgridspec(len(page_panels), 2)
+                    for row, draw in enumerate(page_panels):
+                        draw(figure, panel_grid[row, :].subgridspec(1, 2))
+                    panel_width = plot_width / 2 - 1.0
                     for axis in figure.axes:
                         axis.set_title(_wrap(axis.get_title(), panel_width, axis.title.get_fontsize()))
                         legend = axis.get_legend()

@@ -136,7 +136,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                     origin = f"S{source['member']}" if source.get("phase") == "scalability" else f"B{source['iteration']}.{source['member']}"
                     provenance = f"Refined from {origin}"
                 winner = selected is not None and key[:3] == selected[:3]
-                flag = "\nWINNER" if winner else "\nExcluded fit outlier" if key in excluded else ""
+                flag = "\nExcluded fit outlier" if key in excluded and not winner else ""
                 edp = edp_value(row)
                 edp_text = f"EDP {edp:.2e}" if edp is not None else "EDP N/A"
                 card.update(
@@ -144,6 +144,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
                     state="Measured",
                     metrics=f"SYPD {float(row['sypd']):.2f} · CHSY {float(row['chsy']):.1f}\nCPL {float(row['cpl_cost']):.2f} · {edp_text}",
                     footer=f"{provenance}\nscore {score:.3f}{flag}", color=plt.cm.RdYlGn(score),
+                    winner=winner,
                     edge="#12355b" if winner else "#c1121f" if key in excluded else "none",
                     linewidth=3.5 if winner or key in excluded else 2)
             elif phase_iteration == iteration and member <= len(candidates):
@@ -175,6 +176,6 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     write_dashboard(
         output_dir, output_stem,
         "AutoLB Performance and Resource Dashboard"
-        + (" — SYNTHETIC RESULTS (VIRTUAL RESOURCES)" if any(row.get("measurement_source") == "synthetic" for row in rows) else "")
+        + (" — TOY MODEL (SYNTHETIC RESULTS)" if any(row.get("measurement_source") == "synthetic" for row in rows) else "")
         + f"\nSelection policy: TTS {config.balancing.tts:.0%} · ETS {config.ets:.0%} · EDP reporting only",
         panels, stages, footnote)
