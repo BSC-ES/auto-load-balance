@@ -216,6 +216,7 @@ def main() -> None:
             "candidate_balance_target": config.balancing.balance_target_sypd_ratio,
             "minimum_candidate_rank_distance": config.balancing.minimum_candidate_rank_distance,
         },
+        **({"measurement_source": "synthetic"} if best.get("measurement_source") == "synthetic" else {}),
         "best_measured": best,
         "balance": {
             "metric": "min(component SYPD) / max(component SYPD)",

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
 import shlex
 import subprocess
 from contextlib import nullcontext
@@ -112,7 +114,27 @@ class LuciaProcessor:
                      if canonical_component(row.get("component_name", "")) == "coupled"),
                     None,
                 )
-            if len(chunks) != 1:
+            provenance_path = log_dir / "autolb-provenance.json"
+            provenance_metadata = {}
+            if provenance_path.is_file():
+                payload = provenance_path.read_bytes()
+                try:
+                    provenance = json.loads(payload)
+                except (ValueError, UnicodeError) as exc:
+                    raise PostProcessingError(f"invalid provenance: {provenance_path}") from exc
+                if (not isinstance(provenance, dict) or provenance.get("source") != "synthetic"
+                        or not isinstance(provenance.get("scenario_sha256"), str)
+                        or not provenance["scenario_sha256"].strip()):
+                    raise PostProcessingError(f"invalid synthetic provenance: {provenance_path}")
+                provenance_metadata = {
+                    "measurement_source": "synthetic",
+                    "measurement_model": provenance.get("model", ""),
+                    "measurement_scenario": provenance["scenario_sha256"],
+                    "provenance_path": str(provenance_path),
+                    "provenance_sha256": hashlib.sha256(payload).hexdigest(),
+                }
+                coupled_metadata = edp_metadata(None, None, "synthetic measurements")
+            elif len(chunks) != 1:
                 coupled_metadata = edp_metadata(None, None, "one Slurm job spans multiple Lucia chunks")
             elif (slurm_accounting or {}).get("nodes") not in (None, task.nodes):
                 coupled_metadata = edp_metadata(None, None, "EAR node coverage does not match allocation")
@@ -132,6 +154,7 @@ class LuciaProcessor:
                     "member": task.member,
                     "chunk": chunk,
                     "packing": str(packing_path),
+                    **provenance_metadata,
                 }, coupled_metadata=coupled_metadata)
             tables.append(table)
         return {"tables": [str(path) for path in tables], "rows": rows_count}

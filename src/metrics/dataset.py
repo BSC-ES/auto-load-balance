@@ -60,6 +60,14 @@ def simulation_samples(rows):
     return samples
 
 
+def validate_measurement_sources(rows):
+    """Keep unidentified measurements and distinct synthetic scenarios separate."""
+    sources = {(row.get("measurement_source") or "", row.get("measurement_scenario") or "")
+               for row in rows}
+    if len(sources) > 1:
+        raise ValueError("cannot mix synthetic scenarios or synthetic and unidentified measurements")
+
+
 def append_table(
     table_path: Path,
     dataset_path: Path,
@@ -92,6 +100,7 @@ def append_table(
                     {**row, "component_name": canonical_component(row["component_name"])}
                     for row in csv.DictReader(stream)
                 ]
+        validate_measurement_sources([*existing, *rows])
         keys = {tuple(str(row.get(name, "")) for name in IDENTITY) for row in rows}
         existing = [row for row in existing if tuple(row.get(name, "") for name in IDENTITY) not in keys]
         all_rows = existing + [{key: str(value) for key, value in row.items()} for row in rows]

@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from .dataset import canonical_component, METRIC_FIELDS
+from .dataset import canonical_component, METRIC_FIELDS, validate_measurement_sources
 
 SAMPLE_FIELDS = ("phase", "iteration", "member", "chunk")
 DATASET_FIELDS = {*SAMPLE_FIELDS, "component_name", "nproc", "sypd", "chsy"}
@@ -95,5 +95,6 @@ def read_measurements(dataset: Path, components: Sequence[str]) -> list[dict[str
         if missing:
             raise ValueError(f"missing required dataset columns: {', '.join(sorted(missing))}")
         rows = list(reader)
+    validate_measurement_sources(rows)
     return [{name: str(value) for name, value in row.items()}
             for row in validate_metric_rows(rows, components, dataset=True)]

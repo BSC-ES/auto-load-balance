@@ -40,6 +40,7 @@ switching execution profiles.
 
 Open `toy-study/state/final_report.pdf` and `toy-study/state/measurements.csv`.
 The report ranks evaluated layouts under the configured speed–cost preference.
-The node and rank counts are virtual, and the timing metrics are **synthetic**,
-even if the report does not label them. Do not compare them with real EC-Earth
-performance or use them to infer energy use. See [Understanding results](user-guide.md#understanding-results).
+AutoLB labels the report and measurements as **synthetic** using the ToyModel’s
+provenance file. It rejects mixtures with unidentified measurements or other
+synthetic scenarios. Node and rank counts are virtual. Do not compare these
+results with real EC-Earth performance or use them to infer energy use. See [Understanding results](user-guide.md#understanding-results).

@@ -133,6 +133,7 @@ def main() -> None:
         "candidate_search": search,
         "prediction_limitations": "Amdahl+contention cannot represent arbitrary multiple peaks or abrupt regressions; proposals require coupled measurements" if models else "min_max uses measured coupling wait cost; no performance predictions; proposals require coupled measurements",
         "measured_tie_policy": "objective, then higher SYPD, lower CHSY, stable sample identity",
+        **({"measurement_source": "synthetic"} if best.get("measurement_source") == "synthetic" else {}),
         "best_measured": {
             "sample": list(sample_key(best)),
             "coupled_sypd": float(best["sypd"]),

@@ -174,5 +174,7 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     output_stem = output_stem or f"diagnostics_{output_index}"
     write_dashboard(
         output_dir, output_stem,
-        f"AutoLB Performance and Resource Dashboard\nSelection policy: TTS {config.balancing.tts:.0%} · ETS {config.ets:.0%} · EDP reporting only",
+        "AutoLB Performance and Resource Dashboard"
+        + (" — SYNTHETIC RESULTS (VIRTUAL RESOURCES)" if any(row.get("measurement_source") == "synthetic" for row in rows) else "")
+        + f"\nSelection policy: TTS {config.balancing.tts:.0%} · ETS {config.ets:.0%} · EDP reporting only",
         panels, stages, footnote)

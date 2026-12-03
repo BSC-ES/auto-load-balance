@@ -1,6 +1,8 @@
 import csv
 from pathlib import Path
 
+import pytest
+
 from src.metrics.dataset import append_table
 
 
@@ -24,3 +26,18 @@ def test_append_replaces_same_measurement_identity(tmp_path):
         rows = list(csv.DictReader(stream))
     assert len(rows) == 2
     assert {row["sypd"] for row in rows} == {"2.0"}
+
+
+@pytest.mark.parametrize("incoming", [
+    {},
+    {"measurement_source": "synthetic", "measurement_scenario": "different"},
+])
+def test_synthetic_dataset_rejects_mixing_even_on_upsert(tmp_path, incoming):
+    table = tmp_path / "table.csv"
+    dataset = tmp_path / "measurements.csv"
+    write_table(table)
+    append_table(table, dataset, {"measurement_source": "synthetic", "measurement_scenario": "original"})
+    before = dataset.read_bytes()
+    with pytest.raises(ValueError, match="cannot mix"):
+        append_table(table, dataset, incoming)
+    assert dataset.read_bytes() == before
