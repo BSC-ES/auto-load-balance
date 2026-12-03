@@ -2,71 +2,17 @@
 
 Commands and file details for running and inspecting AutoLB are listed here. See the [running guides](user-guide.md#choose-an-execution-mode) for procedures.
 
-## Primary commands
+## Commands
 
-### Inspect integrations
+| Command | Purpose |
+| --- | --- |
+| `autolb init ./study --case ece4-scriptengine` | Create the study and its configuration without running jobs. |
+| `autolb run --workspace ./study --case ece4-scriptengine` | Start or resume a direct ScriptEngine study. |
+| `autolb run --workspace ./study --case balancer --dataset measurements.csv` | Analyze a CSV without submitting jobs. |
+| `autolb generate --workspace ./study --case ece4-as4 --experiment-root /path/to/experiment` | Preview Autosubmit jobs. Use `ece3-as3` for Autosubmit 3. Add `--write` only when ready to replace the native job file. |
 
-```bash
-python -m src.cli.list_integrations
-python -m src.cli.list_integrations --json
-```
-
-The discovered modules and their combined workflow/model assumptions are described in [Adding an integration](developer-guide.md#add-an-integration).
-
-### Autosubmit 4 graph generator
-
-```bash
-python scripts/generate_autosubmit_workflow.py \
-  [--experiment-root <EXPERIMENT_ROOT>] \
-  [--config <PROFILE>] \
-  [--output-dir <OUTPUT_DIR>] \
-  [--write]
-```
-
-- Defaults: experiment root is the parent of the repository; profile is `config/ecearth4-as4.yml`; output is `auto_lb_workflow/out/autosubmit/` beneath the experiment root.
-- Without `--write`, it writes the generated artifacts to the output directory but does not replace `conf/jobs_<EXPID>.yml`.
-- `--write` atomically replaces that Autosubmit job file.
-
-The former `create_lb_jobs_mn5.py` and `create_scalability_jobs_mn5.py` aliases were removed. Use the generator command above.
-
-### Autosubmit 3 graph generator
-
-```bash
-python scripts/generate_autosubmit3_workflow.py \
-  [--experiment-root <EXPERIMENT_ROOT>] \
-  [--config <PROFILE>] \
-  [--write]
-```
-
-- Defaults: experiment root is the parent of the repository; profile is `config/ecearth3-as3.yml`.
-- Without `--write`, the generated job configuration is printed. Templates and packings are still generated below `out/as3/`.
-- `--write` writes `conf/jobs_<EXPID>.conf`.
-
-### Direct ScriptEngine workflow
-
-```bash
-python -m src.cli.run_ece4_scriptengine \
-  --case ece4-scriptengine \
-  [--rootdir <AUTO_LB_ROOT>] \
-  [--config <PROFILE>] \
-  [--state <STATE.json>] \
-  [--initialize | --status | --graph | --retry-failed] \
-  [--stop-after <JOB_ID>]
-```
-
-Without an action flag, the command starts or resumes the workflow. Use the same `--config` and `--state` on every invocation when using non-default paths.
-
-### Standalone balancer
-
-```bash
-python -m src.cli.run_balancer \
-  --case balancer \
-  --config <EC_EARTH4_PACKING_PROFILE> \
-  --dataset <measurements.csv> \
-  --output-dir <OUTPUT_DIR>
-```
-
-It writes `<OUTPUT_DIR>/analysis.yml` and never submits work.
+Use `autolb --help` for the public entry points. For a direct workflow, keep
+the workspace, configuration and output directory unchanged when resuming.
 
 ## Direct ScriptEngine options
 
@@ -85,19 +31,6 @@ It writes `<OUTPUT_DIR>/analysis.yml` and never submits work.
 
 Common job IDs are `SIM_SCALABILITY_1`, `POST_LUCIA_SCALABILITY_1`, `LOAD_BALANCE_1`, `SIM_BALANCING_1_1`, `POST_LUCIA_BALANCING_1_1`, and `FINAL_REPORT`.
 
-## Workflow-internal commands
-
-Generated jobs and the direct workflow use the following commands. Run them manually for diagnosis or post-processing.
-
-| Command | Role |
-| --- | --- |
-| `python -m src.cli.collect_metrics_autosubmit` | Validate a Lucia table and upsert it into `measurements.csv`. Optional `--slurm-job-id`, `--slurm-host`, and `--slurm-user` collect coupled EDP from Slurm; failure records `N/A` without failing the workflow. |
-| `python -m src.cli.run_load_balancer_autosubmit` | Fit models, generate/pack balancing candidates for one Autosubmit iteration, update pending job processor counts, and write candidates/audit artifacts. |
-| `python -m src.cli.validate_predictions_autosubmit` | Compare a `candidates_<N>.yml` file with measured rows and write prediction validation YAML. |
-| `python -m src.cli.final_report_autosubmit` | Select the final measured layout and write report, distribution, diagnostics, and validation summaries. |
-| `python -m src.cli.recover_failed_autosubmit3_candidate` | Advanced EC-Earth 3-only replacement of one failed balancing layout. |
-
-Use `--help` on any command to see the parser-supported arguments in the installed checkout.
 
 ## Workflow size
 

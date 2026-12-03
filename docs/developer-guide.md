@@ -44,6 +44,18 @@ ScriptEngine execution without submitting jobs. Run
 to reproduce the standalone edge-case checks. See [Methodology](methodology.md)
 for the limits of fitted and measured results.
 
+## Internal commands
+
+Use `autolb` for normal operation. The `python -m src.cli.*` entry points are
+for development and diagnosis from a source checkout, not user workflows.
+
+```bash
+python -m src.cli.list_integrations --json
+```
+
+The other internal entry points handle metric collection, candidate generation,
+prediction validation, final reports and AS3 candidate recovery.
+
 ## Build the documentation
 
 ```bash
