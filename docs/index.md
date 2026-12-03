@@ -7,9 +7,8 @@ recommends the measured layout that best matches your speed–cost preference.
 **Bring:** a working EC-Earth experiment, or a CSV of existing measurements.
 **Get:** feasible candidate layouts, a measurement record, and a recommendation.
 
-Start with the [Quickstart](user-guide.md#quickstart-without-hpc). No model or HPC access is required:
-the synthetic example produces an `analysis.yml` with a measured-input winner
-and separate proposals for future tests.
+Start with the [Quickstart](user-guide.md#quickstart): analyze a sample CSV,
+run the full workflow with the Toy Model, or choose a mode for your experiment.
 
 ```{toctree}
 :maxdepth: 2

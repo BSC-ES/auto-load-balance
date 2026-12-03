@@ -15,9 +15,18 @@ python -m pip install ./deps/lucia-lite .
 AutoLB is not published on PyPI or conda-forge. Keep the environment active
 for AutoLB commands. ScriptEngine and the model run in a separate HPC environment.
 
-## Quickstart without HPC
+(quickstart-without-hpc)=
+## Quickstart
 
-From the checkout, run on the bundled synthetic measurements:
+[Install AutoLB](#install-autolb), then choose a starting point:
+
+- **Analyze a sample CSV** to see how AutoLB ranks existing measurements. No model or HPC access is needed.
+- **Run the full workflow with the [Toy Model](toy-model.md)** to test new layouts with synthetic timings, either locally or with Slurm.
+- **[Choose an execution mode](#choose-an-execution-mode)** if you already have an EC-Earth experiment or performance measurements.
+
+### Analyze a sample CSV
+
+From the AutoLB checkout, run on the bundled synthetic measurements:
 
 ```bash
 autolb run --case balancer --config config/ecearth4-as4.yml --dataset docs/quickstart-measurements.csv --output-dir quickstart-output
@@ -26,8 +35,7 @@ autolb run --case balancer --config config/ecearth4-as4.yml --dataset docs/quick
 In `quickstart-output/analysis.yml`, the example's `best_measured` entry is
 scalability member 2 (82 OpenIFS ranks, 331 NEMO ranks, 13.0 SYPD and 1,216.615
 CHSY). `candidates` lists proposals, not measured results. This command neither
-modifies the CSV nor submits jobs. For an end-to-end synthetic run, see the
-[EC-Earth 4 ToyModel](toy-model.md).
+modifies the CSV nor submits jobs.
 
 ## Choose an execution mode
 
@@ -95,7 +103,7 @@ through Autosubmit. Use the same AutoLB workspace and active environment.
 
 ## Standalone balancer
 
-Use the [Quickstart](#quickstart-without-hpc) command with your own AutoLB/Lucia
+Use the [sample CSV command](#analyze-a-sample-csv) with your own AutoLB/Lucia
 measurement CSV and an EC-Earth 4 packing profile. The minimum columns are
 `phase`, `iteration`, `member`, `chunk`, `component_name`, `nproc`, `sypd`, and
 `chsy`. Each sample must include all balanced components and a `coupled` row.

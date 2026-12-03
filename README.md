@@ -36,7 +36,7 @@ to set up ScriptEngine and choose local execution or remote Slurm.
 
 ## Documentation
 
-[Documentation](https://auto-load-balance.readthedocs.io/en/latest/) · [Quickstart without HPC](https://auto-load-balance.readthedocs.io/en/latest/user-guide.html#quickstart-without-hpc)
+[Documentation](https://auto-load-balance.readthedocs.io/en/latest/) · [Quickstart](https://auto-load-balance.readthedocs.io/en/latest/user-guide.html#quickstart)
 
 ## License
 
