@@ -41,9 +41,9 @@ record avoids counting overlapping application steps twice.
 | Standalone `function_fit` | Analyze existing measurements; search exhaustively on small rank grids and sample larger ones. Proposals are not run. |
 | `min_max` | Fit-free transfers based on measured coupling cost, for exactly two balanced components. |
 
-Packing checks enforce each backend's resource rules. Direct ScriptEngine can
-run fewer transfers than requested or stop when no novel feasible transfer
-remains. See [Configuration](configuration.md#balancing-methods) for controls.
+Packing checks enforce each backend's resource rules. With direct ScriptEngine,
+both `min_max` and measured refinement run the available transfers when a round
+is short and report the best measured layout if no novel feasible transfer remains. See [Configuration](configuration.md#balancing-methods) for controls.
 
 ### Coupling-aware performance prediction
 

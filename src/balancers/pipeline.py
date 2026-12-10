@@ -28,7 +28,7 @@ class Analysis:
     bounds: dict | None = None
 
 
-def analyze_measurements(config, rows, case, *, infeasible=None, residual_filter=residual_outliers, propose=True):
+def analyze_measurements(config, rows, case, *, infeasible=None, residual_filter=residual_outliers, propose=True, min_max_steps=None):
     """Fit/filter/refit once and dispatch the existing proposal policy.
 
     Only standalone analysis has exact-flat/support safeguards and exhaustive
@@ -37,8 +37,8 @@ def analyze_measurements(config, rows, case, *, infeasible=None, residual_filter
     if config.balancing.method == "min_max":
         from .min_max import select_candidates as min_max_candidates
         with search_cache():
-            candidates = min_max_candidates(config, rows, case, infeasible) if propose else []
-            if propose and case != "balancer" and len(candidates) != config.balancing.members:
+            candidates = min_max_candidates(config, rows, case, infeasible, steps=min_max_steps) if propose else []
+            if propose and case in {"ece3-as3", "ece4-as4"} and len(candidates) != config.balancing.members:
                 raise ValueError("min_max did not produce enough novel feasible transfers; reduce balancing.members or inspect convergence and packing constraints")
             bounds = full_physical_rank_bounds(config, case) if propose else None
         return Analysis({}, set(), candidates,
@@ -76,12 +76,14 @@ def analyze_measurements(config, rows, case, *, infeasible=None, residual_filter
     return Analysis(models, excluded, candidates, search, status, bounds)
 
 
-def analyze_scriptengine_round(config, rows, iteration):
+def analyze_scriptengine_round(config, rows, iteration, min_max_steps=None):
     """Use the scalability fit first, then optionally refine measured layouts."""
     if iteration > 1 and config.balancing.refinement == "measured_transfer":
         from .measured_transfer import select_candidates
         return Analysis({}, set(), select_candidates(config, rows), {"method": "measured_transfer"},
                         "not applied: measured transfer does not fit")
+    if min_max_steps is not None:
+        return analyze_measurements(config, rows, "ece4-scriptengine", min_max_steps=min_max_steps)
     return analyze_measurements(config, rows, "ece4-scriptengine")
 
 

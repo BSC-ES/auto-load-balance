@@ -277,7 +277,8 @@ def test_runtime_compatibility_patch_uses_python_stdin_and_is_idempotent(tmp_pat
 
 
 @pytest.mark.parametrize(("method", "transfer_limit"), [
-    ("function_fit", 3), ("function_fit", 1), ("function_fit", 0), ("min_max", 3),
+    ("function_fit", 3), ("function_fit", 1), ("function_fit", 0),
+    ("min_max", 3), ("min_max", 1), ("min_max", 0),
 ])
 def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_path, monkeypatch, method, transfer_limit):
     import csv
@@ -289,10 +290,19 @@ def test_fake_complete_workflow_runs_all_phases_and_selects_measurements(tmp_pat
     data.setdefault("balancing", {})["optimizer_samples"] = 100
     data["balancing"]["method"] = method
     if transfer_limit < 3:
-        from src.balancers import measured_transfer
-        original = measured_transfer.select_candidates
-        monkeypatch.setattr(measured_transfer, "select_candidates",
-                            lambda config, rows: original(config, rows)[:transfer_limit])
+        from src.balancers import measured_transfer, min_max
+        if method == "min_max":
+            original = min_max.select_candidates
+
+            def limited(config, rows, *args, **kwargs):
+                candidates = original(config, rows, *args, **kwargs)
+                return candidates[:transfer_limit] if any(row['phase'] == 'balancing' for row in rows) else candidates
+
+            monkeypatch.setattr(min_max, 'select_candidates', limited)
+        else:
+            original = measured_transfer.select_candidates
+            monkeypatch.setattr(measured_transfer, 'select_candidates',
+                                lambda config, rows: original(config, rows)[:transfer_limit])
         if not transfer_limit:
             data["balancing"]["iterations"] = 3
     profile = tmp_path / "config.yml"

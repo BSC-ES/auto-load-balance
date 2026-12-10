@@ -21,7 +21,7 @@ PROFILES = {"ece3-as3": "ecearth3-as3.yml", "ece4-as4": "ecearth4-as4.yml",
 
 def setup(tmp_path, case):
     data = yaml.safe_load((ROOT / "config" / PROFILES[case]).read_text())
-    data["balancing"]["method"] = "min_max"
+    data["balancing"].update(method="min_max", members=1)
     path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(data))
     return ConfigManager.load_config(path, case=case), path
@@ -69,7 +69,7 @@ def test_min_max_is_fit_free_and_conserves_cores(tmp_path, monkeypatch, case):
     analysis = pipeline.analyze_measurements(config, rows, case)
     assert analysis.models == {} and analysis.excluded == set()
     assert analysis.search["method"] == "min_max"
-    assert len(analysis.candidates) == 3
+    assert len(analysis.candidates) == 1
     costs = {name: config.threads_for(name) for name in config.components.balanced}
     old = {row["component_name"]: int(row["nproc"]) for row in rows}
     for candidate in analysis.candidates:
@@ -129,7 +129,7 @@ def test_missing_packing_uses_feasible_baseline_without_guessing_predictions(tmp
     for row in rows:
         row["packing"] = str(tmp_path / "unavailable.yml")
     candidates = select_candidates(config, rows, "balancer")
-    assert len(candidates) == 3
+    assert len(candidates) == 1
     assert all(candidate["nodes"] == 4 for candidate in candidates)
 
 
@@ -160,6 +160,15 @@ def test_latest_round_and_chunk_mean_control_transfer_direction(tmp_path):
     result = select_candidates(config, old + recent + other_chunk, "balancer")
     assert result[0]["oifs"] < 50
     assert result[0]["refinement_source"]["iteration"] == "2"
+
+
+def test_branch_reuses_its_recorded_step(tmp_path):
+    config, _ = setup(tmp_path, "balancer")
+    rows = measurements(config, "balancer", tmp_path, "balancing", "2")
+    [candidate] = select_candidates(config, rows, "balancer", steps={"1": 24})
+    assert candidate["balance_step"] == 24
+    assert candidate["nodes"] == 4
+    assert candidate["refinement_source"] == {"phase": "balancing", "iteration": "2", "member": "1"}
 
 
 def test_ties_and_exhaustion_do_not_invent_layouts(tmp_path):
@@ -198,7 +207,7 @@ def test_min_max_proposals_work_through_each_adapter(tmp_path, case):
         output = tmp_path / "output"
         dataset = write_dataset(tmp_path / "measurements.csv", rows)
         candidates = _generate_candidates(ROOT, config, 1, output, dataset)
-        assert len(candidates) == 3
+        assert len(candidates) == 1
         document = yaml.safe_load((output / "candidates_1.yml").read_text())
         assert "no performance predictions" in (output / "diagnostics_1.svg").read_text()
     else:
@@ -228,6 +237,6 @@ def test_min_max_proposals_work_through_each_adapter(tmp_path, case):
                             "--iteration", "1", "--member", "1"], cwd=ROOT, check=True, capture_output=True)
             recovered = yaml.safe_load((output / "candidates_1.yml").read_text())
             assert recovered["candidates"][0]["ranks"] != failed
-    assert len(document["candidates"]) == 3
+    assert len(document["candidates"]) == 1
     assert all(candidate["strategy"] == "min_max" and candidate["predicted_score"] is None
                for candidate in document["candidates"])

@@ -72,8 +72,9 @@ def main() -> None:
     used = {key(candidate) for index, candidate in enumerate(candidates) if index != args.member - 1}
     replacement = None
     if config.balancing.method == "min_max":
-        from ..balancers.min_max import select_candidates
-        alternatives = [(None, candidate) for candidate in select_candidates(config, rows, args.case, infeasible | used)]
+        from ..balancers.min_max import previous_steps, select_candidates
+        alternatives = [(None, candidate) for candidate in select_candidates(
+            config, rows, args.case, infeasible | used, steps=previous_steps(output_dir, args.iteration))]
     else:
         alternatives = ranked_candidates(config, models, rows, args.case)
     for score, candidate in alternatives:

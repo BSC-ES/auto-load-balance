@@ -5,15 +5,25 @@ from pathlib import Path
 import yaml
 
 from .function_fit import (
-    build_packing, component_cost, measured_objective, measured_rank_layouts,
-    minimum_packing, rank_distance, sample_key, PackingError,
+    build_packing, component_cost, measured_rank_layouts,
+    minimum_packing, rank_distance, PackingError,
 )
 from ..allocation import raw_allocation
 from ..metrics.dataset import simulation_samples
 
 
-def select_candidates(config, rows, case, infeasible=None):
-    """Transfer cores from the highest-CPL component to the lowest; halve on retry."""
+def previous_steps(directory, iteration):
+    """Read the accepted core step by member from a persisted candidate batch."""
+    path = directory / f"candidates_{iteration - 1}.yml"
+    if not path.is_file():
+        return {}
+    batch = yaml.safe_load(path.read_text(encoding="utf8"))
+    return {str(item["member"]): int(item["balance_step"]) for item in batch["candidates"]
+            if item.get("strategy") == "min_max" and item.get("balance_step") is not None}
+
+
+def select_candidates(config, rows, case, infeasible=None, steps=None):
+    """Propose at most one fixed-size transfer per measured branch."""
     components = config.components.balanced
     if len(components) != 2:
         raise ValueError("min_max requires exactly two balanced components")
@@ -21,10 +31,7 @@ def select_candidates(config, rows, case, infeasible=None):
     latest = max((identity[0] == "balancing", int(identity[1])) for identity in samples)
     anchors = [sample for identity, sample in samples.items()
                if (identity[0] == "balancing", int(identity[1])) == latest]
-    coupled = [sample["coupled"] for sample in anchors]
-    scores = measured_objective(config, coupled, [row for sample in anchors for row in sample.values()])
-    anchors.sort(key=lambda sample: (-scores[sample_key(sample["coupled"])],
-                                    -float(sample["coupled"]["sypd"]), sample_key(sample["coupled"])))
+    anchors.sort(key=lambda sample: int(sample["coupled"]["member"]))
     costs = {name: component_cost(config, name, case) for name in components}
     quantum = lcm(*(costs[name] * (2 if name == "oifs" else 1) for name in components))
     historical = measured_rank_layouts(rows, components)
@@ -53,8 +60,11 @@ def select_candidates(config, rows, case, infeasible=None):
                 nodes = minimum_packing(config, ranks, case).nodes
         if not config.scalability.min_nodes <= nodes <= config.scalability.max_nodes:
             continue
-        step = max(1, config.platform.cores_per_node // quantum)
-        while step:
+        capacity = config.platform.cores_per_node
+        previous = (steps or {}).get(str(source["member"]), capacity // 2)
+        step = previous // quantum
+        minimum = max(1, ceil(capacity / (8 * quantum)))
+        while step >= minimum:
             transfer = step * quantum
             trial = {**ranks, donor: ranks[donor] - transfer // costs[donor],
                      receiver: ranks[receiver] + transfer // costs[receiver]}
@@ -78,6 +88,7 @@ def select_candidates(config, rows, case, infeasible=None):
                 "refinement_source": {name: source[name] for name in ("phase", "iteration", "member")},
                 "predicted_score": None, "predicted_balance_ratio": None, "balance_target_met": None,
             })
-            if len(selected) == config.balancing.members:
-                return selected
+            break
+        if len(selected) == config.balancing.members:
+            break
     return selected

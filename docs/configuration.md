@@ -349,23 +349,20 @@ is a configuration error before execution. Auxiliary/unbalanced components do
 not count toward this limit. It works in AS3, AS4, direct ScriptEngine and
 standalone mode without curve fits or three-point measurement support.
 
-The method uses the latest measured round, averaging coupling wait costs over
-chunks. It transfers resources from the highest-cost (waiting/faster) component
-to the lowest-cost (slower) component. Transfers start at one declared node's
-worth of cores and halve, down to the smallest integral thread-aware transfer.
-Thread counts and the existing even-OIFS-rank mitigation are respected. The
-node count stays fixed when its source packing is available; without one, the
-smallest feasible baseline allocation is used. Fixed/auxiliary ranks remain
-unchanged, and each proposal preserves the balanced core budget.
+Each member of the latest measured round can produce **one** successor, in
+member order, without changing its node count or balanced core budget. The
+highest mean coupling-cost component gives cores to the lowest. The first
+step is half a node’s cores; later rounds reuse the recorded step of the
+parent. Rejected transfers are halved down to one eighth of a node, subject to
+rank and thread granularity. Without recorded step or packing metadata, AutoLB
+uses the initial step or minimum feasible packing, respectively.
 
-TTS/ETS orders measured source layouts and still selects the final measured
-winner. No fitted scores, SYPD or CHSY predictions are invented: they are N/A.
-Historical/near-duplicate and known-infeasible layouts are rejected using the
-same configured rank-distance threshold. Equal coupling costs give no transfer
-direction. Standalone can return fewer proposals; execution modes fail clearly
-if the requested candidate count cannot be filled. Inspect convergence or
-reduce `balancing.members` rather than remeasuring duplicates. This local,
-naive method has no optimality guarantee and may converge slowly.
+TTS/ETS selects the final measured winner, not which branch to extend.
+There are no fitted predictions. Packing, history, rank distance and known
+infeasible layouts still constrain proposals. Equal coupling costs provide
+no direction. Direct ScriptEngine runs partial batches and finalizes when
+no proposals remain; standalone returns the available proposals. Autosubmit's
+fixed graph still requires a full batch. No global optimum is guaranteed.
 
 ### Candidate search
 

@@ -109,7 +109,11 @@ def main() -> None:
         for item in registry.get("layouts", [])
         if all(component in item for component in config.components.balanced)
     }
-    analysis = analyze_measurements(config, rows, case, infeasible=infeasible)
+    analysis_args = {}
+    if config.balancing.method == "min_max":
+        from ..balancers.min_max import previous_steps
+        analysis_args["min_max_steps"] = previous_steps(output_dir, args.iteration)
+    analysis = analyze_measurements(config, rows, case, infeasible=infeasible, **analysis_args)
     models, excluded, candidates = analysis.models, analysis.excluded, analysis.candidates
     write_diagnostics(workflow, rows, candidates, models, random_candidate_space(config, models, config.balancing.optimizer_samples, case, rows), excluded, args.iteration, config, case=case, output_dir=output_dir, candidate_dir=output_dir)
     packing_dir = output_dir / ("as3" if case == "ece3-as3" else "autosubmit") / "packings"

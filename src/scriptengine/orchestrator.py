@@ -181,7 +181,11 @@ def _generate_candidates(
     dataset: Path,
 ) -> list[dict[str, Any]]:
     rows = read_measurements(dataset, config.components.balanced)
-    analysis = analyze_scriptengine_round(config, rows, iteration)
+    analysis_args = {}
+    if config.balancing.method == "min_max":
+        from ..balancers.min_max import previous_steps
+        analysis_args["min_max_steps"] = previous_steps(state_dir, iteration)
+    analysis = analyze_scriptengine_round(config, rows, iteration, **analysis_args)
     models, excluded, candidates = analysis.models, analysis.excluded, analysis.candidates
     _write_candidates(root, iteration, config, models, rows, excluded, candidates, state_dir)
     write_diagnostics(
@@ -380,7 +384,8 @@ class ScriptEngineOrchestrator:
             iteration = int(job["iteration"])
             candidates = _generate_candidates(self.root, self.config, iteration, self.state_dir, self.dataset)
             _update_balancing_jobs(state, iteration, self.state_dir, self._layout())
-            if iteration > 1 and self.config.balancing.refinement == "measured_transfer":
+            policy = self.config.balancing
+            if policy.method == "min_max" or (iteration > 1 and policy.refinement == "measured_transfer"):
                 for pending in state["jobs"].values():
                     if pending["status"] != "waiting":
                         continue
