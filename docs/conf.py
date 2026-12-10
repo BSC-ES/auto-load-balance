@@ -2,16 +2,19 @@ project = "Auto Load Balance (AutoLB)"
 author = "Barcelona Supercomputing Center"
 
 extensions = ["myst_parser"]
-myst_enable_extensions = ["dollarmath", "attrs_inline"]
+myst_enable_extensions = ["dollarmath", "attrs_block", "attrs_inline"]
 myst_heading_anchors = 4
 exclude_patterns = ["_build"]
 
 html_theme = "pydata_sphinx_theme"
 html_title = "AutoLB"
 html_favicon = "_static/autolb-icon.svg"
+html_static_path = ["_static"]
+html_css_files = ["autolb.css"]
+templates_path = ["_templates"]
 html_sidebars = {
     "index": [],
-    "**": ["sidebar-collapse.html", "page-toc.html"],
+    "**": ["sidebar-collapse.html", "page-heading.html", "page-toc.html"],
 }
 html_theme_options = {
     "secondary_sidebar_items": [],
@@ -22,3 +25,12 @@ html_theme_options = {
         "alt_text": "AutoLB home",
     },
 }
+
+
+def configure_homepage(app, pagename, templatename, context, doctree):
+    if pagename == "index":
+        context["theme_show_prev_next"] = False
+
+
+def setup(app):
+    app.connect("html-page-context", configure_homepage)

@@ -1,0 +1,48 @@
+html {
+  --autolb-accent: #24478f;
+  --autolb-accent-hover: #1b366e;
+}
+
+html:not([data-theme]),
+html[data-theme="light"] {
+  --pst-color-primary: var(--autolb-accent);
+  --pst-color-secondary: var(--autolb-accent-hover);
+  --pst-color-accent: var(--autolb-accent);
+  --pst-color-primary-highlight: var(--autolb-accent-hover);
+  --pst-color-secondary-highlight: var(--autolb-accent-hover);
+  --pst-color-link-higher-contrast: var(--autolb-accent-hover);
+  --pst-color-primary-bg: #e7eefb;
+  --pst-color-secondary-bg: var(--pst-color-primary-bg);
+  --pst-color-accent-bg: var(--pst-color-primary-bg);
+}
+
+html[data-theme="dark"] {
+  /* A lighter tint preserves text contrast on dark surfaces. */
+  --pst-color-primary: #a8c1f3;
+  --pst-color-secondary: #ccdafa;
+  --pst-color-accent: var(--pst-color-primary);
+  --pst-color-primary-highlight: var(--pst-color-secondary);
+  --pst-color-secondary-highlight: var(--pst-color-secondary);
+  --pst-color-link-higher-contrast: var(--pst-color-secondary);
+  --pst-color-primary-bg: #1b305a;
+  --pst-color-secondary-bg: var(--pst-color-primary-bg);
+  --pst-color-accent-bg: var(--pst-color-primary-bg);
+}
+
+.autolb-home > h1 {
+  display: none;
+}
+
+.autolb-home a.btn.btn-primary {
+  --bs-btn-color: #fff;
+  --bs-btn-bg: var(--autolb-accent);
+  --bs-btn-border-color: var(--autolb-accent);
+  --bs-btn-hover-bg: var(--autolb-accent-hover);
+  --bs-btn-hover-border-color: var(--autolb-accent-hover);
+  --bs-btn-active-bg: var(--autolb-accent-hover);
+  --bs-btn-active-border-color: var(--autolb-accent-hover);
+  --bs-btn-focus-shadow-rgb: 36, 71, 143;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}

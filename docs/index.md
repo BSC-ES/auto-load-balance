@@ -1,3 +1,6 @@
+{.autolb-home}
+# Auto Load Balance
+
 ```{image} _static/autolb-logo.svg
 :alt: AutoLB
 :class: only-light mb-4
