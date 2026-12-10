@@ -1,15 +1,15 @@
 from src.cli.final_report_autosubmit import aggregate_simulation_rows, edp_report
-from src.metrics.edp import SlurmEnergy, aggregate_edp, edp_metadata, edp_value, parse_slurm_energy
+from src.metrics.edp import JobEnergy, aggregate_edp, edp_metadata, edp_value, parse_slurm_energy
 
 
 def test_parse_slurm_energy_accepts_completed_job_record():
-    energy = parse_slurm_energy("44385753|673|2295288\n", "44385753")
+    energy = parse_slurm_energy("44385753|COMPLETED|0:0|4|673|2295288\n", "44385753")
 
-    assert energy == SlurmEnergy("44385753", 673.0, 2295288.0)
+    assert energy == JobEnergy("44385753", 673.0, 2295288.0, nodes=4)
 
 
 def test_edp_uses_energy_and_delay_per_simulated_year():
-    metadata = edp_metadata("24", SlurmEnergy("1", 3600, 3600))
+    metadata = edp_metadata(JobEnergy("1", 3600, 3600), simulated_years=1)
 
     assert metadata["edp_status"] == "available"
     assert float(metadata["energy_joules_per_simulated_year"]) == 3600.0
@@ -18,15 +18,15 @@ def test_edp_uses_energy_and_delay_per_simulated_year():
 
 
 def test_edp_is_na_without_valid_slurm_energy():
-    metadata = edp_metadata("24", None, "Slurm energy unavailable")
+    metadata = edp_metadata(None, "Slurm energy unavailable")
 
     assert metadata == {"edp_status": "N/A: Slurm energy unavailable"}
     assert edp_value(metadata) is None
 
 
 def test_aggregate_edp_uses_total_energy_and_simulated_work():
-    first = {"sypd": "24", **edp_metadata("24", SlurmEnergy("1", 3600, 3600))}
-    second = {"sypd": "12", **edp_metadata("12", SlurmEnergy("2", 7200, 7200))}
+    first = {"sypd": "24", **edp_metadata(JobEnergy("1", 3600, 3600), simulated_years=1)}
+    second = {"sypd": "12", **edp_metadata(JobEnergy("2", 7200, 7200), simulated_years=1)}
 
     metadata = aggregate_edp([first, second])
 
@@ -43,7 +43,7 @@ def test_final_report_aggregates_and_reports_edp_without_using_it_for_selection(
         {
             "phase": "balancing", "iteration": "1", "member": "1", "chunk": str(chunk),
             "component_name": "coupled", "sypd": "24", "chsy": "10", "cpl_cost": "1",
-            **edp_metadata("24", SlurmEnergy(str(chunk), 3600, 3600)),
+            **edp_metadata(JobEnergy(str(chunk), 3600, 3600), simulated_years=1),
         }
         for chunk in (1, 2)
     ]
@@ -57,7 +57,7 @@ def test_final_report_aggregates_and_reports_edp_without_using_it_for_selection(
 
 
 def test_aggregate_edp_is_na_when_a_chunk_has_no_attributable_energy():
-    available = {"sypd": "24", **edp_metadata("24", SlurmEnergy("1", 3600, 3600))}
+    available = {"sypd": "24", **edp_metadata(JobEnergy("1", 3600, 3600), simulated_years=1)}
     unavailable = {"sypd": "24", "edp_status": "N/A: Slurm job ID not provided"}
 
     metadata = aggregate_edp([available, unavailable])
@@ -84,7 +84,7 @@ def test_dataset_records_edp_on_coupled_row_only(tmp_path):
         table,
         dataset,
         {"phase": "scalability", "iteration": 1, "member": 1, "chunk": 1, "packing": "packing.yml"},
-        edp_metadata("24", SlurmEnergy("1", 3600, 3600)),
+        edp_metadata(JobEnergy("1", 3600, 3600), simulated_years=1),
     )
     with dataset.open(newline="", encoding="utf8") as stream:
         rows = {row["component_name"]: row for row in csv.DictReader(stream)}

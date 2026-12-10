@@ -4,12 +4,13 @@ import shlex
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from subprocess import TimeoutExpired
 from typing import Any, Callable
 
 import yaml
 
 from ..config.models import ScriptEngineConfig, WorkflowConfig
-from ..metrics.ear import ear_accounting_command, parse_ear_energy
+from ..metrics.edp import parse_slurm_energy, slurm_accounting_command
 from .configs import (
     ExperimentLayout,
     ScriptEngineTask,
@@ -58,6 +59,9 @@ class PollResult:
 
 
 class ScriptEngineRunner:
+    execution_name = "ScriptEngine"
+    log_name = "autolb-se.log"
+
     def __init__(
         self,
         workflow_root: Path,
@@ -192,7 +196,7 @@ class ScriptEngineRunner:
         reset = f"{remote_runtime}/autolb-reset.yml"
         overlay = f"{remote_runtime}/autolb-allocation.yml"
         receipt = f"{remote_runtime}/.autolb-submission"
-        log = f"{remote_runtime}/autolb-se.log"
+        log = f"{remote_runtime}/{self.log_name}"
         token = safe_task_name(f"ALB_{task.name}")[:120]
         parts = [
             "set +e",
@@ -253,8 +257,8 @@ class ScriptEngineRunner:
         job_id = self._receipt(remote_runtime) or parse_submission_id(result.stdout + "\n" + result.stderr) or self._reconcile(task, remote_runtime)
         if not job_id:
             raise SimulationError(
-                f"ScriptEngine submission returned no Slurm job ID and could not be reconciled "
-                f"(exit {result.returncode}); inspect {remote_runtime}/autolb-se.log"
+                f"{self.execution_name} submission returned no Slurm job ID and could not be reconciled "
+                f"(exit {result.returncode}); inspect {remote_runtime}/{self.log_name}"
             )
         return Submission(job_id, remote_runtime, task.run_dir, task.name)
 
@@ -339,17 +343,17 @@ class ScriptEngineRunner:
     def _slurm_accounting(self, job_id: str) -> dict[str, object]:
         try:
             result = self.remote.run(
-                ear_accounting_command(job_id),
+                slurm_accounting_command(job_id),
                 timeout=self.options.submission_timeout_seconds,
                 check=False,
             )
-        except Exception:
-            return {"status": "N/A: EAR accounting query failed"}
+        except (OSError, ValueError, TimeoutExpired, RemoteError):
+            return {"status": "N/A: Slurm accounting query failed"}
         if not result.ok:
-            return {"status": "N/A: EAR accounting query failed"}
-        energy = parse_ear_energy(result.stdout, job_id)
+            return {"status": "N/A: Slurm accounting query failed"}
+        energy = parse_slurm_energy(result.stdout, job_id)
         if energy is None:
-            return {"status": "N/A: EAR batch energy unavailable"}
+            return {"status": "N/A: Slurm allocation energy unavailable or incomplete", "raw_output": result.stdout}
         return {
             "status": "available",
             "job_id": energy.job_id,

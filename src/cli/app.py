@@ -106,7 +106,8 @@ def main() -> None:
     elif args.case in {"ece4-scriptengine", "toy-model"}:
         if "CHANGE_ME" in config.read_text():
             parser.error("edit the CHANGE_ME site inputs before running")
-        call(f"{PACKAGE}.cli.run_ece4_scriptengine", ["--case", args.case, "--rootdir", str(workspace),
+        module = "scriptengine.orchestrator" if args.case == "toy-model" else "cli.run_ece4_scriptengine"
+        call(f"{PACKAGE}.{module}", ["--case", args.case, "--rootdir", str(workspace),
              "--config", str(config), "--state", str(output / "state.json"), *extra], workspace)
     else:
         parser.error("use autolb generate for Autosubmit, then autosubmit run EXPID")

@@ -15,6 +15,7 @@ Commands and file details for running and inspecting AutoLB are listed here. See
 Use `autolb --help` for the public entry points. For a direct workflow, keep
 the workspace, configuration and output directory unchanged when resuming.
 
+(direct-scriptengine-options)=
 ## Direct workflow options
 
 These options apply to `ece4-scriptengine` and `toy-model`.

@@ -59,7 +59,7 @@ class LocalScriptEngineRunner(ScriptEngineRunner):
         bindir = Path(command[0]).parent
         env = dict(os.environ, PATH=f"{bindir}:{os.environ.get('PATH', '')}")
         worker = '"$@"; rc=$?; printf "%s\\n" "$rc" > .autolb-local-exit.tmp && mv .autolb-local-exit.tmp .autolb-local-exit'
-        with (runtime / "autolb-se.log").open("w") as log:
+        with (runtime / self.log_name).open("w") as log:
             process = subprocess.Popen(["bash", "-c", worker, "autolb", *command], cwd=runtime,
                                        env=env, stdin=subprocess.DEVNULL, stdout=log,
                                        stderr=subprocess.STDOUT, start_new_session=True)
@@ -84,7 +84,7 @@ class LocalScriptEngineRunner(ScriptEngineRunner):
                 continue
             code = receipt.read_text(encoding="utf8").strip()
             if code != "0":
-                results[submission.job_id] = PollResult("FAILED", error=f"local ScriptEngine exit {code}; see {runtime}/autolb-se.log")
+                results[submission.job_id] = PollResult("FAILED", error=f"local {self.execution_name} exit {code}; see {runtime}/{self.log_name}")
                 continue
             try:
                 self._check_artifacts(submission)

@@ -1,11 +1,12 @@
 """Measured job energy and reporting-only energy-delay-product helpers."""
 from __future__ import annotations
 
+import calendar
 import math
+from datetime import datetime, timedelta
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
-SECONDS_PER_DAY = 86_400.0
 EDP_UNIT = "J s / simulated_year^2"
 EDP_POLICY = "reporting only; never used for candidate or final selection"
 
@@ -20,10 +21,6 @@ class JobEnergy:
     nodes: int | None = None
 
 
-# Compatibility for historical Slurm records and callers. New queries use EAR.
-SlurmEnergy = JobEnergy
-
-
 def _positive(value: object) -> float | None:
     try:
         parsed = float(str(value).strip())
@@ -32,42 +29,50 @@ def _positive(value: object) -> float | None:
     return parsed if math.isfinite(parsed) and parsed > 0 else None
 
 
-def parse_slurm_energy(output: str, job_id: str) -> SlurmEnergy | None:
-    """Parse `sacct -X -n -P` JobIDRaw,ElapsedRaw,ConsumedEnergyRaw output."""
-    for line in output.splitlines():
-        fields = [field.strip() for field in line.split("|")]
-        if len(fields) < 3:
-            continue
-        observed_id = fields[0].split(".", 1)[0]
-        if observed_id != str(job_id):
-            continue
-        elapsed = _positive(fields[1])
-        energy = _positive(fields[2])
-        if elapsed is None or energy is None:
-            return None
-        return SlurmEnergy(str(job_id), elapsed, energy)
-    return None
+def slurm_accounting_command(job_id: str) -> str:
+    if not str(job_id).isascii() or not str(job_id).isdigit():
+        raise ValueError("invalid Slurm job ID")
+    return (
+        f"LC_ALL=C sacct -X -n -P -j {job_id} "
+        "--format=JobIDRaw,State,ExitCode,NNodes,ElapsedRaw,ConsumedEnergyRaw"
+    )
+
+
+def parse_slurm_energy(output: str, job_id: str, expected_nodes: int | None = None) -> JobEnergy | None:
+    """Accept exactly one successful allocation row, never its steps."""
+    records = [fields for line in output.splitlines()
+               if (fields := [field.strip() for field in line.split("|")])[0] == str(job_id)]
+    if len(records) != 1 or len(records[0]) != 6:
+        return None
+    _, state, exit_code, nodes_raw, elapsed_raw, energy_raw = records[0]
+    if not all(value.isascii() and value.isdigit() for value in (nodes_raw, elapsed_raw, energy_raw)):
+        return None
+    nodes, elapsed, energy = map(_positive, (nodes_raw, elapsed_raw, energy_raw))
+    if (state != "COMPLETED" or exit_code != "0:0" or nodes is None or not nodes.is_integer()
+            or elapsed is None or energy is None or energy >= 2**64 - 2
+            or (expected_nodes is not None and nodes != expected_nodes)):
+        return None
+    return JobEnergy(str(job_id), elapsed, energy, nodes=int(nodes))
 
 
 def unavailable_edp(reason: str) -> dict[str, str]:
     return {"edp_status": f"N/A: {reason}"}
 
 
-def slurm_energy_from_mapping(data: Mapping[str, object] | None) -> SlurmEnergy | None:
-    if not data or data.get("status") != "available":
+def slurm_energy_from_mapping(data: Mapping[str, object] | None) -> JobEnergy | None:
+    if (not data or data.get("status") != "available" or data.get("source") != "slurm_sacct"
+            or data.get("scope") != "slurm_job_total"):
         return None
     elapsed = _positive(data.get("elapsed_seconds"))
     energy = _positive(data.get("energy_joules"))
     job_id = str(data.get("job_id", "")).strip()
     if not job_id or elapsed is None or energy is None:
         return None
-    return JobEnergy(job_id, elapsed, energy, str(data.get("source") or "slurm_sacct"),
-                     str(data.get("scope") or "slurm_job_total"), data.get("nodes"))
+    return JobEnergy(job_id, elapsed, energy, nodes=data.get("nodes"))
 
 
 def edp_metadata(
-    sypd: object,
-    energy: SlurmEnergy | None,
+    energy: JobEnergy | None,
     unavailable_reason: str | None = None,
     simulated_years: object = None,
 ) -> dict[str, str]:
@@ -77,15 +82,8 @@ def edp_metadata(
     if _positive(energy.elapsed_seconds) is None or _positive(energy.energy_joules) is None:
         return unavailable_edp("invalid energy accounting")
     work = _positive(simulated_years)
-    work_source = "explicit_interval" if work is not None else "legacy_sypd_runtime_inference"
     if work is None:
-        if energy.source == "ear_eacct" or simulated_years is not None:
-            return unavailable_edp("explicit simulated duration required")
-        # Preserve historical records; new EAR records never infer work from runtime.
-        throughput = _positive(sypd)
-        if throughput is None:
-            return unavailable_edp("invalid coupled SYPD")
-        work = throughput * energy.elapsed_seconds / SECONDS_PER_DAY
+        return unavailable_edp("explicit simulated duration required")
     simulated_years = work
     energy_per_year = energy.energy_joules / simulated_years
     delay_per_year = energy.elapsed_seconds / simulated_years
@@ -100,7 +98,7 @@ def edp_metadata(
         "energy_nodes": str(energy.nodes or ""),
         "energy_elapsed_seconds": str(energy.elapsed_seconds),
         "simulated_years": str(simulated_years),
-        "simulated_years_source": work_source,
+        "simulated_years_source": "explicit_interval",
         "energy_joules_per_simulated_year": str(energy_per_year),
         "delay_seconds_per_simulated_year": str(delay_per_year),
         "edp_joule_seconds_per_simulated_year_squared": str(energy_per_year * delay_per_year),
@@ -111,6 +109,8 @@ def edp_metadata(
 def aggregate_edp(rows: Iterable[Mapping[str, str]]) -> dict[str, str]:
     """Aggregate chunk EDP using total energy, elapsed time, and simulated years."""
     samples = list(rows)
+    if any(row.get("measurement_source") == "synthetic" for row in samples):
+        return unavailable_edp("synthetic measurements")
     available: list[tuple[float, float, float]] = []
     statuses: list[str] = []
     for row in samples:
@@ -121,9 +121,6 @@ def aggregate_edp(rows: Iterable[Mapping[str, str]]) -> dict[str, str]:
         energy = _positive(row.get("energy_joules"))
         elapsed = _positive(row.get("energy_elapsed_seconds") or row.get("slurm_elapsed_seconds"))
         work = _positive(row.get("simulated_years"))
-        if work is None and row.get("energy_source") != "ear_eacct":
-            throughput = _positive(row.get("sypd"))
-            work = throughput * elapsed / SECONDS_PER_DAY if throughput and elapsed else None
         if energy is None or elapsed is None or work is None:
             statuses.append("N/A: incomplete energy fields")
             continue
@@ -165,6 +162,24 @@ def aggregate_edp(rows: Iterable[Mapping[str, str]]) -> dict[str, str]:
 
 
 def edp_value(row: Mapping[str, str]) -> float | None:
-    if row.get("edp_status") != "available":
+    if row.get("measurement_source") == "synthetic" or row.get("edp_status") != "available":
         return None
     return _positive(row.get("edp_joule_seconds_per_simulated_year_squared"))
+
+
+def scheduled_simulated_years(start_date: str, chunk_size: int, chunk_unit: str) -> float:
+    """Convert an explicit Gregorian simulation interval to 365-day years."""
+    if chunk_size <= 0:
+        raise ValueError("chunk size must be positive")
+    start = datetime.strptime(start_date[:8], "%Y%m%d")
+    unit = chunk_unit.lower()
+    if unit in ("year", "month"):
+        months = chunk_size * (12 if unit == "year" else 1)
+        year, month0 = divmod(start.year * 12 + start.month - 1 + months, 12)
+        end = start.replace(year=year, month=month0 + 1,
+                            day=min(start.day, calendar.monthrange(year, month0 + 1)[1]))
+    elif unit in ("day", "hour"):
+        end = start + timedelta(**{unit + "s": chunk_size})
+    else:
+        raise ValueError(f"unsupported simulation chunk unit: {chunk_unit}")
+    return (end - start).total_seconds() / (365 * 86400)

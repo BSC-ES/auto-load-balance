@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..cli.collect_metrics_autosubmit import validate_table
-from ..metrics.dataset import append_table, canonical_component, lucia_component_name
+from ..metrics.dataset import append_table, lucia_component_name
 from ..metrics.validation import validate_metric_rows
 from ..metrics.edp import edp_metadata, slurm_energy_from_mapping
 from ..config.models import WorkflowConfig
@@ -108,12 +108,6 @@ class LuciaProcessor:
             table = log_dir / "lucia_lite_results" / "table.csv"
             self._validate_complete(table, packing_path)
             validate_table(table, packing_path, self.config_path, self.config._case or "ece4-scriptengine")
-            with table.open(newline="", encoding="utf8") as stream:
-                coupled = next(
-                    (row for row in csv.DictReader(stream)
-                     if canonical_component(row.get("component_name", "")) == "coupled"),
-                    None,
-                )
             provenance_path = log_dir / "autolb-provenance.json"
             provenance_metadata = {}
             if provenance_path.is_file():
@@ -133,18 +127,17 @@ class LuciaProcessor:
                     "provenance_path": str(provenance_path),
                     "provenance_sha256": hashlib.sha256(payload).hexdigest(),
                 }
-                coupled_metadata = edp_metadata(None, None, "synthetic measurements")
+                coupled_metadata = edp_metadata(None, "synthetic measurements")
             elif self.config._case == "toy-model":
                 raise PostProcessingError(f"missing synthetic provenance: {provenance_path}")
             elif len(chunks) != 1:
-                coupled_metadata = edp_metadata(None, None, "one Slurm job spans multiple Lucia chunks")
-            elif (slurm_accounting or {}).get("nodes") not in (None, task.nodes):
-                coupled_metadata = edp_metadata(None, None, "EAR node coverage does not match allocation")
+                coupled_metadata = edp_metadata(None, "one Slurm job spans multiple Lucia chunks")
+            elif (slurm_accounting or {}).get("status") == "available" and slurm_accounting.get("nodes") != task.nodes:
+                coupled_metadata = edp_metadata(None, "Slurm node coverage does not match allocation")
             else:
                 status = str((slurm_accounting or {}).get("status", "energy unavailable"))
-                reason = status.removeprefix("N/A: ")
+                reason = "invalid Slurm accounting" if status == "available" else status.removeprefix("N/A: ")
                 coupled_metadata = edp_metadata(
-                    coupled.get("sypd") if coupled else None,
                     slurm_energy_from_mapping(slurm_accounting),
                     reason,
                     simulated_years=(slurm_accounting or {}).get("simulated_years"),

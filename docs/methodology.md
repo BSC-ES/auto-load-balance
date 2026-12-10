@@ -25,12 +25,19 @@ and normalization. A CHSY improvement does not imply an energy saving.
 
 ### Energy accounting
 
-On MN5, AutoLB uses the aggregate EAR batch record, not a sum of overlapping
-job steps. It divides energy and elapsed time by the simulated duration before
-multiplying them. The result covers the accounted allocation, not facility or
-component energy. Missing or unattributable records produce `N/A`.
-Compare only equivalent workloads and accounting boundaries. The aggregate
-record avoids counting overlapping application steps twice.
+AutoLB reads `ConsumedEnergyRaw` (joules) and `ElapsedRaw` (seconds) from
+the same successful Slurm allocation record using `sacct -X`. It never adds
+job steps or multiplies energy by the node count. The record must match
+the expected nodes and one simulation interval with an explicit duration
+in 365-day simulated years. Energy and time are both normalized by that
+duration: `EDP = energy × elapsed / simulated_years²` (J s / simulated year²).
+For distinct chunks, sum energy, elapsed time and simulated duration before
+normalizing. Do not compare results with different accounting boundaries.
+
+If accounting is disabled, delayed, ambiguous or incomplete, or reports
+zero energy, EDP is `N/A` without affecting SYPD or CHSY. This metric covers
+the accounted allocation, including job overhead, not component or facility
+energy. Synthetic runs never report physical EDP.
 
 ## How layouts are proposed
 

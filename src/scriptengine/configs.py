@@ -12,7 +12,7 @@ import yaml
 
 from ..config.models import ScriptEngineConfig, WorkflowConfig
 from ..packing import Packing
-from ..metrics.ear import scheduled_simulated_years
+from ..metrics.edp import scheduled_simulated_years
 
 
 @dataclass(frozen=True)

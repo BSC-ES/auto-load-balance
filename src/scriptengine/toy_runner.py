@@ -9,6 +9,9 @@ from .runner import PreflightError, PreflightResult, ScriptEngineRunner
 
 
 class ToyModelRunner(ScriptEngineRunner):
+    execution_name = "Toy Model"
+    log_name = "autolb-toy-model.log"
+
     def experiment_layout(self):
         if self._experiment_layout is None:
             files = [self._root(f"autolb_toy_model/{name}") for name in ("run.py", "timeline.py")]
@@ -61,7 +64,7 @@ class ToyModelRunner(ScriptEngineRunner):
         receipt = shlex.quote(f"{remote_runtime}/.autolb-submission")
         submit = ["sbatch", "--parsable", "--nodes=1", "--ntasks=1", "--cpus-per-task=1",
                   f"--job-name={token}", f"--account={slurm.account}", f"--qos={slurm.qos}",
-                  f"--time={slurm.wallclock_min}", f"--output={remote_runtime}/autolb-se.log"]
+                  f"--time={slurm.wallclock_min}", f"--output={remote_runtime}/{self.log_name}"]
         if slurm.partition:
             submit.append(f"--partition={slurm.partition}")
         if slurm.export:
