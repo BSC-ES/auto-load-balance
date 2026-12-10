@@ -28,13 +28,24 @@ class ConfigManager:
             if not isinstance(data, dict):
                 raise ConfigError("Configuration root must be a mapping")
             config = WorkflowConfig.model_validate(data, context={"case": case})
-            if case in {"ece4-as4", "ece4-scriptengine", "balancer"} and config.packing_rules is None:
+            if case in {"ece4-as4", "ece4-scriptengine", "toy-model", "balancer"} and config.packing_rules is None:
                 raise ConfigError(f"{case} requires packing_rules")
             if case == "ece3-as3":
                 if config.packing_rules is not None or not config.fixed_processes:
                     raise ConfigError("ece3-as3 requires fixed_processes and must not define packing_rules")
             if case == "ece4-scriptengine" and config.scriptengine is None:
                 raise ConfigError("ece4-scriptengine requires the scriptengine section")
+            if case == "toy-model":
+                import re
+
+                toy = config.toy_model
+                names = config.components.balanced
+                if (toy is None or config.scriptengine is not None or len(names) != 2
+                        or set(toy.curves) != set(names) or config.fixed_processes
+                        or any(not re.fullmatch(r"[a-z][a-z0-9_]*", name)
+                               or name in {"coupled", "idle", "nodes", "oifs", "nemo", "openifs", "oceanx", "atmifs", "rnfmap"}
+                               for name in names)):
+                    raise ConfigError("toy-model requires two generic components with matching curves and no auxiliary processes")
             config._source_text = source
             config._source_path = str(config_path.resolve())
             config._case = case

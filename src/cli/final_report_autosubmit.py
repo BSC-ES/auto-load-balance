@@ -161,7 +161,7 @@ def main() -> None:
     eligible = [row for row in coupled if row["balance_target_met"]] if balance_enforced else []
     best = max((eligible or coupled) if balance_enforced else coupled, key=lambda row: row["objective"])
 
-    if spec.name == "ece4-scriptengine" and config.balancing.refinement == "measured_transfer":
+    if spec.name in {"ece4-scriptengine", "toy-model"} and config.balancing.refinement == "measured_transfer":
         models, excluded = saved_scalability_fit(artifact_dir, rows)
     else:
         analysis = analyze_measurements(config, rows, spec.name, propose=False)

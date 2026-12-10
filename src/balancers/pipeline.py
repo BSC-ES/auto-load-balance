@@ -82,9 +82,10 @@ def analyze_scriptengine_round(config, rows, iteration, min_max_steps=None):
         from .measured_transfer import select_candidates
         return Analysis({}, set(), select_candidates(config, rows), {"method": "measured_transfer"},
                         "not applied: measured transfer does not fit")
+    case = getattr(config, "_case", None) or "ece4-scriptengine"
     if min_max_steps is not None:
-        return analyze_measurements(config, rows, "ece4-scriptengine", min_max_steps=min_max_steps)
-    return analyze_measurements(config, rows, "ece4-scriptengine")
+        return analyze_measurements(config, rows, case, min_max_steps=min_max_steps)
+    return analyze_measurements(config, rows, case)
 
 
 def propose_candidates(config, models, rows, excluded, case):

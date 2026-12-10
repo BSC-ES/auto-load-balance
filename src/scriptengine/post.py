@@ -107,7 +107,7 @@ class LuciaProcessor:
                 raise PostProcessingError(f"Lucia failed for {task.name} chunk {chunk}: {result.stderr.strip()}")
             table = log_dir / "lucia_lite_results" / "table.csv"
             self._validate_complete(table, packing_path)
-            validate_table(table, packing_path, self.config_path, "ece4-scriptengine")
+            validate_table(table, packing_path, self.config_path, self.config._case or "ece4-scriptengine")
             with table.open(newline="", encoding="utf8") as stream:
                 coupled = next(
                     (row for row in csv.DictReader(stream)
@@ -134,6 +134,8 @@ class LuciaProcessor:
                     "provenance_sha256": hashlib.sha256(payload).hexdigest(),
                 }
                 coupled_metadata = edp_metadata(None, None, "synthetic measurements")
+            elif self.config._case == "toy-model":
+                raise PostProcessingError(f"missing synthetic provenance: {provenance_path}")
             elif len(chunks) != 1:
                 coupled_metadata = edp_metadata(None, None, "one Slurm job spans multiple Lucia chunks")
             elif (slurm_accounting or {}).get("nodes") not in (None, task.nodes):

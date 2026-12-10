@@ -41,6 +41,7 @@ modifies the CSV nor submits jobs.
 
 | Starting point | Case | What submits jobs? |
 | --- | --- | --- |
+| Synthetic validation without a compiled model | [`toy-model`](toy-model.md) | AutoLB locally or through Slurm |
 | Compiled EC-Earth 4 project with ScriptEngine and Slurm | [`ece4-scriptengine`](#direct-scriptengine) | AutoLB through ScriptEngine |
 | Working EC-Earth 4 experiment with Autosubmit 4 | [`ece4-as4`](#autosubmit) | Autosubmit |
 | Working EC-Earth 3 experiment with Autosubmit 3 | [`ece3-as3`](#autosubmit) | Autosubmit |
@@ -79,7 +80,7 @@ for changed inputs. See [Reference](reference.md#direct-scriptengine-options).
 For a project with a local ScriptEngine platform, omit SSH and Slurm settings
 and use absolute project and environment paths. The workflow commands are
 unchanged. If completion cannot be confirmed after an interruption, inspect
-the local task log and receipt before retrying. See the [Toy Model example](toy-model.md#run-locally).
+the local task log and receipt before retrying. For synthetic studies, use the separate [Toy Model case](toy-model.md#run-locally).
 
 ## Autosubmit
 

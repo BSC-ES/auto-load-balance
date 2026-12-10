@@ -103,7 +103,7 @@ def main() -> None:
     elif args.case == "balancer":
         call(f"{PACKAGE}.cli.run_balancer", ["--case", args.case, "--config", str(config),
              "--output-dir", str(output), *extra], workspace)
-    elif args.case == "ece4-scriptengine":
+    elif args.case in {"ece4-scriptengine", "toy-model"}:
         if "CHANGE_ME" in config.read_text():
             parser.error("edit the CHANGE_ME site inputs before running")
         call(f"{PACKAGE}.cli.run_ece4_scriptengine", ["--case", args.case, "--rootdir", str(workspace),

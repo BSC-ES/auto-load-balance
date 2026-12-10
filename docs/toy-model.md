@@ -1,46 +1,57 @@
 # Toy Model
 
-The independent [EC-Earth 4 ToyModel](https://github.com/BSC-ES/ece4-toy-model)
-tests the complete AutoLB workflow without compiling or running EC-Earth. It
-uses configurable fictitious curves to generate NetCDF timing traces. AutoLB
-runs the same ScriptEngine workflow and processes the traces with Lucia Lite.
+`autolb-toy-model` is a standalone reference integration for AutoLB. It uses
+two virtual components, configurable CSV scaling curves and synthetic NetCDF
+timelines. AutoLB runs Lucia Lite in standard timeline mode and marks the
+measurements and final report as synthetic. These results do not benchmark
+physical performance or energy.
 
 ## Run locally
 
-Install AutoLB and follow **Quickstart → Local** in the ToyModel repository.
-Copy `config/ece4-toy-model-local.yml` into the AutoLB checkout and set the
-absolute `project_root` and `conda_prefix` paths.
+Install AutoLB with Lucia Lite (see the [User Guide](user-guide.md)).
+On the same host, install the Toy Model dependencies:
 
 ```bash
-autolb run --case ece4-scriptengine --config ./ece4-toy-model-local.yml --output-dir ./toy-study --initialize
-autolb run --case ece4-scriptengine --config ./ece4-toy-model-local.yml --output-dir ./toy-study
+python -m pip install /path/to/autolb-toy-model
+autolb init ./toy-study --case toy-model
 ```
 
-The first command prepares the study without running simulations. The second
-runs ScriptEngine locally, without SSH or Slurm.
+Set `toy_model.project_root` to the absolute path of the Toy Model checkout
+and `toy_model.python` to the absolute path of the Python executable in that
+environment. Then run:
+
+```bash
+autolb run --workspace ./toy-study --case toy-model
+```
+
+Find the CSV and report under `toy-study/out/state/`. To inspect the graph
+without submitting jobs, append `--initialize` to the run command.
 
 ## Run with Slurm
 
-1. [Install AutoLB](user-guide.md#install-autolb).
-2. Follow **Quickstart → Remote HPC (Slurm)** in the ToyModel repository to set
-   up the project and ScriptEngine environment on the HPC host. Copy
-   `config/ece4-toy-model-remote.yml` to your AutoLB host and fill in the SSH,
-   project, environment and Slurm settings.
-3. Initialize the study, review the graph, then run it:
+Stage the same Toy Model checkout and Python dependencies on the execution
+host. Use remote paths for `project_root` and `python`. Add the following to
+the `toy_model` section:
 
-```bash
-autolb run --case ece4-scriptengine --config ./ece4-toy-model-remote.yml --output-dir ./toy-study --initialize
-autolb run --case ece4-scriptengine --config ./ece4-toy-model-remote.yml --output-dir ./toy-study
+```yaml
+  remote_host: ssh-alias
+  slurm:
+    account: my-account
+    qos: my-qos
+    partition: my-partition
+    wallclock_min: "5"
 ```
 
-The second command submits jobs to Slurm. Use a fresh output directory when
-switching execution profiles.
+Use a new study directory. AutoLB submits each simulation via SSH as a
+**one-node, one-task, one-CPU job**, irrespective of the virtual node count.
+The host must be accessible via noninteractive SSH and support Slurm
+accounting. Set `toy_model.output_remote` if the checkout is not writable.
 
-## Read the results
+## Configure components
 
-Open `toy-study/state/final_report.pdf` and `toy-study/state/measurements.csv`.
-The report ranks evaluated layouts under the configured speed–cost preference.
-AutoLB labels the report and measurements as **synthetic** using the ToyModel’s
-provenance file. It rejects mixtures with unidentified measurements or other
-synthetic scenarios. Node and rank counts are virtual. Do not compare these
-results with real EC-Earth performance or use them to infer energy use. See [Understanding results](user-guide.md#understanding-results).
+The keys of `toy_model.curves` must match the two names in
+`components.balanced`. Curve paths can be absolute or relative to
+`project_root`; each CSV has `nproc,SYPD` columns in ascending rank order.
+AutoLB writes a `distribution.json` per simulation with virtual node count,
+rank totals, per-node groups and threads. The model validates and preserves
+this report alongside the traces and synthetic provenance.

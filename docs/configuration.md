@@ -7,6 +7,7 @@ AutoLB profiles are YAML files under `config/`. They describe the computational 
 | `ecearth4-as4.yml` | `ece4-as4` | ScriptEngine taskset packing with threaded OIFS |
 | `ecearth3-as3.yml` | `ece3-as3` | Whole-node raw MPI allocation |
 | `ecearth4-scriptengine.yml` | `ece4-scriptengine` | Direct ScriptEngine taskset packing plus remote execution settings |
+| `toy-model.yml` | `toy-model` | Virtual node/process distribution for the standalone [Toy Model](toy-model.md) |
 
 Case selection is made on the command line, not in YAML. All profile keys are validated strictly; unknown keys are rejected.
 

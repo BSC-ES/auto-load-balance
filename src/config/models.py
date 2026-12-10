@@ -67,7 +67,7 @@ class ScalabilityConfig(BaseModel):
         if "members" not in self.model_fields_set:
             case = (info.context or {}).get("case")
             self.members = min(SCALABILITY_MEMBERS, self.max_nodes - self.min_nodes + 1)
-            if case in {"ece3-as3", "ece4-as4", "ece4-scriptengine"} and self.members < 3:
+            if case in {"ece3-as3", "ece4-as4", "ece4-scriptengine", "toy-model"} and self.members < 3:
                 raise ValueError("default scalability study needs at least three node counts; widen min_nodes/max_nodes or explicitly override members")
         if self.members > self.max_nodes - self.min_nodes + 1:
             raise ValueError("scalability.members requires distinct node counts within the configured range")
@@ -150,6 +150,33 @@ class ScriptEngineConfig(BaseModel):
         return self
 
 
+class ToyModelConfig(BaseModel):
+    """Executable and curve inputs for the standalone synthetic model."""
+    model_config = ConfigDict(extra="forbid")
+
+    project_root: str
+    python: str
+    curves: dict[str, str]
+    output_local: str = "out"
+    output_remote: str = ".out/autolb"
+    remote_host: str | None = None
+    remote_user: str | None = None
+    ssh_known_hosts_file: str | None = None
+    slurm: SlurmExecutionConfig | None = None
+
+    @model_validator(mode="after")
+    def validate_execution(self):
+        from pathlib import Path
+
+        if not all(Path(path).is_absolute() for path in (self.project_root, self.python)):
+            raise ValueError("toy_model requires absolute project_root and python")
+        if bool(self.remote_host) != bool(self.slurm):
+            raise ValueError("toy_model remote_host and slurm must be set together")
+        if not self.remote_host and (self.remote_user or self.ssh_known_hosts_file):
+            raise ValueError("local toy_model does not use SSH settings")
+        return self
+
+
 class WorkflowConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -162,6 +189,7 @@ class WorkflowConfig(BaseModel):
     fixed_processes: dict[str, int] = Field(default_factory=dict)
     env: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
     scriptengine: ScriptEngineConfig | None = None
+    toy_model: ToyModelConfig | None = None
     _source_text: str | None = PrivateAttr(default=None)
     _source_path: str | None = PrivateAttr(default=None)
     _case: str | None = PrivateAttr(default=None)
@@ -179,7 +207,7 @@ class WorkflowConfig(BaseModel):
         if isinstance(balancing, dict):
             balancing = dict(balancing)
             balancing.pop("local_refinement_steps", None)
-            if case == "ece4-scriptengine" and balancing.get("method", "function_fit") == "function_fit":
+            if case in {"ece4-scriptengine", "toy-model"} and balancing.get("method", "function_fit") == "function_fit":
                 balancing.setdefault("refinement", "measured_transfer")
             data["balancing"] = balancing
         contract = data.get("scriptengine")

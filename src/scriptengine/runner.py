@@ -221,8 +221,11 @@ class ScriptEngineRunner:
                 return value
         return None
 
-    def _reconcile(self, task: ScriptEngineTask) -> str | None:
-        token = safe_task_name(f"ALB_{task.name}")[:120]
+    def _job_token(self, task, runtime):
+        return safe_task_name(f"ALB_{task.name}")[:120]
+
+    def _reconcile(self, task: ScriptEngineTask, runtime: str) -> str | None:
+        token = self._job_token(task, runtime)
         result = self.remote.run(
             f"squeue -h -n {shlex.quote(token)} -o %A",
             check=False,
@@ -247,7 +250,7 @@ class ScriptEngineRunner:
             timeout=self.options.submission_timeout_seconds,
             check=False,
         )
-        job_id = self._receipt(remote_runtime) or parse_submission_id(result.stdout + "\n" + result.stderr) or self._reconcile(task)
+        job_id = self._receipt(remote_runtime) or parse_submission_id(result.stdout + "\n" + result.stderr) or self._reconcile(task, remote_runtime)
         if not job_id:
             raise SimulationError(
                 f"ScriptEngine submission returned no Slurm job ID and could not be reconciled "
@@ -256,7 +259,7 @@ class ScriptEngineRunner:
         return Submission(job_id, remote_runtime, task.run_dir, task.name)
 
     def recover(self, task: ScriptEngineTask, remote_runtime: str, known_job_id: str | None = None) -> Submission | None:
-        job_id = known_job_id or self._receipt(remote_runtime) or self._reconcile(task)
+        job_id = known_job_id or self._receipt(remote_runtime) or self._reconcile(task, remote_runtime)
         if not job_id:
             return None
         return Submission(job_id, remote_runtime, task.run_dir, task.name)

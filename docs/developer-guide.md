@@ -11,7 +11,8 @@ CLI → configuration → execution adapter → measurements → optimizer → r
 | `src/cli/`, `src/config/` | Commands, case selection, validated profiles and provenance. |
 | `src/balancers/` | Fitting, candidate search and measured transfers. |
 | `src/packing/`, `src/allocation/` | Backend-specific node, rank, thread and core accounting. |
-| `src/scriptengine/`, `scripts/` | Direct workflow state, scheduler interaction and Autosubmit job generation. |
+| `src/scriptengine/`, `scripts/` | Shared direct workflow state, scheduler interaction and Autosubmit job generation. |
+| `src/scriptengine/toy_runner.py` | Standalone Toy Model runner; reuses direct execution state, Slurm polling and Lucia post-processing without invoking ScriptEngine. |
 | `src/metrics/`, `src/plotters/` | Measurement validation, CSV accumulation and reports. |
 
 Use `ConfigManager.load_config(path, case=...)` for consistent defaults and

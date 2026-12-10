@@ -158,9 +158,9 @@ def _write_candidates(root: Path, iteration: int, config: WorkflowConfig, models
         result.append({**candidate_record(config, models, candidate, member, packing_path), "iteration": iteration})
     output = state_dir / f"candidates_{iteration}.yml"
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(yaml.safe_dump({"case": "ece4-scriptengine", "iteration": iteration, "candidates": result}, sort_keys=False), encoding="utf8")
+    output.write_text(yaml.safe_dump({"case": config._case or "ece4-scriptengine", "iteration": iteration, "candidates": result}, sort_keys=False), encoding="utf8")
     audit = {
-        "case": "ece4-scriptengine",
+        "case": config._case or "ece4-scriptengine",
         "iteration": iteration,
         "samples": len(rows),
         "excluded": sorted(str(item) for item in excluded),
@@ -193,11 +193,11 @@ def _generate_candidates(
         rows,
         candidates,
         models,
-        random_candidate_space(config, models, config.balancing.optimizer_samples, "ece4-scriptengine", rows),
+        random_candidate_space(config, models, config.balancing.optimizer_samples, config._case or "ece4-scriptengine", rows),
         excluded,
         iteration,
         config,
-        case="ece4-scriptengine",
+        case=config._case or "ece4-scriptengine",
         output_dir=state_dir,
         candidate_dir=state_dir,
     )
@@ -218,13 +218,13 @@ def _update_balancing_jobs(state: dict[str, Any], iteration: int, state_dir: Pat
         job["remote_runtime"] = None
 
 
-def _run_final_report(root: Path, config_path: Path, dataset: Path, output: Path) -> None:
+def _run_final_report(root: Path, config_path: Path, dataset: Path, output: Path, case="ece4-scriptengine") -> None:
     command = [
         sys.executable,
         "-m",
         f"{__package__.split('.')[0]}.cli.final_report_autosubmit",
         "--case",
-        "ece4-scriptengine",
+        case,
         "--config",
         str(config_path),
         "--dataset",
@@ -242,18 +242,22 @@ def _run_final_report(root: Path, config_path: Path, dataset: Path, output: Path
 
 
 class ScriptEngineOrchestrator:
-    def __init__(self, root: Path, config_path: Path, state_path: Path, options: ScriptEngineOptions | None = None):
+    def __init__(self, root: Path, config_path: Path, state_path: Path, options: ScriptEngineOptions | None = None, *, case="ece4-scriptengine"):
         self.root = root.resolve()
         self.config_path = config_path.resolve()
         self.state_path = state_path.resolve()
         self.state_dir = self.state_path.parent / self.state_path.stem
-        self.spec, self.config, _ = resolve_case(self.root, "ece4-scriptengine", self.config_path)
-        if not self.config.scriptengine:
-            raise OrchestrationError("ece4-scriptengine requires the scriptengine configuration section")
-        self.contract = self.config.scriptengine
+        self.spec, self.config, _ = resolve_case(self.root, case, self.config_path)
         self.options = options or ScriptEngineOptions()
         self._experiment_layout: ExperimentLayout | None = None
-        runner_type = ScriptEngineRunner if self.contract.remote_host else LocalScriptEngineRunner
+        if case == "toy-model":
+            from .toy_runner import LocalToyModelRunner, ToyModelRunner
+
+            self.contract = self.config.toy_model
+            runner_type = ToyModelRunner if self.contract.remote_host else LocalToyModelRunner
+        else:
+            self.contract = self.config.scriptengine
+            runner_type = ScriptEngineRunner if self.contract.remote_host else LocalScriptEngineRunner
         self.runner = runner_type(self.root, self.config, self.contract, options=self.options)
         self.dataset = self.state_dir / "measurements.csv"
         self.resolved_path = self.state_dir / "config.resolved.yml"
@@ -287,7 +291,7 @@ class ScriptEngineOrchestrator:
             state = read_state(self.state_path)
             assert_compatible(state, input_digest)
             if self.resolved_path.exists():
-                frozen = ConfigManager.load_config(self.resolved_path, case="ece4-scriptengine")
+                frozen = ConfigManager.load_config(self.resolved_path, case=self.spec.name)
                 if frozen.model_dump(mode="json") != self.config.model_dump(mode="json"):
                     raise OrchestrationError("resolved configuration differs from study inputs")
             else:
@@ -295,7 +299,8 @@ class ScriptEngineOrchestrator:
             return state
         ConfigManager.write_snapshot(self.config, self.state_dir)
         state_key = hashlib.sha256(str(self.state_path).encode("utf8")).hexdigest()[:8]
-        workflow_id = f"scriptengine-{state_key}-{input_digest[:8]}"
+        adapter = "toy-model" if self.spec.name == "toy-model" else "scriptengine"
+        workflow_id = f"{adapter}-{state_key}-{input_digest[:8]}"
         jobs = build_initial_jobs(self.config, layout, self.state_dir, workflow_id)
         state = create_state(workflow_id, input_digest, jobs)
         state["experiment_layout"] = {
@@ -397,7 +402,8 @@ class ScriptEngineOrchestrator:
             self._transition(state, job["id"], "completed")
         elif job["kind"] == "final_report":
             report = self.state_dir / "final_report.yml"
-            _run_final_report(self.root, self.resolved_path, self.dataset, report)
+            report_args = {"case": self.spec.name} if self.spec.name == "toy-model" else {}
+            _run_final_report(self.root, self.resolved_path, self.dataset, report, **report_args)
             self._transition(state, job["id"], "completed", report=str(report))
         else:
             raise OrchestrationError(f"unknown workflow job kind: {job['kind']}")
@@ -537,7 +543,7 @@ def _nonnegative_int(value: str) -> int:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run AutoLB directly through EC-Earth 4 ScriptEngine.")
-    parser.add_argument("--case", required=True, choices=("ece4-scriptengine",))
+    parser.add_argument("--case", required=True, choices=("ece4-scriptengine", "toy-model"))
     parser.add_argument("--rootdir", type=Path, default=Path(__file__).resolve().parents[2] if __package__.startswith("src.") else Path.cwd())
     parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--state", type=Path, default=None)
@@ -555,21 +561,20 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _default_state_path(root: Path, config_path: Path) -> Path:
-    _, config, _ = resolve_case(root, "ece4-scriptengine", config_path)
-    if not config.scriptengine:
-        raise OrchestrationError("ece4-scriptengine requires the scriptengine configuration section")
-    output_local = Path(config.scriptengine.output_local)
+def _default_state_path(root: Path, config_path: Path, case="ece4-scriptengine") -> Path:
+    _, config, _ = resolve_case(root, case, config_path)
+    contract = config.toy_model if case == "toy-model" else config.scriptengine
+    output_local = Path(contract.output_local)
     if not output_local.is_absolute():
         output_local = root / output_local
-    return output_local / "scriptengine" / "state.json"
+    return output_local / ("toy-model" if case == "toy-model" else "scriptengine") / "state.json"
 
 
 def main() -> None:
     args = parse_args()
     root = args.rootdir.resolve()
-    config_path = (args.config or root / "config" / "ecearth4-scriptengine.yml").resolve()
-    state_path = args.state.resolve() if args.state else _default_state_path(root, config_path)
+    _, _, config_path = resolve_case(root, args.case, args.config)
+    state_path = args.state.resolve() if args.state else _default_state_path(root, config_path, args.case)
     options = ScriptEngineOptions(
         poll_interval_seconds=args.poll_interval_seconds,
         submission_timeout_seconds=args.submission_timeout_seconds,
@@ -577,7 +582,7 @@ def main() -> None:
         lucia_script=args.lucia_script,
         lucia_average=tuple(args.lucia_average),
     )
-    orchestrator = ScriptEngineOrchestrator(root, config_path, state_path, options)
+    orchestrator = ScriptEngineOrchestrator(root, config_path, state_path, options, case=args.case)
     if args.preflight:
         print(json.dumps(orchestrator.preflight(), indent=2))
         return
@@ -600,7 +605,7 @@ def main() -> None:
     print(json.dumps(ConfigManager.summary(orchestrator.config)), file=sys.stderr)
     orchestrator.run(retry_failed=args.retry_failed, stop_after=args.stop_after)
     outcome = f"stopped after {args.stop_after}" if args.stop_after else "completed"
-    print(f"AutoLB ScriptEngine workflow {outcome}: {state_path}")
+    print(f"AutoLB {args.case} workflow {outcome}: {state_path}")
 
 
 if __name__ == "__main__":

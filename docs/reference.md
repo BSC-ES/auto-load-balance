@@ -8,13 +8,16 @@ Commands and file details for running and inspecting AutoLB are listed here. See
 | --- | --- |
 | `autolb init ./study --case ece4-scriptengine` | Create the study and its configuration without running jobs. |
 | `autolb run --workspace ./study --case ece4-scriptengine` | Start or resume a direct ScriptEngine study. |
+| `autolb run --workspace ./toy-study --case toy-model` | Start or resume a standalone synthetic study. |
 | `autolb run --workspace ./study --case balancer --dataset measurements.csv` | Analyze a CSV without submitting jobs. |
 | `autolb generate --workspace ./study --case ece4-as4 --experiment-root /path/to/experiment` | Preview Autosubmit jobs. Use `ece3-as3` for Autosubmit 3. Add `--write` only when ready to replace the native job file. |
 
 Use `autolb --help` for the public entry points. For a direct workflow, keep
 the workspace, configuration and output directory unchanged when resuming.
 
-## Direct ScriptEngine options
+## Direct workflow options
+
+These options apply to `ece4-scriptengine` and `toy-model`.
 
 | Option | Default | Meaning |
 | --- | ---: | --- |
@@ -24,7 +27,7 @@ the workspace, configuration and output directory unchanged when resuming.
 | `--retry-failed` | — | Requeue recorded failed workflow jobs; simulation retries use a new isolated runtime. |
 | `--stop-after <JOB_ID>` | — | Return after the named job completes; useful for a first `SIM_SCALABILITY_1` integration run. |
 | `--poll-interval-seconds <N>` | `30.0` | Slurm polling interval in seconds; must be positive. |
-| `--submission-timeout-seconds <N>` | `300.0` | Maximum time for a ScriptEngine submission command; must be positive. |
+| `--submission-timeout-seconds <N>` | `300.0` | Maximum time for a remote submission command; must be positive. |
 | `--run-timeout-seconds <N>` | `86400.0` | Monitoring timeout for a submitted simulation; leaves it active for resume, never cancels it. Must be positive. |
 | `--lucia-script <PATH>` | `deps/lucia-lite/lucia_lite_v2.py` | Local Lucia Lite script. |
 | `--lucia-average A B C` | `30 30 128` | Lucia Lite averaging controls: ignored initial coupling steps, ignored final coupling steps, and detailed steps printed. All values must be non-negative integers. |

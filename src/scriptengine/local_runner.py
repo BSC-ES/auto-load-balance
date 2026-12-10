@@ -42,6 +42,11 @@ class LocalScriptEngineRunner(ScriptEngineRunner):
             shutil.copyfile(path, runtime / f"autolb-{target}.yml")
         return str(runtime), task.run_dir
 
+    def _local_command(self, task, runtime):
+        return [str(Path(self.contract.conda_prefix) / "bin/se"), "--loglevel", "debug", "autolb-user.yml",
+                self._root(self.contract.platform_file), self._root(self.contract.experiment_config),
+                "autolb-reset.yml", "autolb-allocation.yml", "scriptlib/main.yml"]
+
     def submit_prepared(self, task, remote_runtime):
         runtime = Path(remote_runtime)
         # Reserve the launch before spawning it. An interruption in this window
@@ -50,11 +55,9 @@ class LocalScriptEngineRunner(ScriptEngineRunner):
             (runtime / ".autolb-local-started").touch(exist_ok=False)
         except FileExistsError as exc:
             raise SimulationError(f"local launch already reserved: {runtime}") from exc
-        bindir = Path(self.contract.conda_prefix) / "bin"
+        command = self._local_command(task, runtime)
+        bindir = Path(command[0]).parent
         env = dict(os.environ, PATH=f"{bindir}:{os.environ.get('PATH', '')}")
-        command = [str(bindir / "se"), "--loglevel", "debug", "autolb-user.yml",
-                   self._root(self.contract.platform_file), self._root(self.contract.experiment_config),
-                   "autolb-reset.yml", "autolb-allocation.yml", "scriptlib/main.yml"]
         worker = '"$@"; rc=$?; printf "%s\\n" "$rc" > .autolb-local-exit.tmp && mv .autolb-local-exit.tmp .autolb-local-exit'
         with (runtime / "autolb-se.log").open("w") as log:
             process = subprocess.Popen(["bash", "-c", worker, "autolb", *command], cwd=runtime,

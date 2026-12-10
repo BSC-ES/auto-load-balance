@@ -27,12 +27,9 @@ AutoLB optimizes load balance to improve the performance of coupled Earth System
 
 ### No model yet? Try the Toy Model
 
-The [EC-Earth 4 ToyModel](https://github.com/BSC-ES/ece4-toy-model) lets you run
-AutoLB end to end without compiling EC-Earth. It generates synthetic timelines
-for Lucia Lite from configurable performance curves.
-
-Clone the ToyModel and follow its [quickstart](docs/toy-model.md#run-with-slurm)
-to set up ScriptEngine and choose local execution or remote Slurm.
+The standalone [AutoLB Toy Model](docs/toy-model.md) runs AutoLB end to end
+locally or with Slurm, without a compiled model or ScriptEngine. It generates
+synthetic timelines for Lucia Lite from configurable performance curves.
 
 ## Documentation
 

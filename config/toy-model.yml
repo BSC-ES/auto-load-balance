@@ -1,0 +1,24 @@
+components:
+  balanced: [comp1, comp2]
+platform:
+  cores_per_node: 112
+packing_rules:
+  layout: heterogeneous
+  per_node:
+    idle: 1
+scalability:
+  min_nodes: 4
+  max_nodes: 20
+  members: 5
+balancing:
+  method: function_fit
+  tts: 0.5
+  ets: auto
+  members: 3
+  iterations: 2
+toy_model:
+  project_root: /CHANGE_ME/autolb-toy-model
+  python: /CHANGE_ME/bin/python
+  curves:
+    comp1: autolb_toy_model/curves/COMP1_scalability.csv
+    comp2: autolb_toy_model/curves/COMP2_scalability.csv
