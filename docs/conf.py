@@ -8,3 +8,11 @@ exclude_patterns = ["_build"]
 
 html_theme = "pydata_sphinx_theme"
 html_title = "AutoLB"
+html_favicon = "_static/autolb-icon.svg"
+html_theme_options = {
+    "logo": {
+        "image_light": "_static/autolb-logo.svg",
+        "image_dark": "_static/autolb-logo-dark.svg",
+        "alt_text": "AutoLB home",
+    },
+}

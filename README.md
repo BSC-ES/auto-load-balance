@@ -1,5 +1,10 @@
 # Auto Load Balance (AutoLB)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/_static/autolb-logo-dark.svg">
+  <img src="docs/_static/autolb-logo.svg" alt="AutoLB logo" width="340">
+</picture>
+
 AutoLB tests CPU allocations for coupled simulation models and recommends the measured layout that best matches your speed–cost objective.
 
 ## What it does
