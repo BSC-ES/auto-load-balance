@@ -1,0 +1,19 @@
+# Allocation profile for the bundled synthetic measurement CSV.
+components:
+  balanced: [comp1, comp2]
+component_nthreads:
+  comp1: 4
+platform:
+  cores_per_node: 112
+packing_rules:
+  layout: heterogeneous
+  per_node:
+    idle: 1
+scalability:
+  min_nodes: 4
+  max_nodes: 20
+  members: 5
+balancing:
+  tts: 0.5
+  ets: auto
+  optimizer_samples: 2000

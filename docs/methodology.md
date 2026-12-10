@@ -25,7 +25,7 @@ and normalization. A CHSY improvement does not imply an energy saving.
 
 ### Energy accounting
 
-AutoLB reads `ConsumedEnergyRaw` (joules) and `ElapsedRaw` (seconds) from
+When Slurm accounting is available, AutoLB reads `ConsumedEnergyRaw` (joules) and `ElapsedRaw` (seconds) from
 the same successful Slurm allocation record using `sacct -X`. It never adds
 job steps or multiplies energy by the node count. The record must match
 the expected nodes and one simulation interval with an explicit duration
@@ -43,12 +43,12 @@ energy. Synthetic runs never report physical EDP.
 
 | Mode | Proposal strategy |
 | --- | --- |
-| Direct ScriptEngine, default `function_fit` | Fit the scalability measurements for the first round. Later rounds use measured useful times to propose proportional core transfers at fixed node counts, without predicting performance again. |
+| Direct workflows (`toy-model`, `ece4-scriptengine`), default `function_fit` | Fit the scalability measurements for the first round. Later rounds use measured useful times to propose proportional core transfers at fixed node counts, without predicting performance again. |
 | Autosubmit, default `function_fit` | Fit and search globally each round. |
 | Standalone `function_fit` | Analyze existing measurements; search exhaustively on small rank grids and sample larger ones. Proposals are not run. |
 | `min_max` | Fit-free transfers based on measured coupling cost, for exactly two balanced components. |
 
-Packing checks enforce each backend's resource rules. With direct ScriptEngine,
+Packing checks enforce the selected integration's resource rules. In direct workflows,
 both `min_max` and measured refinement run the available transfers when a round
 is short and report the best measured layout if no novel feasible transfer remains. See [Configuration](configuration.md#balancing-methods) for controls.
 

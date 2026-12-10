@@ -1,6 +1,6 @@
 # Configuration
 
-AutoLB profiles are YAML files under `config/`. They describe the computational allocation to optimize; they do not replace the scientific configuration of the copied EC-Earth experiment.
+AutoLB profiles are YAML files under `config/`. They describe the computational allocation to optimize; they do not replace the scientific configuration of the model.
 
 | Profile | Use with | Resource model |
 | --- | --- | --- |
@@ -37,13 +37,11 @@ AutoLB uses these terms consistently:
 | Term | Meaning |
 | --- | --- |
 | **rank** / **process** | One MPI process; recorded as `nproc` in measurements. |
-| **thread** | An OpenMP thread per MPI rank; OIFS is the threaded component in the EC-Earth 4 profiles. |
+| **thread** | An execution thread per MPI rank (typically OpenMP). |
 | **core** | CPU core requested by a component; recorded as `ncores`. |
 | **node** | Scheduler allocation unit containing `platform.cores_per_node` cores. |
-| **member** | One AutoLB layout in a scalability or balancing phase; it is not necessarily an EC-Earth ensemble member. |
+| **member** | One AutoLB layout in a scalability or balancing phase; it is not necessarily a model ensemble member. |
 | **iteration** | One optimize-and-validate cycle after scalability. |
-
-For the shipped EC-Earth 4 profiles:
 
 ```text
 component cores = component MPI ranks × component_nthreads[component]
@@ -55,40 +53,28 @@ Every candidate must fit all declared fixed components and reserved cores into i
 
 ## Shared profile structure
 
-The EC-Earth 4 Autosubmit profile contains the fields shared by most runs:
+The [Toy Model profile](toy-model.md) illustrates the shared allocation and
+search settings:
 
 ```yaml
 components:
-  balanced: [oifs, nemo]
-  unbalanced: [rnfm, xios]
-
-component_nthreads:
-  oifs: 4
-
+  balanced: [comp1, comp2]
 platform:
   cores_per_node: 112
-
 packing_rules:
   layout: heterogeneous
   per_node:
-    xios: 1
     idle: 1
-  once:
-    rnfm: 1
-
 scalability:
   min_nodes: 4
   max_nodes: 20
-
 balancing:
   tts: 0.5
   ets: auto
 ```
 
-These resource values are examples, not code defaults. Match them to the
-EC-Earth experiment. Keep components, thread counts, node capacity and packing
-(or EC-Earth 3 fixed ranks) explicit. Unlisted components still use the existing
-one-thread convention; no four-thread OIFS setting is inferred.
+These resource values are examples, not defaults. Match the names, thread
+counts, node capacity and packing to the selected integration.
 
 ## Optional overrides
 
@@ -130,7 +116,7 @@ balancing candidates per round and two rounds. AS3 now also defaults to five
 initial layouts; an existing explicit `members: 4` remains an override. The
 loader uses an explicit case, never the YAML filename, for the remaining mode
 policies such as output locations. Objective defaults are identical across modes.
-Programmatic callers should use `ConfigManager.load_config(path, case="ece4-scriptengine")` or
+Programmatic callers should use `ConfigManager.load_config(path, case="toy-model")` or
 `resolve_case`; omitting `case` uses shared defaults (`tts=0.5`, five initial
 points, generic output paths).
 
@@ -143,7 +129,7 @@ size. The files are:
 
 - Autosubmit 4: `out/autosubmit/config.yml`;
 - Autosubmit 3: `out/as3/config.yml`;
-- direct ScriptEngine: `config.resolved.yml` beside that study's graph/dataset;
+- direct workflows: `config.resolved.yml` beside that study's graph/dataset;
 - standalone: `config.resolved.yml` in the requested output directory.
 
 Generated Autosubmit jobs, direct Lucia processing and direct final reporting
@@ -163,23 +149,23 @@ profile paths are removed.
 
 **Type:** non-empty list of unique component names.
 
-**Shipped value:** `oifs`, `nemo`.
-
-Only these components receive candidate rank changes. The active candidate generator supports either `oifs` alone or the `oifs`, `nemo` pair. A sole `oifs` component is appropriate for atmosphere-only configurations such as AMIP: AutoLB searches OIFS rank counts, while the forcing and I/O components remain fixed in `packing_rules`. With one balanced component there is no inter-component resource-transfer refinement. Do not add a third balanced component as a configuration-only change.
+Only these components receive candidate rank changes. Names and supported
+combinations depend on the integration. The Toy Model takes two generic
+components; `min_max` also requires exactly two. EC-Earth profiles normally
+balance OIFS and NEMO. The EC-Earth 4 cases can also balance OIFS alone for
+atmosphere-only runs, with forcing and I/O kept fixed. A single balanced
+component cannot use inter-component measured transfers.
 
 ### `components.unbalanced`
 
 **Type:** list of unique component names, disjoint from `balanced`; omitted values default to an empty list.
 
-**Shipped value:** `rnfm`, `xios`.
-
 These are present in accounting but are not optimized. In EC-Earth 4 profiles, give their fixed placement in `packing_rules`; in EC-Earth 3, use `fixed_processes` when the rank count is fixed by the experiment.
 
-The profile must reflect the components that the selected integration and Lucia Lite can actually launch and measure. Adding a name alone does not add a model or template integration.
+The profile must reflect the components the integration can launch and its measurement pipeline can report. Adding a name alone does not add a model or template integration.
 
-## EC-Earth 4 threading and node packing
-
-These keys apply to `ece4-as4` and `ece4-scriptengine`. `packing_rules` is absent from the raw-MPI EC-Earth 3 profile.
+(ec-earth-4-threading-and-node-packing)=
+## Threads and node packing
 
 ### `component_nthreads`
 
@@ -187,19 +173,18 @@ These keys apply to `ece4-as4` and `ece4-scriptengine`. `packing_rules` is absen
 
 Keys must be the same names used in `components.balanced` or
 `components.unbalanced`. Components not listed here default to one thread. The
-value is used for core accounting, generated EC-Earth 4 launch settings, and
-Lucia validation. AutoLB translates canonical names to Lucia's reported names
-when invoking Lucia (for example, `oifs` becomes `OpenIFS` and `nemo` becomes
-`oceanx`).
+value is used for core accounting and measurement validation. The adapter
+must launch the same number of threads per rank if it runs a real model.
 
 ```yaml
 component_nthreads:
-  oifs: 4
-  nemo: 1
+  comp1: 4
+  comp2: 1
 ```
 
-This key is optional for `ecearth3-as3`, whose current adapter uses one core per
-MPI rank.
+The EC-Earth 4 adapters also pass these counts to their launch and Lucia
+settings, translating component aliases where needed (e.g. `oifs` to
+`OpenIFS`). The EC-Earth 3 adapter only supports one core per rank.
 
 ### `platform.cores_per_node`
 
@@ -209,11 +194,13 @@ MPI rank.
 
 **Shipped value:** `112`.
 
-AutoLB uses this for all node requests and packing checks. Set it to the usable allocation capacity of the target partition, not the hardware's logical CPU count. It must agree with the scheduler allocation and the ScriptEngine platform for direct EC-Earth 4 runs.
+AutoLB uses this for all node requests and packing checks. Set it to the usable allocation capacity of the target partition, not the hardware's logical CPU count. For real runs, match the scheduler and model launcher. For the Toy Model, this is a virtual capacity.
 
 ### `packing_rules`
 
-Required by the two EC-Earth 4 packing-based cases. It has two rank maps:
+Required by `toy-model`, `balancer`, `ece4-as4` and `ece4-scriptengine`.
+The raw-MPI case (`ece3-as3`) uses [fixed MPI processes](#ec-earth-3-fixed-mpi-processes)
+instead. This example shows how to reserve auxiliary ranks and idle cores:
 
 ```yaml
 packing_rules:
@@ -233,7 +220,9 @@ packing_rules:
 
 The maps may refer to declared components and the special names `idle` and `oasis`. Balanced components may not appear in either map because AutoLB changes their ranks. Component counts consume `component_nthreads[component]` cores per rank; unspecified components consume one core per rank.
 
-In the shipped example, each node reserves one XIOS rank and one unused core, while one RNFM rank is placed once. The remaining capacity is distributed between OIFS and NEMO. A packing is rejected if these rules cannot fit.
+The example uses the fixed components of the EC-Earth 4 profile. Other
+integrations can use different declared unbalanced components; the Toy Model
+has none. A packing is rejected if the full allocation does not fit.
 
 ## EC-Earth 3 fixed MPI processes
 
@@ -276,11 +265,11 @@ Examples from the shipped profiles:
 
 | Profile | Generated node counts |
 | --- | --- |
-| EC-Earth 4 + Autosubmit 4 | `4, 8, 12, 16, 20` |
+| Toy Model and EC-Earth 4 + Autosubmit 4 | `4, 8, 12, 16, 20` |
 | EC-Earth 3 + Autosubmit 3 | `4, 6, 7, 8, 10` |
 | Direct ScriptEngine | `4, 5, 6, 7, 8` |
 
-The direct ScriptEngine profile uses a 4–8-node envelope. Increasing it permits larger submissions but does not show that the model is reliable at larger scales.
+Increasing the envelope permits larger layouts but does not establish that the model scales reliably.
 
 ## Balancing and objective settings
 
@@ -347,8 +336,7 @@ balancing:
 
 `min_max` requires **exactly two balanced components**; one or three-or-more
 is a configuration error before execution. Auxiliary/unbalanced components do
-not count toward this limit. It works in AS3, AS4, direct ScriptEngine and
-standalone mode without curve fits or three-point measurement support.
+not count toward this limit. It works in all shipped cases without curve fits or three-point measurement support.
 
 Each member of the latest measured round can produce **one** successor, in
 member order, without changing its node count or balanced core budget. The
@@ -361,7 +349,7 @@ uses the initial step or minimum feasible packing, respectively.
 TTS/ETS selects the final measured winner, not which branch to extend.
 There are no fitted predictions. Packing, history, rank distance and known
 infeasible layouts still constrain proposals. Equal coupling costs provide
-no direction. Direct ScriptEngine runs partial batches and finalizes when
+no direction. Direct workflows run partial batches and finalize when
 no proposals remain; standalone returns the available proposals. Autosubmit's
 fixed graph still requires a full batch. No global optimum is guaranteed.
 
@@ -401,10 +389,9 @@ when updating the profile. Lucia continues to use its normal post-processing mod
 
 ### `balancing.refinement`
 
-For direct ScriptEngine with `function_fit`, the default is `measured_transfer`:
+For direct workflows (`toy-model` and `ece4-scriptengine`) with `function_fit`, the default is `measured_transfer`:
 fit the scalability data for the first balancing round, then propose fixed-resource
 transfers using measured useful times. Set `fit` to run Fitter in every round.
-See the [ScriptEngine workflow](user-guide.md#direct-scriptengine).
 
 ## Direct ScriptEngine settings
 

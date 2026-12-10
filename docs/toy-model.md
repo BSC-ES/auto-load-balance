@@ -1,6 +1,6 @@
 # Toy Model
 
-`autolb-toy-model` is a standalone reference integration for AutoLB. It uses
+[autolb-toy-model](https://github.com/BSC-ES/autolb-toy-model) is a standalone reference integration for AutoLB. It uses
 two virtual components, configurable CSV scaling curves and synthetic NetCDF
 timelines. AutoLB runs Lucia Lite in standard timeline mode and marks the
 measurements and final report as synthetic. These results do not benchmark
@@ -8,11 +8,12 @@ physical performance or energy.
 
 ## Run locally
 
-Install AutoLB with Lucia Lite (see the [User Guide](user-guide.md)).
-On the same host, install the Toy Model dependencies:
+[Install AutoLB with Lucia Lite](user-guide.md#install-autolb), then clone
+and install the Toy Model in the active environment:
 
 ```bash
-python -m pip install /path/to/autolb-toy-model
+git clone https://github.com/BSC-ES/autolb-toy-model.git
+python -m pip install ./autolb-toy-model
 autolb init ./toy-study --case toy-model
 ```
 

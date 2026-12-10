@@ -23,12 +23,32 @@ replayed without duplicating measurement rows.
 
 ## Add an integration
 
-Start with a reference case in `src/integrations/`. The contract in
-`src/integrations/contract.py` defines `validate`, `pack`, `run` and `collect`:
-check prerequisites without submitting; account for the full allocation;
-return explicit execution state; and emit canonical component and coupled
-metrics. The adapter does not pick the winner. Test the packing and metrics
-without a scheduler before validating against a representative live workload.
+If you already have measurements, start with the
+[standalone balancer](user-guide.md#standalone-balancer). It needs a packing
+profile and a canonical CSV, not a model launcher. For automated execution,
+use `src/integrations/toy_model.py` and `src/scriptengine/toy_runner.py` as
+references; see the EC-Earth cases for scheduler-specific adapters.
+
+Implement the `validate`, `pack`, `run` and `collect` interface in
+`src/integrations/contract.py`. The registry discovers modules that export
+`INTEGRATION`, but discovery alone does not wire up end-to-end execution.
+For a runnable case, connect the profile, launcher and post-processing to
+the appropriate workflow entry point. In particular:
+
+- **Allocation:** validate ranks, threads, node capacity and fixed resources.
+  Translate the packed layout into the launcher's input and check the actual
+  allocation against the request.
+- **Execution:** isolate each run, distinguish submission from completion and
+  preserve job IDs or receipts so a retry cannot launch a duplicate.
+- **Measurements:** produce a compatible Lucia Lite timing trace or convert
+  your timing output to the [measurement CSV](user-guide.md#standalone-balancer).
+  Include each balanced component and the coupled result. Measured transfer
+  methods also need useful execution time (`exec_time`) or attributed coupling
+  cost (`cpl_cost`), depending on the method.
+
+Test resource and metric validation without a scheduler first. Then complete
+a small study on the target platform with representative timings and verify
+that the report selects a measured layout.
 
 ## Test changes
 

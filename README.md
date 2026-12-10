@@ -1,6 +1,6 @@
 # Auto Load Balance (AutoLB)
 
-AutoLB optimizes load balance to improve the performance of coupled Earth System Models (ESMs).
+AutoLB tests CPU allocations for coupled simulation models and recommends the measured layout that best matches your speed–cost objective.
 
 ## What it does
 
@@ -12,24 +12,17 @@ AutoLB optimizes load balance to improve the performance of coupled Earth System
 
 - **Configurable objectives:** prioritize faster runs, lower core-hour cost, or a balance of both.
 - **Flexible allocations:** account for MPI ranks and OpenMP threads on homogeneous or heterogeneous node layouts.
-- **Multiple execution modes:** run through ScriptEngine or Autosubmit, or analyze existing measurements without submitting jobs.
+- **Workflow adapters:** automate supported model runs or analyze existing measurements without submitting jobs.
 - **Traceable results:** save measurements, candidate layouts, and diagnostic reports.
 
 ## Quickstart
 
-### Run with your model
+Start with the [Toy Model](docs/toy-model.md) to run a full study locally or
+with Slurm, without a compiled model or ScriptEngine.
 
-| Starting point | Guide |
-| --- | --- |
-| EC-Earth 4 with built-in workflow manager | [Direct ScriptEngine](docs/user-guide.md#direct-scriptengine) |
-| EC-Earth 4 with Autosubmit 4 workflow manager | [Autosubmit 4](docs/user-guide.md#autosubmit) |
-| EC-Earth 3 with Autosubmit 3 workflow manager | [Autosubmit 3](docs/user-guide.md#autosubmit) |
-
-### No model yet? Try the Toy Model
-
-The standalone [AutoLB Toy Model](docs/toy-model.md) runs AutoLB end to end
-locally or with Slurm, without a compiled model or ScriptEngine. It generates
-synthetic timelines for Lucia Lite from configurable performance curves.
+The [User Guide](docs/user-guide.md#choose-an-execution-mode) lists the
+available cases, including standalone CSV analysis and EC-Earth integrations.
+To connect another model, see [Add an integration](docs/developer-guide.md#add-an-integration).
 
 ## Documentation
 

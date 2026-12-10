@@ -6,8 +6,7 @@ Commands and file details for running and inspecting AutoLB are listed here. See
 
 | Command | Purpose |
 | --- | --- |
-| `autolb init ./study --case ece4-scriptengine` | Create the study and its configuration without running jobs. |
-| `autolb run --workspace ./study --case ece4-scriptengine` | Start or resume a direct ScriptEngine study. |
+| `autolb init ./toy-study --case toy-model` | Create the study and its configuration without running jobs. |
 | `autolb run --workspace ./toy-study --case toy-model` | Start or resume a standalone synthetic study. |
 | `autolb run --workspace ./study --case balancer --dataset measurements.csv` | Analyze a CSV without submitting jobs. |
 | `autolb generate --workspace ./study --case ece4-as4 --experiment-root /path/to/experiment` | Preview Autosubmit jobs. Use `ece3-as3` for Autosubmit 3. Add `--write` only when ready to replace the native job file. |
@@ -18,7 +17,7 @@ the workspace, configuration and output directory unchanged when resuming.
 (direct-scriptengine-options)=
 ## Direct workflow options
 
-These options apply to `ece4-scriptengine` and `toy-model`.
+These options apply to `toy-model` and `ece4-scriptengine`.
 
 | Option | Default | Meaning |
 | --- | ---: | --- |
@@ -38,43 +37,45 @@ Common job IDs are `SIM_SCALABILITY_1`, `POST_LUCIA_SCALABILITY_1`, `LOAD_BALANC
 
 ## Workflow size
 
-AutoLB creates:
+For a complete study with no early stop:
 
 ```text
 S = scalability.members
 B = balancing.members
 I = balancing.iterations
 
-model layouts = S + B × I
+maximum model layouts = S + B × I
 Lucia post-processing jobs = one per model layout
 load-balance jobs = I
 final-report jobs = 1
 ```
 
-The copied EC-Earth schedule controls chunks/legs within a layout. For direct ScriptEngine, ready simulations can be submitted concurrently; for Autosubmit, scheduling follows the generated graph and Autosubmit configuration.
+The model schedule controls chunks within a layout. Direct workflows can run ready simulations concurrently; Autosubmit follows its generated graph and experiment configuration.
 
 ## Resource and packing rules
 
+For node-packed layouts, each rank consumes its declared thread count in cores.
+The packer accounts for `nodes × cores_per_node` as component cores or idle
+cores and requires at least one rank of each balanced component per node.
+`groups` describe node classes with the same per-node rank placement, not
+independent simulations.
+
 ### EC-Earth 4
 
-```text
-OIFS cores = OIFS MPI ranks × OIFS OpenMP threads
-other component cores = MPI ranks
-allocated cores = nodes × cores_per_node
-```
-
-A valid packing accounts for every allocated core as a component core or `idle_cores`. It also requires at least one rank of each balanced component on every selected node. `groups` in an EC-Earth 4 packing are ScriptEngine taskset group descriptions, not a list of independent runs.
+The launcher translates packing groups into ScriptEngine tasksets. The
+thread count comes from the profile (typically more than one for OIFS).
 
 ### EC-Earth 3
 
-The raw-MPI adapter requests whole nodes. `fixed_processes` are added to balanced OIFS/NEMO ranks when checking capacity. There are no ScriptEngine taskset groups.
+The raw-MPI adapter requests whole nodes. It checks balanced ranks plus
+`fixed_processes` against capacity and does not use taskset groups.
 
 ## Terms
 
 | Term | Definition |
 | --- | --- |
 | **AutoLB member** | A numbered AutoLB layout within a phase/iteration. |
-| **balancing iteration** | One model-fit, candidate-selection, and real-validation cycle. |
+| **balancing iteration** | One round of proposing and evaluating candidate layouts. |
 | **CHSY** | Core-hours per simulated year; lower is preferred by the ETS term. |
 | **coupled row** | Lucia Lite summary row for the concurrently coupled model; used for final selection. |
 | **ETS** | Energy-to-solution weight. In current AutoLB it weights inverse CHSY. |
@@ -94,6 +95,6 @@ For reproducibility, retain:
 4. `candidates_<N>.yml`, `lb_audit_<N>.yml`, and `prediction_validation_<N>.yml`;
 5. `final_report.yml` and final diagnostics.
 
-The standalone balancer writes a SHA-256 digest of the input CSV. The direct ScriptEngine state records a digest of the AutoLB profile and authoritative experiment YAML and refuses a resume when they differ. Autosubmit generators preserve the copied experiment's non-AutoLB SIM attributes while recording the AutoLB-generated graph and packing artifacts.
+The standalone balancer records the input CSV digest. Direct workflows refuse to resume if the profile or tracked model inputs change: experiment YAML for ScriptEngine, model source and curves for the Toy Model. Autosubmit records the generated graph and packings while preserving non-AutoLB attributes from the copied experiment.
 
 For detailed schemas and field meanings, see [Understanding results](user-guide.md#understanding-results).
