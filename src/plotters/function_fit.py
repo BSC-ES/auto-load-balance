@@ -7,7 +7,7 @@ import yaml
 from ..config.cases import CaseName
 from ..metrics.edp import edp_value
 from ..packing import build_packing
-from .report_layout import write_dashboard
+from .report_layout import WINNER_COLOR, write_dashboard
 from ..balancers.function_fit import (
     amdahl, sample_key, measured_objective,
     predict_performance, predicted_component_chsy, component_cost, SampleKey,
@@ -21,32 +21,44 @@ def write_diagnostics(workflow: Path, rows: list[dict[str, str]], candidates: li
     import matplotlib.pyplot as plt
 
     components = config.components.balanced
+    phase_styles = {
+        "scalability": ("#24478f", "o", "Measured scalability"),
+        "balancing": ("#438085", "D", "Measured balancing"),
+    }
     winner_rows = {row["component_name"]: row for row in rows if selected is not None and sample_key(row) == selected and row["component_name"] in components}
     def draw_component(component, fig, grid):
         axes = [fig.add_subplot(grid[index]) for index in range(2)]
         data = [row for row in rows if row["component_name"] == component]
         clean = [row for row in data if sample_key(row) not in excluded]
         outliers = [row for row in data if sample_key(row) in excluded]
-        x = np.array([float(row["nproc"]) for row in clean])
-        sypd, chsy = np.array([float(row["sypd"]) for row in clean]), np.array([float(row["chsy"]) for row in clean])
+        clean_by_phase = {phase: [row for row in clean if row["phase"] == phase] for phase in phase_styles}
         candidate_limit = max((candidate.get(component, 0) for candidate in candidates), default=0)
         observed = [float(row["nproc"]) for row in data] or [1.0]
         curve_x = np.linspace(max(1, min(observed) * .7), max(max(observed) * 1.45, candidate_limit * 1.05), 250)
         parameters = models.get(component) if models else None
-        for axis, values, fitted, title, ylabel, color in ((axes[0], sypd, amdahl(curve_x, *parameters[0]) if parameters else None, "throughput", "SYPD", "#343a40"), (axes[1], chsy, predicted_component_chsy(config, models, component, curve_x) if parameters else None, "core-hours", "CHSY", "#343a40")):
-            axis.scatter(x, values, color="#111111", label="measured")
+        for axis, fitted, title, ylabel in (
+            (axes[0], amdahl(curve_x, *parameters[0]) if parameters else None, "throughput", "SYPD"),
+            (axes[1], predicted_component_chsy(config, models, component, curve_x) if parameters else None, "core-hours", "CHSY"),
+        ):
+            for phase, (color, marker, label) in phase_styles.items():
+                measured = clean_by_phase[phase]
+                if measured:
+                    axis.scatter([float(row["nproc"]) for row in measured],
+                                 [float(row[ylabel.lower()]) for row in measured],
+                                 color=color, marker=marker, label=label)
             if outliers: axis.scatter([float(row["nproc"]) for row in outliers], [float(row["sypd"] if ylabel == "SYPD" else row["chsy"]) for row in outliers], color="#c1121f", marker="x", s=85, linewidths=2.5, label="excluded outlier")
             if fitted is not None:
-                axis.plot(curve_x, fitted, color=color, label="fit")
+                axis.plot(curve_x, fitted, color=phase_styles["scalability"][0], label="Scalability fit")
             if show_candidates and parameters:
                 for index, candidate in enumerate(candidates):
                     value = amdahl(candidate[component], *models[component][0]) if ylabel == "SYPD" else predicted_component_chsy(config, models, component, candidate[component])
                     axis.scatter(candidate[component], value, marker="x", s=60, color="#1f4e79", linewidths=1.8, label="candidate" if index == 0 else None)
             if component in winner_rows:
                 winner = winner_rows[component]
-                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color="#60a5fa", edgecolors="#1e3a8a", linewidths=1.4, zorder=5, label="final winner")
+                axis.scatter(float(winner["nproc"]), float(winner["sypd"] if ylabel == "SYPD" else winner["chsy"]), marker="*", s=190, color=WINNER_COLOR, edgecolors="none", zorder=5, label="final winner")
             axis.set(title=f"{component.upper()} {title}", xlabel="MPI ranks", ylabel=ylabel)
-            axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9)
+            if axis.get_legend_handles_labels()[1]:
+                axis.legend(frameon=True, facecolor="#f3f4f6", edgecolor="#d1d5db", framealpha=.9)
             axis.grid(alpha=.2)
             axis.spines[["top", "right"]].set_visible(False)
     def draw_search(batch, first_member, fig, grid):

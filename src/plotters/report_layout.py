@@ -6,6 +6,7 @@ import json
 import textwrap
 
 
+WINNER_COLOR = "#542783"
 CARD_WIDTH = 3.0
 CARD_GAP = .18
 MAX_COLUMNS = 6
@@ -91,7 +92,7 @@ def _draw_workflow(axis, page, columns):
                 center = x + CARD_WIDTH / 2
                 if text == "WINNER" and card.get("winner"):
                     axis.scatter(center - .32, cursor - .09, marker="*", s=135,
-                                 color="#60a5fa", edgecolors="#1e3a8a", linewidths=1.4, zorder=5)
+                                 color=WINNER_COLOR, edgecolors="none", zorder=5)
                     center += .10
                 axis.text(center, cursor, text, ha="center", va="top",
                           fontsize=size, fontweight=weight, linespacing=1.3)
