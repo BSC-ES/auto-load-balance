@@ -1,7 +1,14 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import config_reference
+
 project = "Auto Load Balance (AutoLB)"
 author = "Barcelona Supercomputing Center"
 
-extensions = ["myst_parser"]
+extensions = ["myst_parser", "sphinx_design"]
 myst_enable_extensions = ["dollarmath", "attrs_block", "attrs_inline"]
 myst_heading_anchors = 4
 exclude_patterns = ["_build"]
@@ -33,4 +40,6 @@ def configure_homepage(app, pagename, templatename, context, doctree):
 
 
 def setup(app):
+    app.connect("source-read", config_reference.render)
+    app.connect("build-finished", config_reference.export_schema)
     app.connect("html-page-context", configure_homepage)
